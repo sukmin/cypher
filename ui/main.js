@@ -5804,8 +5804,8 @@ function wireTerminal(s) {
       ev.preventDefault();
       return false;
     }
-    // 사용자가 이 세션에 직접 입력하면 대기 표시를 푼다.
-    if (ev.type === 'keydown' && s.waiting && (key.length === 1 || key === 'enter' || key === 'escape')) {
+    // 사용자가 이 세션에 직접 입력하면 대기 표시를 푼다. 한글 입력기가 받은 글쇠는 'Process'로 온다(한글로 치기 시작해도 푼다).
+    if (ev.type === 'keydown' && s.waiting && (key.length === 1 || key === 'process' || key === 'enter' || key === 'escape')) {
       s.waiting = '';
       render();
     }

@@ -123,7 +123,11 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   $scroll.tabIndex = 0;
   const $spacer = make('div', 'hex-spacer');
   const $rows = make('div', 'hex-rows');
-  $scroll.append($spacer, $rows);
+  // 글자 칸에서 치는 글을 받는 보이지 않는 글 칸. 바이트 칸($scroll, div)은 글자 칸이 아니라서 입력기가 꺼지므로,
+  // 한글 모드에서 글자 칸에 한글을 치면 영문 글쇠("가" → "rk")가 들어갔다. 글자 칸으로 오면 이 칸에 초점을 둔다(keysTo).
+  const $ime = make('textarea', 'hex-ime');
+  Object.assign($ime, { spellcheck: false, autocomplete: 'off', rows: 1, tabIndex: -1 });
+  $scroll.append($spacer, $rows, $ime);
   const zone = emptyZone(make, {
     title: '헥사 에디터로 볼 파일을 여기에 끌어다 놓으세요',
     hint: '왼쪽 절반에는 바이트를 16진수와 글자로, 오른쪽 절반에는 파일 형식(매직 넘버)과 구조, 커서 자리의 값을 보여 줍니다. 바이트를 고쳐 저장할 수 있습니다(덮어쓰기).',
@@ -823,8 +827,9 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const hit = cellAt(ev);
     if (!hit || ev.button !== 0) return;
     ev.preventDefault();
-    $scroll.focus({ preventScroll: true });
     pane = hit.pane;
+    $scroll.focus({ preventScroll: true });
+    keysTo();
     if (ev.shiftKey) { if (anchor == null) anchor = caret; } else anchor = hit.at;
     caret = hit.at;
     nibble = 0;
@@ -882,7 +887,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     else if (key === 'PageUp') moveTo(caret - COLS * viewRows(), shift);
     else if (key === 'Home') moveTo(ctrl ? 0 : caret - (caret % COLS), shift);
     else if (key === 'End') moveTo(ctrl ? size() - 1 : caret - (caret % COLS) + COLS - 1, shift);
-    else if (key === 'Tab') { pane = pane === 'hex' ? 'text' : 'hex'; nibble = 0; draw(); }
+    else if (key === 'Tab') { pane = pane === 'hex' ? 'text' : 'hex'; nibble = 0; draw(); keysTo(); }
     else if (key === 'Backspace') moveTo(caret - 1);
     else if (key === 'Escape') { anchor = null; pickedField = null; findAt = null; draw(); }
     else if (ctrl && key.toLowerCase() === 'z') step(shift ? redo : undo, shift ? undo : redo);
@@ -900,8 +905,35 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     else handled = false;
     if (handled) { ev.preventDefault(); ev.stopPropagation(); }
   });
-  // 글자 칸에서 한글처럼 조합해 치는 글자는 조합이 끝난 뒤에 받는다.
-  $scroll.addEventListener('compositionend', (ev) => { if (pane === 'text' && ev.data) typeBytes([...new TextEncoder().encode(ev.data)]); });
+  // 글자 칸에서 한글처럼 조합해 치는 글자는 조합이 끝난 뒤에 받는다(보이지 않는 글 칸 $ime에서 올라온다).
+  let composing = false;
+  $ime.addEventListener('compositionstart', () => { composing = true; });
+  $ime.addEventListener('compositionend', (ev) => {
+    composing = false;
+    if (pane === 'text' && ev.data) typeBytes([...new TextEncoder().encode(ev.data)]);
+    // 받은 글은 비운다. 한글은 한 글자가 끝나자마자 다음 글자의 조합이 시작되므로, 조합하는 중에는 건드리지 않는다.
+    setTimeout(() => { if (!composing) $ime.value = ''; }, 0);
+  });
+  // 조합하지 않고 바로 들어오는 글(그림 글자 창 등). 보통의 글쇠는 keydown에서 받아 막으므로 여기로 오지 않는다.
+  // 붙여넣기·줄 바꿈·지우기 같은 그 밖의 입력은 이 칸에 쌓이지 않게 막는다(붙여넣기는 Ctrl+V가 따로 한다).
+  $ime.addEventListener('beforeinput', (ev) => {
+    if (ev.inputType === 'insertCompositionText') return;
+    ev.preventDefault();
+    if (ev.inputType === 'insertText' && ev.data && pane === 'text') typeBytes([...new TextEncoder().encode(ev.data)]);
+  });
+  /** 키를 받을 곳을 지금 칸에 맞춘다: 글자 칸이면 보이지 않는 글 칸, 바이트 칸이면 그대로($scroll — 한글 모드에서도 0~F가 영문으로 온다). */
+  function keysTo() {
+    if (!$scroll.contains(document.activeElement)) return;
+    if (pane === 'text') {
+      if (document.activeElement === $ime) return;
+      $ime.value = '';
+      $ime.style.top = `${$scroll.scrollTop}px`; // 보이는 자리에 두어 초점을 줄 때 스크롤되지 않게 한다
+      $ime.focus({ preventScroll: true });
+    } else if (document.activeElement === $ime) {
+      $scroll.focus({ preventScroll: true });
+    }
+  }
+  $scroll.addEventListener('focus', keysTo);
 
   let saveTimer = 0;
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(onChange, 600); };

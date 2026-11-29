@@ -700,8 +700,9 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   const $svg = el('svg', { class: 'mm-svg' });
   const $view = el('g');
   $svg.append($view);
-  const $edit = make('textarea', 'mm-edit');
-  Object.assign($edit, { spellcheck: false, autocomplete: 'off', hidden: true, rows: 1 });
+  // 가지 글을 고치는 칸. 고치지 않을 때도 그림의 키를 받는 칸으로 쓴다(보이지 않게 두고 초점만 준다: idleKeys 참고).
+  const $edit = make('textarea', 'mm-edit idle');
+  Object.assign($edit, { spellcheck: false, autocomplete: 'off', rows: 1 });
   const $hint = make('div', 'mm-hint', 'Tab: 하위 · Enter: 형제 · 글자 입력·F2·두 번 누르기: 고치기(Shift+Enter: 줄 바꿈, Esc: 취소) · Delete: 지우기 · 가지 끌기: 옮기기 · 휠: 확대·축소 · 빈 곳 끌기: 그림 옮기기 · Shift+빈 곳 끌기·Ctrl+클릭: 여러 개 고르기 · 오른쪽 클릭: 표식·색 · Ctrl+E: 코드');
   $stage.append($svg, $edit, $hint);
   const body = make('div', 'mm-body');
@@ -1058,39 +1059,65 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     $edit.style.height = `${$edit.scrollHeight + border}px`;
   }
 
-  /** 가지의 글을 그 자리에서 고친다. `fresh`: 방금 만든 가지(취소하면 지운다) · `typed`: 글자를 쳐서 시작(있던 글을 바꾼다). */
-  function beginEdit(node, { fresh = false, typed = false } = {}) {
+  /**
+   * 가지의 글을 그 자리에서 고친다. `fresh`: 방금 만든 가지(취소하면 지운다) · `typed`: 글자를 쳐서 시작(있던 글을 바꾼다)
+   * · `keep`: 고치는 칸에 이미 들어오고 있는 글(입력기가 조합하는 한글)을 그대로 둔다.
+   */
+  function beginEdit(node, { fresh = false, typed = false, keep = false } = {}) {
     if (!node) return;
     selected = node;
     editing = node;
     editing.fresh = fresh;
-    pristine = typed;
+    pristine = typed && !keep;
     render();
     reveal(node);
-    $edit.value = typed ? '' : node.text;
-    $edit.hidden = false;
+    if (!keep) $edit.value = typed ? '' : node.text;
+    $edit.classList.remove('idle');
     placeEditor();
-    $edit.focus();
+    if (document.activeElement !== $edit) $edit.focus();
     if (!typed) $edit.select();
   }
 
   function endEdit() {
     const node = editing;
     editing = null;
-    $edit.hidden = true;
+    $edit.classList.add('idle');
+    $edit.style.cssText = '';
     return node;
   }
 
+  /**
+   * 그림에 초점이 오면 실제로는 보이지 않는 고치는 칸에 초점을 둔다. 그림(div)은 글자 칸이 아니라 입력기가 꺼지므로,
+   * 한글 모드에서 가지를 고른 채 바로 치면 첫 글쇠가 영문으로 들어가 글자가 깨졌다("한글" → "gㅏㄴ글").
+   * 글자 칸에 초점이 있으면 입력기가 첫 자모부터 조합하고, 그 칸을 그대로 펼쳐 고치므로 초점이 옮겨 가며 조합이 끊기지도 않는다.
+   * 키는 그 칸에서 그림으로 올라가 그림의 단축키로 처리된다($stage의 keydown).
+   */
+  function idleKeys() {
+    if (editing || codeMode || disposed) return;
+    $edit.value = '';
+    $edit.style.cssText = '';
+    // 입력기의 후보 창이 고른 가지 곁에 뜨게 그 자리에 둔다.
+    const node = selected || root;
+    if (node) Object.assign($edit.style, { left: `${view.x + node.x * view.k}px`, top: `${view.y + node.y * view.k}px` });
+    $edit.focus({ preventScroll: true });
+  }
+  /** 그림이 키를 받고 있는지(그림 자체나, 그림의 키를 받는 보이지 않는 고치는 칸에 초점이 있다). */
+  const stageHasKeys = () => document.activeElement === $stage || (document.activeElement === $edit && !editing);
+
   function commitEdit() {
     // 아무것도 적지 않아도 가지는 남는다(글 없는 가지). 만들지 않으려면 Esc.
+    const typed = $edit.value;
     const node = endEdit();
     if (!node) return;
+    // 고치는 칸은 그림의 키를 받는 칸으로 돌아가므로 비운다. 남겨 두면(창이 초점을 잃어 끝난 경우 등 초점이 그대로 남는다)
+    // 다음에 한글을 바로 칠 때 그 글에 이어 조합된다.
+    $edit.value = '';
     const fresh = !!node.fresh;
     delete node.fresh;
     // 글자를 쳐서 시작했는데 글자가 하나도 들어오지 않았으면(한/영 글쇠처럼 글자를 내지 않는 글쇠) 있던 글을 지우지 않고 그만둔다.
-    if (pristine && !$edit.value) { pristine = false; return render(); }
+    if (pristine && !typed) { pristine = false; return render(); }
     // 줄 구분 문자(U+2028·U+2029)와 세로 탭·쪽 바꿈은 줄 바꿈으로, 그 밖의 제어 문자는 걸러 낸다.
-    const value = cleanControls($edit.value.replace(/\r\n?|[\p{Zl}\p{Zp}\v\f]/gu, '\n')).trim();
+    const value = cleanControls(typed.replace(/\r\n?|[\p{Zl}\p{Zp}\v\f]/gu, '\n')).trim();
     if (value !== node.text) {
       // 방금 만든 가지에 글을 넣는 것은 만들 때 남긴 되돌리기 한 번으로 묶는다(전부터 있던 빈 가지는 따로 되돌린다).
       if (fresh && undo.length) { node.text = value; changed(); }
@@ -1101,6 +1128,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   function cancelEdit() {
     const node = endEdit();
     if (!node) return;
+    $edit.value = ''; // 그림의 키를 받는 칸으로 돌아간다(commitEdit 참고)
     if (node.fresh && !node.text && node.parent) {
       // 방금 만들고 아무것도 적지 않은 가지는 없던 일로 한다.
       const before = undo.pop();
@@ -1112,8 +1140,19 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   }
 
   $edit.addEventListener('input', () => { pristine = false; growEditor(); });
-  $edit.addEventListener('compositionstart', () => { pristine = false; }); // 조합 중인 글자도 들어온 글자로 친다.
+  $edit.addEventListener('compositionstart', () => {
+    // 그림의 키를 받던 중에 입력기가 조합을 시작했다(한글을 바로 쳤다): 고른 가지의 글을 이 글로 바꾸며 고치기 시작한다.
+    if (!editing && !codeMode) beginEdit(selected || root, { typed: true, keep: true });
+    pristine = false; // 조합 중인 글자도 들어온 글자로 친다.
+  });
+  $edit.addEventListener('beforeinput', (ev) => {
+    if (editing || codeMode) return;
+    // 그림의 키를 받는 동안: 글자는 고치기를 시작하고(보통은 keydown에서 이미 시작한다), 붙여넣기·지우기 같은 것은 막는다.
+    if (ev.inputType === 'insertText' && ev.data) beginEdit(selected || root, { typed: true, keep: true });
+    else if (ev.inputType !== 'insertCompositionText') ev.preventDefault();
+  });
   $edit.addEventListener('keydown', (ev) => {
+    if (!editing) return; // 그림의 키를 받는 중: 그림($stage)의 단축키로 올려 보낸다.
     ev.stopPropagation();
     if (ev.isComposing || ev.keyCode === 229) return; // 한글 조합 중
     if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); commitEdit(); $stage.focus(); }
@@ -1121,6 +1160,8 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     else if (ev.key === 'Tab') { ev.preventDefault(); commitEdit(); $stage.focus(); addChild(); }
   });
   $edit.addEventListener('blur', () => { if (editing) commitEdit(); });
+  // 그림에 초점이 오면(누르기, Tab, 다른 항목에서 돌아오기) 키는 보이지 않는 고치는 칸이 받는다(idleKeys).
+  $stage.addEventListener('focus', idleKeys);
   $edit.addEventListener('mousedown', (ev) => ev.stopPropagation());
 
   // ── 키보드 ──
@@ -1177,8 +1218,11 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     else if (key === 'Escape' && picked.size > 1) select(node, false); // 여러 개 고른 것을 풀고 대표 가지만 남긴다.
     // Space: 누른 채 끌면 그림이 움직인다. 끌지 않고 떼면 고른 가지의 글을 고친다(onKeyUp).
     else if (key === ' ') { if (!spaceHeld) { spaceHeld = true; spaceUsed = false; $stage.classList.add('grab'); } }
-    // 글자를 치면 바로 고치기 시작한다(있던 글을 바꾼다). 한글 입력기의 첫 글쇠도 여기로 온다.
-    else if (key.length === 1 || key === 'Process') { beginEdit(node, { typed: true }); return; }
+    // 글자를 치면 바로 고치기 시작한다(있던 글을 바꾼다). 이 키는 막지 않으므로 그 글자가 고치는 칸에 들어간다.
+    else if (key.length === 1) { beginEdit(node, { typed: true }); return; }
+    // 입력기가 받은 키(한글 자모 등): 입력기가 조합을 시작할 때(compositionstart) 고치기를 시작한다. 한/영 글쇠처럼 글자를
+    // 내지 않는 키도 이렇게 오므로 여기서 바로 시작하지 않는다.
+    else if (key === 'Process') return;
     else handled = false;
     if (handled) { ev.preventDefault(); ev.stopPropagation(); }
   });
@@ -1187,7 +1231,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   const onKeyUp = (ev) => {
     if (ev.key !== ' ' || !spaceHeld) return;
     endSpace();
-    if (!spaceUsed && !press && !editing && !codeMode && !disposed && document.activeElement === $stage) beginEdit(selected || root);
+    if (!spaceUsed && !press && !editing && !codeMode && !disposed && stageHasKeys()) beginEdit(selected || root);
   };
   const endSpace = () => { spaceHeld = false; $stage.classList.remove('grab'); };
   // 그림 밖에서 떼거나 창이 가려져도 놓치지 않게 문서와 창에서 듣는다(dispose에서 뗀다).

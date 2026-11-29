@@ -418,6 +418,8 @@ li.attention .dot.kind { background: none; box-shadow: none; color: var(--text);
   user-select: text;
 }
 .mm-edit[hidden] { display: none; }
+/* 고치지 않을 때: 보이지 않게 두고 그림의 키만 받는다(글자 칸이어야 한글 입력기가 첫 자모부터 조합한다). */
+.mm-edit.idle { opacity: 0; pointer-events: none; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; border: 0; caret-color: transparent; }
 .mm-hint { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--idle); white-space: nowrap; pointer-events: none; }
 :root[data-theme="win32"] .mm-code, :root[data-theme="win32"] .mm-edit { box-shadow: none; }
 
@@ -1079,7 +1081,9 @@ li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
 .hex-head { flex: none; overflow: hidden; padding: 0 8px; color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
 .hex-head .hx-row { cursor: default; }
 .hex-scroll { flex: 1; min-height: 0; position: relative; overflow-y: auto; overflow-x: auto; outline: none; padding: 0 8px; background: var(--field); }
-.hex-scroll:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.hex-scroll:focus-visible, .hex-scroll:has(> .hex-ime:focus-visible) { box-shadow: inset 0 0 0 1px var(--accent); }
+/* 글자 칸에서 치는 글(한글 조합 포함)을 받는 보이지 않는 글 칸 */
+.hex-ime { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; resize: none; overflow: hidden; caret-color: transparent; }
 .hex-spacer { width: 1px; }
 /* 높이는 보이는 만큼(그리기에서 정함). 세로로 넘치는 것은 잘라 스크롤 범위를 늘리지 않고, 가로는 넘쳐 가로 스크롤이 된다. */
 .hex-rows { position: absolute; top: 0; left: 8px; right: 0; overflow-y: clip; overflow-x: visible; }
