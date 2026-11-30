@@ -37,7 +37,7 @@ const MAX_DIFF_ROWS = 20000;    // 차이 보기에 그리는 줄 수(넘으면 
 const MAX_DIFF_DRESSED = 4000;  // 차이 보기에서 문법 강조까지 하는 줄 수(넘는 줄은 글자만)
 /** 바뀐 파일의 종류: 고친 파일(mod), 추가한 파일(new), 삭제한 파일(gone). 목록의 차례이기도 하다. */
 const CHANGE_KINDS = ['mod', 'new', 'gone'];
-const CHANGE_NAMES = { mod: '고친 파일', new: '추가한 파일', gone: '삭제한 파일' };
+const CHANGE_NAMES = { mod: '수정한 파일', new: '추가한 파일', gone: '삭제한 파일' };
 const WATCH_MS = 2000;          // 보고 있는 파일이 바뀌었는지 살피는 간격
 const INDEX_MS = 30000;         // 색인을 파일들과 다시 맞춰 보는 가장 짧은 간격(바뀐 것이 보이면 바로 맞춘다)
 const GIT_MS = 6000;            // 바뀐 파일(git)과 나무를 다시 읽는 간격
@@ -47,10 +47,10 @@ const KIND_ICONS = {
 };
 const KIND_NAMES = {
   function: '함수', method: '메서드', constructor: '생성자', class: '클래스', interface: '인터페이스', enum: '열거형', struct: '구조체', trait: '트레이트',
-  type: '자료형', module: '모듈', constant: '상수', variable: '변수', field: '필드', variant: '열거 값', macro: '매크로', id: 'id', selector: '선택자',
-  heading: '제목', section: '구역',
+  type: '타입', module: '모듈', constant: '상수', variable: '변수', field: '필드', variant: '열거 값', macro: '매크로', id: 'id', selector: '선택자',
+  heading: '제목', section: '섹션',
 };
-const ROLE_NAMES = { def: '정의', use: '쓰는 곳', comment: '주석 안', string: '문자열 안', text: '찾은 곳' };
+const ROLE_NAMES = { def: '정의', use: '사용처', comment: '주석 안', string: '문자열 안', text: '찾은 곳' };
 
 // 코드의 글꼴: 앱의 글꼴(설정 → 모양)과 따로 정한다. 이 컴퓨터에 기억하고 모든 코드 보기 항목이 함께 쓴다.
 const FONT_KEY = 'cypher.code.font';
@@ -176,13 +176,13 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
 
   // ── 틀 ──
   const $title = make('span', 'doc-title');
-  const $changed = button('바뀐 파일', '바뀐 파일과 바뀐 곳만 모아 보기 (git 기준) ↔ 프로젝트 전체 · F7 / Shift+F7: 다음·이전 바뀐 곳', () => { changedOnly = !changedOnly; diffOn = changedOnly; renderTree(); changedState(); syncView(); if (!changedOnly && current) revealInTree(current.path); });
-  const $diffBtn = button('차이', '바뀐 파일을 한 화면에서 차이(diff)로 보기: 지운 줄은 빨강, 더한 줄은 초록 ↔ 지금 코드 그대로 보기 (F8)', () => setDiff(!diffOn));
+  const $changed = button('바뀐 파일', '바뀐 파일만 보기 (F7·Shift+F7: 다음·이전 바뀐 곳)', () => { changedOnly = !changedOnly; diffOn = changedOnly; renderTree(); changedState(); syncView(); if (!changedOnly && current) revealInTree(current.path); });
+  const $diffBtn = button('비교', '바뀐 파일을 비교해 보기 (F8)', () => setDiff(!diffOn));
   const $back = button('←', '뒤로 (Alt+←)', () => travel(-1));
   const $forward = button('→', '앞으로 (Alt+→)', () => travel(1));
   // 글꼴: 이름(비우면 앱의 고정폭 글꼴)과 크기. 여기서 바꾼 것은 코드 보기에만 적용된다.
   const $font = make('input', 'code-font');
-  Object.assign($font, { placeholder: '글꼴 (기본)', spellcheck: false, autocomplete: 'off', title: '코드 글꼴 · 이름을 적거나 목록에서 고릅니다 · 비우면 앱의 고정폭 글꼴(설정 → 모양)' });
+  Object.assign($font, { placeholder: '글꼴 (기본)', spellcheck: false, autocomplete: 'off', title: '코드 글꼴 (비우면 기본 글꼴)' });
   const fontList = make('datalist');
   fontList.id = `code-fonts-${item.key}`;
   for (const name of CODE_FONTS) { const option = make('option'); option.value = name; fontList.append(option); }
@@ -190,17 +190,17 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   $font.onchange = () => {
     const name = $font.value.trim();
     setCodeFont({ family: name });
-    setStatus(!name ? '코드 글꼴: 앱의 고정폭 글꼴(설정 → 모양)을 씁니다.' : hasFont(name) ? `코드 글꼴: ${name}` : `"${name}" 글꼴이 이 컴퓨터에 없어 기본 글꼴로 보입니다.`);
+    setStatus(!name ? '코드 글꼴: 기본 글꼴' : hasFont(name) ? `코드 글꼴: ${name}` : `"${name}" 글꼴이 없어 기본 글꼴로 보입니다.`);
   };
   $font.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $font.blur(); $scroll.focus({ preventScroll: true }); } });
   const $size = make('span', 'code-size');
-  $size.title = '코드 글자 크기 (Ctrl+휠, Ctrl+더하기/빼기 · Ctrl+0: 기본 크기)';
+  $size.title = '글자 크기 (Ctrl+휠 · Ctrl+0: 기본 크기)';
   const fontBox = make('span', 'code-fontbox');
   fontBox.append(
     $font, fontList,
-    button('−', '글자 작게 (Ctrl+−, Ctrl+휠)', () => setCodeFont({ size: codeFont.size - 1 })),
+    button('−', '글자 작게 (Ctrl+−)', () => setCodeFont({ size: codeFont.size - 1 })),
     $size,
-    button('+', '글자 크게 (Ctrl++, Ctrl+휠) · 기본 크기 (Ctrl+0)', () => setCodeFont({ size: codeFont.size + 1 })),
+    button('+', '글자 크게 (Ctrl++)', () => setCodeFont({ size: codeFont.size + 1 })),
   );
   const $index = make('span', 'code-index');
   $index.hidden = true;
@@ -209,13 +209,13 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     $title,
     $index,
     fontBox,
-    button('폴더…', '볼 프로젝트 폴더 바꾸기', () => pickRoot()),
-    button('재색인', '이 폴더의 색인을 지우고 처음부터 다시 만들기 (정의로 가기·쓰는 곳 찾기가 어긋난 것 같을 때)', () => rebuildIndex()),
+    button('폴더…', '프로젝트 폴더 바꾸기', () => pickRoot()),
+    button('다시 인덱싱', '인덱스를 처음부터 다시 만들기', () => rebuildIndex()),
     $changed, $diffBtn, $back, $forward,
-    button('파일 찾기', '이름으로 파일 찾기 (Ctrl+P)', () => pickFile()),
-    button('기호 찾기', '함수·클래스 이름으로 찾기 (Ctrl+T)', () => pickSymbol()),
-    button('전체에서 찾기', '프로젝트 전체에서 글 찾기 (Ctrl+Shift+F)', () => openSearch()),
-    button('구조', '이 파일의 구조에서 골라 이동 (Ctrl+F12)', () => pickOutline()),
+    button('파일 찾기', 'Ctrl+P', () => pickFile()),
+    button('심벌 찾기', '함수·클래스 이름으로 찾기 (Ctrl+T)', () => pickSymbol()),
+    button('전체에서 찾기', '프로젝트 전체에서 텍스트 찾기 (Ctrl+Shift+F)', () => openSearch()),
+    button('구조', '이 파일의 구조 (Ctrl+F12)', () => pickOutline()),
   );
 
   const $tree = make('div', 'code-tree');
@@ -225,7 +225,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   const side = make('div', 'code-side');
   side.append($tree, $outlineHead, $outline);
   const grip = make('div', 'code-grip');
-  grip.title = '끌기: 너비 조절';
+  grip.title = '드래그: 너비 조절';
 
   const $tabs = make('div', 'code-tabs');
   // 탭은 초점을 받지 못하는 요소라, 그대로 두면 누른 뒤 초점이 창 밖으로 나가 단축키(Alt+←, Ctrl+F4 …)가 듣지 않는다.
@@ -295,7 +295,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
 
   function refreshBar() {
     $title.textContent = `${root}${git.branch ? `  ⎇ ${git.branch}` : ''}`;
-    $title.title = `프로젝트 폴더: ${root}${git.branch ? `\n브랜치: ${git.branch}` : ''}${git.files.size ? `\n바뀐 파일 ${git.files.size}개` : ''}${indexInfo ? `\n색인: 파일 ${indexInfo.files.toLocaleString('ko-KR')}개 · 정의 ${indexInfo.defs.toLocaleString('ko-KR')}개 · 디스크 ${megabytes(indexInfo.bytes)}` : ''}`;
+    $title.title = `프로젝트 폴더: ${root}${indexInfo ? `\n인덱스: 파일 ${indexInfo.files.toLocaleString('ko-KR')}개 · 정의 ${indexInfo.defs.toLocaleString('ko-KR')}개 · ${megabytes(indexInfo.bytes)}` : ''}`;
     $changed.textContent = git.files.size ? `바뀐 파일 ${git.files.size}` : '바뀐 파일';
     $changed.classList.toggle('on', changedOnly);
     $diffBtn.classList.toggle('on', diffOn);
@@ -324,14 +324,14 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       const state = await invoke('code_index_state', { root: at }).catch(() => null);
       if (!state || mine !== epoch || disposed || indexing !== work) return;
       // 전에 만들어 둔 색인을 디스크에서 읽어 왔으면(이미 쓸 수 있다) 바뀐 파일이 있는지 확인하는 중이다.
-      const doing = state.ready ? '색인 확인 중' : '색인 중';
+      const doing = state.ready ? '인덱스 확인 중' : '인덱싱 중';
       $index.hidden = false;
       $index.textContent = state.total ? `${doing} ${state.done.toLocaleString('ko-KR')}/${state.total.toLocaleString('ko-KR')}` : `${doing}…`;
     }, 400) : 0;
     if (first) {
       $index.hidden = false;
-      $index.textContent = rebuild ? '색인 중…' : '색인 여는 중…';
-      $index.title = '프로젝트의 파일을 읽어 정의와 낱말을 적어 두는 중입니다(전에 만들어 둔 색인이 있으면 그것을 읽어 오고 바뀐 파일만 다시 읽습니다). 끝나면 정의로 가기·쓰는 곳 찾기가 금방 됩니다.';
+      $index.textContent = rebuild ? '인덱싱 중…' : '인덱스 여는 중…';
+      $index.title = '프로젝트의 파일을 인덱싱하는 중입니다.';
     }
     const work = (rebuild ? invoke('code_index_rebuild', { root: at }) : invoke('code_index', { root: at, open: !!open }))
       .then((info) => {
@@ -344,7 +344,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         const size = `파일 ${info.files.toLocaleString('ko-KR')}개 · 정의 ${info.defs.toLocaleString('ko-KR')}개`;
         const took = `${(info.ms / 1000).toFixed(1)}초`;
         // 디스크에 있던 색인을 읽어 왔으면(전에 이 폴더를 열었다) 그사이 바뀐 파일만 다시 읽는다.
-        if (first) setStatus(info.cached ? `전에 만든 색인을 읽어 왔습니다: ${size} (다시 읽은 파일 ${info.parsed.toLocaleString('ko-KR')}개, ${took})` : `색인을 ${rebuild ? '다시 ' : ''}만들었습니다: ${size} (${took})`);
+        if (first) setStatus(info.cached ? `인덱스를 읽었습니다: ${size} (${took})` : `인덱스를 ${rebuild ? '다시 ' : ''}만들었습니다: ${size} (${took})`);
         return info;
       })
       .catch((error) => {
@@ -352,7 +352,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         // 색인을 쓰지 못했다(디스크에 자리가 없다, 색인 파일이 잠겼다 등): 앱은 찾을 때마다 파일을 모두 읽는 길로 물러난다. 다음 차례에 다시 해 본다.
         indexInfo = null;
         indexedAt = Date.now();
-        if (!indexFailed || rebuild) setStatus(`색인을 쓰지 못했습니다. 정의로 가기·쓰는 곳 찾기는 되지만 찾을 때마다 파일을 모두 읽어 느립니다(잠시 뒤 다시 해 봅니다): ${error}`);
+        if (!indexFailed || rebuild) setStatus(`인덱스를 저장하지 못해 찾기가 느려집니다: ${error}`);
         indexFailed = true;
         refreshBar();
         return null;
@@ -363,8 +363,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         if (mine !== epoch) return;
         $index.hidden = !indexFailed;
         if (indexFailed) {
-          $index.textContent = '색인 없음';
-          $index.title = '색인을 디스크에 쓰지 못했습니다(자리가 모자라거나 색인 파일이 잠겼을 수 있습니다). 찾을 때마다 파일을 모두 읽습니다. 잠시 뒤 스스로 다시 해 보고, [재색인]으로 바로 해 볼 수도 있습니다.';
+          $index.textContent = '인덱스 없음';
+          $index.title = '인덱스를 디스크에 쓰지 못해 찾기가 느립니다. [다시 인덱싱]으로 다시 시도할 수 있습니다.';
         }
       });
     indexing = work;
@@ -374,9 +374,9 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   /** [재색인]: 색인을 지우고 처음부터 다시 만든다. */
   function rebuildIndex() {
     if (!root) return null;
-    if (!indexRoot) { setStatus('색인을 아직 열지 않았습니다. 잠시 뒤에 다시 눌러 주세요.'); return null; }
-    if (indexing) { setStatus('색인을 만들거나 맞추는 중입니다. 끝난 뒤에 다시 눌러 주세요.'); return null; }
-    setStatus('색인을 처음부터 다시 만듭니다…');
+    if (!indexRoot) { setStatus('인덱스를 아직 열지 않았습니다. 잠시 뒤에 다시 눌러 주세요.'); return null; }
+    if (indexing) { setStatus('인덱스를 만들거나 갱신하는 중입니다. 끝난 뒤에 다시 눌러 주세요.'); return null; }
+    setStatus('인덱스를 처음부터 다시 만듭니다…');
     return loadIndex(false, true);
   }
 
@@ -507,7 +507,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     keepFocus(head, $tree);
     const text = make('span', '', `바뀐 곳 ${places}`);
     const counts = CHANGE_KINDS.map((kind) => `${CHANGE_NAMES[kind]} ${files.filter((change) => changeKind(change) === kind).length}개`).join(' · ');
-    text.title = `바뀐 파일 ${files.length}개 (${counts}) · 바뀐 곳 ${places}곳 · 더한 줄 ${plus} · 지운 줄 ${minus}\n(새 파일은 파일 전체를 한 곳으로 세고, 더한 줄 수에는 넣지 않습니다)`;
+    text.title = `바뀐 파일 ${files.length}개 (${counts})`;
     head.append(text, make('span', 'code-hunk-add', `+${plus}`), make('span', 'code-hunk-del', `−${minus}`),
       button('↑', '이전 바뀐 곳 (Shift+F7)', () => stepChange(-1)), button('↓', '다음 바뀐 곳 (F7)', () => stepChange(1)));
     return head;
@@ -520,11 +520,11 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     row.dataset.line = hunk.line;
     if (focusedPath === rowKey(row)) row.classList.add('focus');
     if (peek && samePath(peek.path, path) && peek.line === hunk.line) row.classList.add('current');
-    row.append(make('span', 'code-hunk-range', isDeleted(path) ? '지움' : hunkRange(hunk)));
+    row.append(make('span', 'code-hunk-range', isDeleted(path) ? '삭제됨' : hunkRange(hunk)));
     if (hunk.added) row.append(make('span', 'code-hunk-add', `+${hunk.added}`));
     if (hunk.removed) row.append(make('span', 'code-hunk-del', `−${hunk.removed}`));
     row.append(make('span', 'code-hunk-text', hunk.text));
-    row.title = `${relative(path)}:${hunkRange(hunk, '-')}${hunk.added ? ` · 더한 줄 ${hunk.added}` : ''}${hunk.removed ? ` · 지운 줄 ${hunk.removed}` : ''}\n누르면 이 자리로 갑니다${hunk.removed ? '(지운 줄은 그 자리 아래에 이전 내용으로 보입니다)' : ''}`;
+    row.title = `${relative(path)}:${hunkRange(hunk, '-')}`;
     return row;
   }
 
@@ -544,7 +544,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     // 바뀐 파일은 이름의 색에 더해 오른쪽에 표(수정·추가·삭제)를 단다.
     const badge = dir ? null : changeBadge(path);
     if (badge) row.append(badge);
-    row.title = `${path}${status === 'mod' ? '\n고친 파일' : status === 'new' ? '\n추가한 파일' : status === 'gone' ? '\n삭제한 파일' : ''}${touched.has(lower(path)) ? '\nClaude 세션이 방금 쓴 파일' : ''}`;
+    row.title = `${path}${status === 'mod' ? '\n수정한 파일' : status === 'new' ? '\n추가한 파일' : status === 'gone' ? '\n삭제한 파일' : ''}${touched.has(lower(path)) ? '\nClaude 세션이 방금 쓴 파일' : ''}`;
     return row;
   }
 
@@ -578,7 +578,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         }
       }
       if (diffs.cut) rows.push(make('div', 'code-note-row', '바뀐 곳이 아주 많아 앞의 것만 보입니다.'));
-      if (!rows.length) rows.push(make('div', 'code-note-row', git.root ? '바뀐 파일이 없습니다.' : 'git 저장소가 아니라 바뀐 파일을 알 수 없습니다.'));
+      if (!rows.length) rows.push(make('div', 'code-note-row', git.root ? '바뀐 파일이 없습니다.' : 'git 저장소가 아닙니다.'));
     } else {
       const walk = (dir, depth) => {
         for (const entry of listed.get(lower(dir)) || []) {
@@ -644,9 +644,9 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     showMenu(ev, [
       ...(hunk ? [
         { caption: `${nameOf(path)}:${hunkRange(hunk, '-')}` },
-        { label: '이 자리로 가기', action: () => goChange(path, hunk.line) },
-        ...(hunk.old.length ? [{ label: `이전 내용 복사 (지운 줄 ${hunk.removed})`, action: () => copyText(hunk.old.join('\n')) }] : []),
-        { label: 'Claude에 넣기: 이 자리', action: () => api.toClaude?.(item, `${relative(path)}:${hunkRange(hunk, '-')} `, ev) },
+        { label: '이 위치로 이동', action: () => goChange(path, hunk.line) },
+        ...(hunk.old.length ? [{ label: '이전 내용 복사', action: () => copyText(hunk.old.join('\n')) }] : []),
+        { label: 'Claude에 넣기: 이 위치', action: () => api.toClaude?.(item, `${relative(path)}:${hunkRange(hunk, '-')} `, ev) },
         { label: 'Claude에 넣기: 바뀐 내용', action: () => changeText(path, hunk).then((text) => api.toClaude?.(item, text, ev)) },
         { caption: '이 파일' },
       ] : []),
@@ -751,7 +751,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       setDiff(false);
       scrollToLine(hunk.line, true);
       showPeek(path, hunk);
-      setStatus('차이가 아주 길어 이 바뀐 곳까지는 그리지 못했습니다. 코드 그대로 보기로 보여 줍니다 (F8: 차이 보기).');
+      setStatus('변경 내용이 너무 길어 코드 보기로 보여 줍니다.');
     }
   }
 
@@ -803,11 +803,11 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     keepFocus(head, $scroll);
     head.append(
       make('b', '', '이전 내용'),
-      make('span', '', `지운 줄 ${hunk.removed}${hunk.added ? ` → 지금 ${hunk.added}줄` : ' (지우기만 함)'}`),
+      make('span', '', `삭제된 줄 ${hunk.removed}${hunk.added ? ` → 지금 ${hunk.added}줄` : ' (삭제만 함)'}`),
       button('↑', '이전 바뀐 곳 (Shift+F7)', () => stepChange(-1)),
       button('↓', '다음 바뀐 곳 (F7)', () => stepChange(1)),
-      button('복사', '이전 내용(지운 줄)을 복사', () => copyText(hunk.old.join('\n'))),
-      button('Claude에 넣기', '이 바뀐 곳의 자리와 내용을 Claude 세션 입력창에 넣기', (ev) => changeText(path, hunk).then((text) => api.toClaude?.(item, text, ev))),
+      button('복사', '이전 내용 복사', () => copyText(hunk.old.join('\n'))),
+      button('Claude에 넣기', '이 바뀐 곳을 Claude 세션 입력창에 넣기', (ev) => changeText(path, hunk).then((text) => api.toClaude?.(item, text, ev))),
       close,
     );
     const body = make('div', 'code-peek-body');
@@ -817,7 +817,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       fillLine(el, text, tokens?.[index]);
       body.append(el);
     });
-    if (hunk.old_cut) body.append(make('div', 'code-note-row', `… 지운 줄이 많아 앞의 ${hunk.old.length}줄만 보입니다.`));
+    if (hunk.old_cut) body.append(make('div', 'code-note-row', `… 삭제된 줄이 많아 앞의 ${hunk.old.length}줄만 보입니다.`));
     $peek.replaceChildren(head, body);
     // 바뀐 곳의 마지막 줄 바로 아래(지우기만 한 곳은 지운 자리)에 놓는다.
     const below = Math.min(current.lines.length, hunk.line - 1 + hunk.added);
@@ -945,7 +945,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       while (n < start) same();
       const oldTokens = tokensOf(hunk.old);
       hunk.old.forEach((text, i) => rows.push({ kind: 'del', o: start - delta + i, text, tok: oldTokens?.[i], h: hunk.line }));
-      if (hunk.old_cut) rows.push({ kind: 'note', text: ' … 지운 줄이 많아 앞의 ' + hunk.old.length + '줄만 보입니다 (모두 ' + hunk.removed + '줄)', h: hunk.line });
+      if (hunk.old_cut) rows.push({ kind: 'note', text: ' … 삭제된 줄이 많아 앞의 ' + hunk.old.length + '줄만 보입니다 (모두 ' + hunk.removed + '줄)', h: hunk.line });
       for (let i = 0; i < hunk.added && n <= lines.length; i += 1, n += 1) rows.push({ kind: 'add', n, text: lines[n - 1], tok: tab.tokens?.[n - 1], h: hunk.line });
       delta += hunk.added - hunk.removed;
       plus += hunk.added;
@@ -970,12 +970,12 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   /** 접어 둔 바뀌지 않은 줄들(rows[from..to))을 대신하는 한 줄. 누르면 펴진다. */
   function diffFoldEl(from, to) {
     const rows = diffModel.rows;
-    const el = make('div', 'dl-fold', '⋯ 바뀌지 않은 ' + (to - from) + '줄 (' + rows[from].n + '–' + rows[to - 1].n + ') · 누르면 펼칩니다');
+    const el = make('div', 'dl-fold', '⋯ 바뀌지 않은 ' + (to - from) + '줄 (' + rows[from].n + '–' + rows[to - 1].n + ')');
     el.dataset.from = from;
     el.dataset.to = to;
     el.dataset.first = rows[from].n;
     el.dataset.last = rows[to - 1].n;
-    el.title = '바뀌지 않아 접어 둔 줄입니다. 누르면 이 자리에 펼칩니다.';
+    el.title = '누르면 펼칩니다';
     return el;
   }
 
@@ -992,8 +992,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const change = git.files.get(lower(tab.path));
     const label = CHANGE_NAMES[model.kind] + (model.kind === 'mod' && change?.status && change.status !== '수정' ? ' (' + change.status + ')' : '');
     const kind = make('b', 'code-diff-kind ' + model.kind, label);
-    const note = make('span', 'code-diff-note', '바뀐 곳 ' + model.places + '곳 · 빨강: 지운 줄 · 초록: 더한 줄');
-    note.title = relative(tab.path) + '\n지운 줄은 빨강(−), 더한 줄은 초록(+)으로 보입니다. 바뀌지 않은 줄은 바뀐 곳의 앞뒤 ' + DIFF_CONTEXT + '줄만 보이고 나머지는 접힙니다.\nCtrl+클릭: 그 줄을 코드에서 보기';
+    const note = make('span', 'code-diff-note', '바뀐 곳 ' + model.places + '곳');
+    note.title = relative(tab.path) + '\nCtrl+클릭: 그 줄을 코드에서 보기';
     $diffHead.replaceChildren(
       kind,
       make('span', 'code-hunk-add', '+' + model.plus),
@@ -1001,14 +1001,14 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       note,
       button('↑', '이전 바뀐 곳 (Shift+F7)', () => stepChange(-1)),
       button('↓', '다음 바뀐 곳 (F7)', () => stepChange(1)),
-      button(tab.diffAll ? '바뀐 곳만' : '모두 펼치기', tab.diffAll ? '바뀐 곳의 앞뒤만 보이고 나머지 줄은 접기' : '접어 둔 바뀌지 않은 줄을 모두 펼쳐 파일 전체를 차이로 보기', () => {
+      button(tab.diffAll ? '바뀐 곳만' : '모두 펼치기', tab.diffAll ? '바뀐 곳 주변만 보기' : '접힌 줄 모두 펼치기', () => {
         const top = topLine();
         tab.diffAll = !tab.diffAll;
         tab.diffOpen = new Set();
         renderDiff();
         scrollToLine(top, false);
       }),
-      button('코드로 보기', '이 파일을 지금 코드 그대로 보기 (F8) · 정의로 가기·이 파일에서 찾기는 코드 보기에서 합니다', () => setDiff(false)),
+      button('코드로 보기', 'F8', () => setDiff(false)),
     );
   }
   keepFocus($diffHead, $scroll);
@@ -1031,13 +1031,13 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const notes = [];
     if (!model.places && model.kind === 'mod') {
       notes.push(diffs.cut
-        ? '줄 단위로 바뀐 곳을 찾지 못했습니다(이름·권한만 바뀌었거나, 저장소에 바뀐 곳이 아주 많아 이 파일의 차이까지 읽지 못했을 수 있습니다).'
-        : '줄 단위로 바뀐 곳이 없습니다(이름·권한만 바뀌었거나, 차이를 아직 읽는 중입니다).');
+        ? '줄 단위로 바뀐 곳을 찾지 못했습니다.'
+        : '줄 단위로 바뀐 곳이 없습니다.');
     }
-    if (model.empty) notes.push('빈 파일입니다(추가한 파일).');
+    if (model.empty) notes.push('빈 파일입니다.');
     let drawn = 0;
     for (let i = 0; i < rows.length;) {
-      if (drawn >= MAX_DIFF_ROWS) { notes.push('차이가 길어 앞의 ' + MAX_DIFF_ROWS.toLocaleString('ko-KR') + '줄만 보입니다. [코드로 보기]로 파일 전체를 볼 수 있습니다.'); break; }
+      if (drawn >= MAX_DIFF_ROWS) { notes.push('변경 내용이 길어 앞의 ' + MAX_DIFF_ROWS.toLocaleString('ko-KR') + '줄만 보입니다. 전체는 [코드로 보기]에서 보세요.'); break; }
       if (rows[i].kind === 'ctx' && !near[i]) {
         let j = i;
         while (j < rows.length && rows[j].kind === 'ctx' && !near[j]) j += 1;
@@ -1136,9 +1136,9 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     diffOn = !!on;
     syncView();
     onChange();
-    if (!current) setStatus(diffOn ? '차이 보기: 바뀐 파일을 열면 차이(diff)로 보입니다.' : '차이 보기를 껐습니다.');
-    else if (diffOn && !diffable(current)) setStatus('차이 보기를 켰습니다. 이 파일은 바뀐 곳이 없어 코드 그대로 보입니다(바뀐 파일을 열면 차이로 보입니다).');
-    else setStatus(diffOn ? '차이 보기: 지운 줄은 빨강, 더한 줄은 초록으로 보입니다 (F7: 다음 바뀐 곳 · F8: 코드 그대로 보기)' : '코드 그대로 보기 (F8: 차이 보기)');
+    if (!current) setStatus(diffOn ? '비교 보기를 켰습니다.' : '비교 보기를 껐습니다.');
+    else if (diffOn && !diffable(current)) setStatus('비교 보기를 켰습니다. 이 파일은 바뀐 곳이 없습니다.');
+    else setStatus(diffOn ? '비교 보기를 켰습니다 (F7: 다음 바뀐 곳)' : '비교 보기를 껐습니다.');
   }
 
   $diff.addEventListener('click', (ev) => {
@@ -1161,14 +1161,14 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const picked = selected();
     const path = current.path;
     showMenu(ev, [
-      ...(picked ? [{ label: '고른 글 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
+      ...(picked ? [{ label: '선택한 텍스트 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
       ...(line ? [{ label: line + '번째 줄을 코드에서 보기  (Ctrl+클릭)', action: () => { remember(); setDiff(false); jump({ line }); } }] : []),
       ...(hunk ? [
-        ...(hunk.old.length ? [{ label: '이전 내용 복사 (지운 줄 ' + hunk.removed + ')', action: () => copyText(hunk.old.join('\n')) }] : []),
+        ...(hunk.old.length ? [{ label: '이전 내용 복사', action: () => copyText(hunk.old.join('\n')) }] : []),
         { label: 'Claude에 넣기: 이 바뀐 곳', action: () => changeText(path, hunk).then((text) => api.toClaude?.(item, text, ev)) },
       ] : []),
       { label: 'Claude에 넣기 (경로)', action: () => api.toClaude?.(item, relative(path) + ' ', ev) },
-      { label: '코드 그대로 보기  (F8)', action: () => setDiff(false) },
+      { label: '코드로 보기  (F8)', action: () => setDiff(false) },
       { label: '경로 복사', action: () => copyText(path) },
       { label: '탐색기에서 보기', action: () => outside(path) },
     ]);
@@ -1274,7 +1274,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     if (!file?.deleted) return null;
     const lines = file.hunks.flatMap((hunk) => hunk.old);
     if (!lines.length) return null;
-    if (file.hunks.some((hunk) => hunk.old_cut)) lines.push('… (지운 파일이 길어 여기까지만 보입니다)');
+    if (file.hunks.some((hunk) => hunk.old_cut)) lines.push('… (삭제된 파일이 길어 여기까지만 보입니다)');
     const lang = langOf(path);
     return { lines, lang, tokens: lang !== 'plain' ? tokenize(lang, lines) : null, modified: 0, gone: true, deleted: true };
   }
@@ -1340,14 +1340,14 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     tab.usedAt = Date.now();
     caret = null;
     if (peek && !samePath(peek.path, tab.path)) { peek = null; markPeekRow(false); } // 다른 파일로 왔다
-    if (tab.deleted) setStatus(`지워진 파일입니다. 지우기 전의 내용을 보여 줍니다: ${relative(tab.path)}`);
+    if (tab.deleted) setStatus(`삭제된 파일의 이전 내용입니다: ${relative(tab.path)}`);
     clearMarks();
     renderTabs();
     $empty.hidden = !!tab.lines;
     $code.hidden = !tab.lines;
     if (!tab.lines) {
       drawPeek(); // 줄이 없는 화면에는 이전 내용 창을 두지 않는다
-      $empty.replaceChildren(make('b', '', '이 파일은 볼 수 없습니다'), make('span', '', tab.missing || ''), button('탐색기에서 보기', '탐색기에서 이 파일 보기', () => outside(tab.path)));
+      $empty.replaceChildren(make('b', '', '이 파일은 볼 수 없습니다'), make('span', '', tab.missing || ''), button('탐색기에서 보기', '', () => outside(tab.path)));
       $code.replaceChildren();
     } else {
       renderCode(tab);
@@ -1404,9 +1404,9 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
 
   function welcome() {
     $empty.replaceChildren(
-      make('b', '', '왼쪽 나무에서 파일을 고르세요'),
-      make('span', '', 'Ctrl+P: 파일 찾기 · Ctrl+T: 기호 찾기 · Ctrl+Shift+F: 전체에서 찾기'),
-      make('span', '', 'Ctrl+클릭·F12: 정의로 가기 · Alt+F7: 쓰는 곳 찾기 · Alt+←/→: 뒤로·앞으로'),
+      make('b', '', '왼쪽 트리에서 파일을 선택하세요'),
+      make('span', '', 'Ctrl+P: 파일 찾기 · Ctrl+T: 심벌 찾기 · Ctrl+Shift+F: 전체에서 찾기'),
+      make('span', '', 'Ctrl+클릭·F12: 정의로 이동 · Alt+F7: 사용처 찾기 · Alt+←/→: 뒤로·앞으로'),
     );
   }
 
@@ -1422,11 +1422,10 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       const twin = names.get(nameOf(tab.path).toLowerCase()) > 1;
       el.append(fileIcon(tab.path), make('span', '', twin ? `${nameOf(dirOf(tab.path))}/${nameOf(tab.path)}` : nameOf(tab.path)));
       const close = make('button', 'close', '×');
-      close.title = '닫기 (가운데 단추로 눌러도 닫힙니다)';
+      close.title = '닫기 (가운데 버튼 클릭)';
       close.onclick = (ev) => { ev.stopPropagation(); closeTab(tab); };
       el.append(close);
-      el.title = `${tab.path}
-오른쪽 클릭: 탭 닫기 메뉴`;
+      el.title = tab.path;
       el.onclick = () => { if (tab !== current) { remember(); show(tab); } };
       el.onauxclick = (ev) => { if (ev.button === 1) { ev.preventDefault(); closeTab(tab); } };
       el.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); tabMenu(tab, ev); };
@@ -1455,7 +1454,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     items.push({ caption: '이 파일' });
     if (inProject && !changedOnly && !tab.gone) {
       items.push({
-        label: '나무에서 보기',
+        label: '트리에서 보기',
         action: async () => {
           focusedPath = lower(tab.path);
           await revealInTree(tab.path);
@@ -1844,21 +1843,21 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       const { defs } = result;
       return pick({
         title: `${result.note || title || `"${name}"의 정의`} ${defs.length}개`,
-        placeholder: '걸러 보기',
+        placeholder: '필터',
         source: (query) => defs.filter((def) => !query || matchRank(query, `${def.file} ${def.container} ${def.name}`) >= 0),
         row: defRow,
         choose: openDef,
       });
     }
-    if (result.kind === 'external') return setStatus(`"${name}": 이 폴더 밖의 것입니다(${result.what || '라이브러리'}). 라이브러리의 코드는 이 폴더에 없어 열 수 없습니다.`);
-    if (result.kind === 'missing') return setStatus(`"${name}": ${result.owner}에 정의가 없습니다(매크로·derive·Lombok이 만들었거나 라이브러리에서 물려받은 것일 수 있습니다). 이름이 같은 정의는 기호 찾기(Ctrl+T)로 볼 수 있습니다.`);
-    return setStatus(`"${name}"의 정의를 찾지 못했습니다. 쓰는 곳은 Alt+F7로 찾습니다.`);
+    if (result.kind === 'external') return setStatus(`"${name}": 이 폴더 밖의 것입니다(${result.what || '라이브러리'}).`);
+    if (result.kind === 'missing') return setStatus(`"${name}": ${result.owner}에 정의가 없습니다. 같은 이름은 심벌 찾기(Ctrl+T)로 찾아보세요.`);
+    return setStatus(`"${name}"의 정의를 찾지 못했습니다. 사용처는 Alt+F7로 찾습니다.`);
   }
 
   async function goToDefinition(found = caretWord()) {
-    if (!found || !current?.lines) return setStatus('이름 위에서 누르거나(Ctrl+클릭), 이름을 누른 뒤 F12를 누르세요.');
+    if (!found || !current?.lines) return setStatus('이름을 Ctrl+클릭하거나, 이름을 누른 뒤 F12를 누르세요.');
     const tab = current;
-    if (indexing && !indexInfo) setStatus('색인을 만드는 중입니다. 끝나면 정의로 갑니다…');
+    if (indexing && !indexInfo) setStatus('인덱스를 만드는 중입니다. 끝나면 정의로 이동합니다…');
     let result;
     try {
       result = await nav.resolve(found);
@@ -1871,7 +1870,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
 
   /** 구현으로 가기: 인터페이스·트레이트(와 그 메서드)를 구현한 것, 클래스를 물려받은 것. */
   async function goToImplementation(found = caretWord()) {
-    if (!found || !current?.lines) return setStatus('이름을 누른 뒤 Ctrl+Alt+B를 누르세요(오른쪽 클릭 → 구현으로 가기).');
+    if (!found || !current?.lines) return setStatus('이름을 누른 뒤 Ctrl+Alt+B를 누르세요.');
     const tab = current;
     setStatus('구현을 찾는 중…');
     let result;
@@ -1886,16 +1885,16 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   }
 
   async function findUsages(found = caretWord()) {
-    if (!found) return setStatus('이름을 누른 뒤 Alt+F7을 누르세요(오른쪽 클릭 → 쓰는 곳 찾기).');
-    setStatus(`"${found.word}" 쓰는 곳을 찾는 중…`);
+    if (!found) return setStatus('이름을 누른 뒤 Alt+F7을 누르세요.');
+    setStatus(`"${found.word}" 사용처를 찾는 중…`);
     const seq = ++panelSeq;
     try {
       const result = await invoke('code_usages', { root, name: found.word });
       if (disposed || seq !== panelSeq) return;
-      showPanel({ title: `"${found.word}" 쓰는 곳`, word: found.word, ...result });
+      showPanel({ title: `"${found.word}" 사용처`, word: found.word, ...result });
       setStatus('');
     } catch (err) {
-      setStatus(`쓰는 곳을 찾지 못했습니다: ${err}`);
+      setStatus(`사용처를 찾지 못했습니다: ${err}`);
     }
   }
 
@@ -1988,7 +1987,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   /** 프로젝트 전체에서 글 찾기: 아래 창에 찾는 칸과 결과를 보여 준다. */
   function openSearch(initial = '') {
     const input = make('input', 'code-search-input');
-    Object.assign(input, { placeholder: '프로젝트 전체에서 찾을 글 (Enter)', spellcheck: false, autocomplete: 'off', value: initial || panel?.query || String(getSelection() || '').split('\n')[0].slice(0, 200) });
+    Object.assign(input, { placeholder: '프로젝트 전체에서 찾을 텍스트 (Enter)', spellcheck: false, autocomplete: 'off', value: initial || panel?.query || String(getSelection() || '').split('\n')[0].slice(0, 200) });
     const options = { case: false, word: false, regex: false, ...(panel?.options || {}) };
     const toggle = (key, text, tip) => {
       const b = make('button', options[key] ? 'on' : '', text);
@@ -1997,7 +1996,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       return b;
     };
     const box = make('span', 'code-search');
-    box.append(input, toggle('case', 'Aa', '대/소문자 구분'), toggle('word', '단어', '낱말 단위로'), toggle('regex', '.*', '정규식'));
+    box.append(input, toggle('case', 'Aa', '대/소문자 구분'), toggle('word', '단어', '단어 단위로'), toggle('regex', '.*', '정규식'));
     const run = async () => {
       const query = input.value;
       if (!query) return;
@@ -2055,8 +2054,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         el.onmousemove = () => { if (at !== index) { at = index; mark(); } };
         return el;
       }));
-      if (!items.length) $list.append(make('div', 'code-note-row', input.value ? '찾은 것이 없습니다.' : '찾을 글을 적으세요.'));
-      else if (items.length > MAX_PICK) $list.append(make('div', 'code-note-row', `${items.length}개 가운데 앞의 ${MAX_PICK}개만 보입니다. 더 적어 좁히세요.`));
+      if (!items.length) $list.append(make('div', 'code-note-row', input.value ? '찾은 것이 없습니다.' : '찾을 텍스트를 적으세요.'));
+      else if (items.length > MAX_PICK) $list.append(make('div', 'code-note-row', `${items.length}개 중 앞의 ${MAX_PICK}개만 보입니다.`));
       at = 0;
       mark();
     };
@@ -2105,7 +2104,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const loading = invoke('code_files', { root }).then((files) => { fileList = files; filesStale = false; return files; }).catch(() => fileList || []);
     pick({
       title: '파일 찾기',
-      placeholder: '파일 이름 (예: main, user.rs, src/ui) · 이름:줄번호',
+      placeholder: '파일 이름 (이름:줄 번호)',
       source: async (given) => {
         const files = fileList || await loading;
         const query = given.replace(/:\d*$/, '');
@@ -2132,8 +2131,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   function pickSymbol() {
     const word = caretWord()?.word || '';
     pick({
-      title: '기호 찾기 (함수·클래스·필드 …)',
-      placeholder: '이름 (머리글자도 됩니다: gU → getUser)',
+      title: '심벌 찾기',
+      placeholder: '이름 또는 머리글자 (gU → getUser)',
       initial: word,
       source: (query) => (query ? invoke('code_symbols', { root, query }) : []),
       row: (def) => ({ icon: KIND_ICONS[def.kind] || '·', title: `${def.container ? `${def.container}.` : ''}${def.name}`, note: `${def.file}:${def.line}`, sub: def.text }),
@@ -2146,7 +2145,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const defs = current.outline || [];
     pick({
       title: `이 파일의 구조 — ${nameOf(current.path)}`,
-      placeholder: '이름으로 걸러 보기',
+      placeholder: '이름으로 필터',
       source: (query) => (query ? defs.map((def) => [matchRank(query, def.name), def]).filter(([rank]) => rank >= 0).sort((a, b) => a[0] - b[0] || a[1].line - b[1].line).map(([, def]) => def) : defs),
       row: (def) => ({ icon: KIND_ICONS[def.kind] || '·', title: `${'  '.repeat(Math.min(6, def.depth))}${def.name}`, note: `${KIND_NAMES[def.kind] || def.kind} · ${def.line}` }),
       choose: (def) => { remember(); jump({ line: def.line, col: def.col, len: def.name.length }); },
@@ -2156,7 +2155,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   function pickLine() {
     if (!current?.lines) return;
     pick({
-      title: `줄로 가기 (1~${current.lines.length})`,
+      title: `줄로 이동 (1~${current.lines.length})`,
       placeholder: '줄 번호',
       source: (query) => { const line = Number(query); return Number.isInteger(line) && line >= 1 && line <= current.lines.length ? [line] : []; },
       row: (line) => ({ icon: '↳', title: `${line}번째 줄`, note: '', sub: (current.lines[line - 1] || '').trim().slice(0, 160) }),
@@ -2211,7 +2210,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
 
   function openFind() {
     if (!current?.lines) return;
-    if (diffShown()) { setDiff(false); setStatus('이 파일에서 찾기는 코드 그대로 보기에서 합니다(차이 보기를 껐습니다 · F8로 다시 켭니다).'); }
+    if (diffShown()) { setDiff(false); setStatus('비교 보기를 끄고 코드에서 찾습니다.'); }
     findOpen = true;
     $find.hidden = false;
     const picked = String(getSelection() || '');
@@ -2317,7 +2316,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         if (peek && samePath(peek.path, current.path) && peek.line === hunk.line && !$peek.hidden) closePeek();
         else {
           showPeek(current.path, hunk);
-          if (!hunk.old.length) setStatus(`더한 줄 ${hunk.added}줄입니다(이전 내용 없음).`);
+          if (!hunk.old.length) setStatus(`추가된 줄 ${hunk.added}줄입니다(이전 내용 없음).`);
         }
         return;
       }
@@ -2354,12 +2353,12 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     showMenu(ev, [
       ...(found ? [
         { caption: found.word },
-        { label: '정의로 가기  (Ctrl+클릭, F12)', action: () => goToDefinition(found) },
-        { label: '구현으로 가기  (Ctrl+Alt+B)', action: () => goToImplementation(found) },
-        { label: '쓰는 곳 찾기  (Alt+F7)', action: () => findUsages(found) },
-        { label: '전체에서 이 글 찾기', action: () => openSearch(found.word) },
+        { label: '정의로 이동  (Ctrl+클릭, F12)', action: () => goToDefinition(found) },
+        { label: '구현으로 이동  (Ctrl+Alt+B)', action: () => goToImplementation(found) },
+        { label: '사용처 찾기  (Alt+F7)', action: () => findUsages(found) },
+        { label: '전체에서 이 텍스트 찾기', action: () => openSearch(found.word) },
       ] : []),
-      ...(picked ? [{ label: '고른 글 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
+      ...(picked ? [{ label: '선택한 텍스트 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
       { label: '이 파일에서 찾기…  (Ctrl+F)', action: () => openFind() },
       { label: 'Claude에 넣기: 경로와 줄 번호', action: () => toClaude(ev, false) },
       ...(pickedLines() ? [{ label: 'Claude에 넣기: 경로와 이 코드', action: () => toClaude(ev, true) }] : []),

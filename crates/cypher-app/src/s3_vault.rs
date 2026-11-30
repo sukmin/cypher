@@ -236,7 +236,7 @@ fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Result<Vec<u8>, String> 
         return Err(if protect {
             format!("Windows 계정으로 잠그지 못했습니다: {}", std::io::Error::last_os_error())
         } else {
-            "저장해 둔 키를 이 Windows 계정으로 풀 수 없습니다(다른 PC나 다른 계정에서 저장했거나, 파일이 바뀌었습니다). Access key와 Secret key를 다시 적어 저장해 주세요.".to_string()
+            "저장해 둔 키를 이 Windows 계정으로 풀 수 없습니다. 액세스 키와 시크릿 키를 다시 입력해 주세요.".to_string()
         });
     }
     // SAFETY: 성공했으므로 `output`은 Windows가 할당한 `len` 바이트를 가리킨다. 복사한 뒤 지우고 돌려준다.
@@ -297,9 +297,9 @@ fn seal(id: &str, keys: &Keys, password: Option<&str>) -> Result<String, String>
 /// 파일에 적힌 글에서 키를 꺼낸다.
 fn open(id: &str, sealed: &str, password: Option<&str>) -> Result<Keys, String> {
     if sealed.trim().is_empty() {
-        return Err("이 접속 정보에는 저장해 둔 키가 없습니다. 접속 정보 고치기 창에서 Access key와 Secret key를 적어 저장해 주세요.".into());
+        return Err("이 접속 정보에는 저장해 둔 키가 없습니다. 접속 정보 편집 창에서 액세스 키와 시크릿 키를 적어 저장해 주세요.".into());
     }
-    let broken = || "저장해 둔 키를 읽을 수 없습니다(파일이 손상됐습니다). 접근 키와 비밀 키를 다시 적어 저장해 주세요.".to_string();
+    let broken = || "저장해 둔 키를 읽을 수 없습니다(파일이 손상됐습니다). 액세스 키와 시크릿 키를 다시 적어 저장해 주세요.".to_string();
     let blob = base64::engine::general_purpose::STANDARD.decode(sealed.trim()).map_err(|_| broken())?;
     if blob.len() < MAGIC.len() + 1 || &blob[..MAGIC.len()] != MAGIC {
         return Err(broken());
@@ -309,7 +309,7 @@ fn open(id: &str, sealed: &str, password: Option<&str>) -> Result<Keys, String> 
     let mut plain = match mode {
         0 => std::mem::take(&mut inner),
         1 => {
-            let password = password.filter(|p| !p.is_empty()).ok_or("잠금 암호가 필요합니다.")?;
+            let password = password.filter(|p| !p.is_empty()).ok_or("잠금 비밀번호가 필요합니다.")?;
             if inner.len() < SALT_LEN + NONCE_LEN + ring::aead::AES_256_GCM.tag_len() {
                 return Err(broken());
             }
@@ -318,7 +318,7 @@ fn open(id: &str, sealed: &str, password: Option<&str>) -> Result<Keys, String> 
             let mut sealed = inner.split_off(SALT_LEN + NONCE_LEN);
             let length = key
                 .open_in_place(nonce, ring::aead::Aad::from(entropy(id)), &mut sealed)
-                .map_err(|_| "잠금 암호가 맞지 않습니다.".to_string())?
+                .map_err(|_| "잠금 비밀번호가 맞지 않습니다.".to_string())?
                 .len();
             sealed.truncate(length);
             sealed
@@ -378,7 +378,7 @@ fn store(path: &Path, vault: &Vault) -> Result<(), String> {
 fn check_region(text: &str) -> Result<String, String> {
     let region = text.trim();
     if region.len() > MAX_LABEL || !region.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
-        return Err(format!("지역 이름에는 영문·숫자·`-`·`_`·`.`만 쓸 수 있습니다({MAX_LABEL}자까지). 예: kr, kr-standard, us-east-1"));
+        return Err(format!("리전 이름에는 영문·숫자·`-`·`_`·`.`만 쓸 수 있습니다({MAX_LABEL}자까지)."));
     }
     Ok(region.to_string())
 }
@@ -391,7 +391,7 @@ fn check_bucket(text: &str) -> Result<String, String> {
     let bucket = if text.len() >= 5 && text.is_char_boundary(5) && text[..5].eq_ignore_ascii_case("s3://") { &text[5..] } else { text };
     let bucket = bucket.trim_end_matches('/');
     if bucket.len() > 255 || !bucket.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
-        return Err("버킷 칸에는 버킷 이름만 적습니다(영문·숫자·`.`·`-`·`_`. 폴더는 적지 않습니다). 예: my-bucket".into());
+        return Err("버킷 칸에는 버킷 이름만 적습니다(영문·숫자·`.`·`-`·`_`).".into());
     }
     Ok(bucket.to_string())
 }
@@ -442,7 +442,7 @@ pub fn save_at(path: &Path, input: &ConnInput) -> Result<ConnInfo, String> {
     let access = input.access.trim();
     let secret = input.secret.trim();
     if access.is_empty() != secret.is_empty() {
-        return Err("접근 키와 비밀 키는 둘 다 적어 주세요.".into());
+        return Err("액세스 키와 시크릿 키는 둘 다 적어 주세요.".into());
     }
     let name = match input.name.trim() {
         "" => endpoint.host.clone(),
@@ -455,7 +455,7 @@ pub fn save_at(path: &Path, input: &ConnInput) -> Result<ConnInfo, String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut vault = load(path)?;
     let at = match input.id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("고치려는 접속 정보가 없습니다(지워졌습니다).")?),
+        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("편집하려는 접속 정보가 없습니다(지워졌습니다).")?),
         None => None,
     };
     let id = match at {
@@ -463,16 +463,16 @@ pub fn save_at(path: &Path, input: &ConnInput) -> Result<ConnInfo, String> {
         None => new_id()?,
     };
     let (sealed, locked) = if access.is_empty() {
-        let old = at.map(|at| &vault.connections[at]).filter(|old| !old.secret.is_empty()).ok_or("접근 키와 비밀 키를 적어 주세요.")?;
+        let old = at.map(|at| &vault.connections[at]).filter(|old| !old.secret.is_empty()).ok_or("액세스 키와 시크릿 키를 적어 주세요.")?;
         if !input.password.is_empty() {
-            return Err("잠금 암호를 정하거나 바꾸려면 접근 키와 비밀 키를 다시 적어 주세요.".into());
+            return Err("잠금 비밀번호를 정하거나 바꾸려면 액세스 키와 시크릿 키를 다시 적어 주세요.".into());
         }
         (old.secret.clone(), old.locked)
     } else {
         let keys = Keys { access: access.to_string(), secret: secret.to_string() };
         let password = Some(input.password.as_str()).filter(|p| !p.is_empty());
         if password.is_some_and(|p| p.chars().count() < MIN_PASSWORD) {
-            return Err(format!("잠금 암호는 {MIN_PASSWORD}자 이상으로 정해 주세요(짧은 암호는 대입해 보면 뚫립니다)."));
+            return Err(format!("잠금 비밀번호는 {MIN_PASSWORD}자 이상으로 정해 주세요."));
         }
         (seal(&id, &keys, password)?, password.is_some())
     };
@@ -506,7 +506,7 @@ pub fn remove_at(path: &Path, id: &str) -> Result<(), String> {
 pub fn open_at(path: &Path, id: &str, password: Option<&str>) -> Result<Opened, String> {
     let stored = {
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        load(path)?.connections.into_iter().find(|c| c.id == id).ok_or("저장해 둔 접속 정보가 없습니다(지워졌습니다). 다른 접속 정보를 골라 주세요.")?
+        load(path)?.connections.into_iter().find(|c| c.id == id).ok_or("저장해 둔 접속 정보가 없습니다(지워졌습니다). 다른 접속 정보를 선택해 주세요.")?
     };
     let endpoint = Endpoint::parse(&stored.endpoint, stored.path_style)?;
     // 적어 둔 지역이 없으면 접속할 때마다 주소로 정한다(파일에 적어 두지 않는다: 정하는 법이 바뀌면 따라가게).
@@ -527,13 +527,13 @@ pub fn draft_at(path: &Path, input: &ConnInput, unlock: Option<&str>) -> Result<
     let signature = signature_of(&input.signature);
     let (access, secret) = (input.access.trim(), input.secret.trim());
     if access.is_empty() != secret.is_empty() {
-        return Err("접근 키와 비밀 키는 둘 다 적어 주세요.".into());
+        return Err("액세스 키와 시크릿 키는 둘 다 적어 주세요.".into());
     }
     let keys = if access.is_empty() {
-        let id = input.id.as_deref().filter(|id| !id.is_empty()).ok_or("접근 키와 비밀 키를 적어 주세요.")?;
+        let id = input.id.as_deref().filter(|id| !id.is_empty()).ok_or("액세스 키와 시크릿 키를 적어 주세요.")?;
         let stored = {
             let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            load(path)?.connections.into_iter().find(|c| c.id == id).ok_or("고치려는 접속 정보가 없습니다(지워졌습니다).")?
+            load(path)?.connections.into_iter().find(|c| c.id == id).ok_or("편집하려는 접속 정보가 없습니다(지워졌습니다).")?
         };
         open(&stored.id, &stored.secret, unlock)?
     } else {
@@ -610,7 +610,7 @@ fn json_problem(error: &serde_json::Error) -> String {
     let message = text.rsplit_once(" at line ").map_or(text.as_str(), |(head, _)| head);
     let quoted = |text: &str| text.split('`').nth(1).unwrap_or("").to_string();
     let message = if message.starts_with("unknown field") {
-        format!("모르는 칸입니다: \"{}\"", quoted(message))
+        format!("알 수 없는 칸입니다: \"{}\"", quoted(message))
     } else if message.starts_with("missing field") {
         format!("\"{}\" 칸이 없습니다", quoted(message))
     } else if message.starts_with("duplicate field") {
@@ -655,14 +655,13 @@ pub fn text_at(path: &Path) -> Result<VaultText, String> {
 /// 암호화한 키 덩어리의 잠금 방식(0 = Windows 계정만, 1 = 잠금 암호도)을 읽는다. 그 번호에 묶어
 /// 이 Windows 계정으로 잠근 것이 맞는지도 풀어서 확인한다(풀어 낸 것은 바로 지운다).
 fn sealed_mode(id: &str, sealed: &str) -> Result<u8, String> {
-    let wrong = || "secret은 Cypher가 암호화해 둔 키 덩어리입니다. 키 원문은 여기에 적을 수 없습니다 — secret을 비워(\"\") 저장한 뒤 접속 정보 고치기 창에서 Access key와 Secret key를 적어 주세요.".to_string();
+    let wrong = || "키 원문은 여기에 적을 수 없습니다. secret을 비워(\"\") 저장한 뒤 접속 정보 편집 창에서 키를 입력해 주세요.".to_string();
     let blob = base64::engine::general_purpose::STANDARD.decode(sealed).map_err(|_| wrong())?;
     if blob.len() < MAGIC.len() + 1 || &blob[..MAGIC.len()] != MAGIC || blob[MAGIC.len()] > 1 {
         return Err(wrong());
     }
     let mut inner = dpapi(&blob[MAGIC.len() + 1..], &entropy(id), false).map_err(|_| {
-        "id와 secret(암호화한 키)의 짝이 맞지 않습니다. 키는 그 id에 묶어 이 Windows 계정으로 암호화한 것이라, id를 바꾸거나 다른 접속 정보의 secret을 옮겨 붙이면 풀 수 없습니다. \
-         둘 다 원래대로 두거나, secret을 비워(\"\") 저장한 뒤 접속 정보 고치기 창에서 키를 다시 적어 주세요."
+        "id와 secret(암호화한 키)의 짝이 맞지 않습니다. 둘 다 원래대로 두거나, secret을 비워(\"\") 저장한 뒤 키를 다시 입력해 주세요."
             .to_string()
     })?;
     inner.zeroize();
@@ -679,7 +678,7 @@ fn normalize(conn: EditedConn, known: &HashMap<(String, String), bool>) -> Resul
     let signature = match conn.signature.trim().to_ascii_lowercase().as_str() {
         "" | "v4" => "v4",
         "v2" => "v2",
-        other => return Err(format!("signature는 \"v4\"나 \"v2\"로 적습니다(\"{other}\"는 모르는 값입니다).")),
+        other => return Err(format!("signature는 \"v4\"나 \"v2\"로 적습니다(\"{other}\"는 알 수 없는 값입니다).")),
     };
     let name = match conn.name.trim() {
         "" => endpoint.host.clone(),
@@ -693,7 +692,7 @@ fn normalize(conn: EditedConn, known: &HashMap<(String, String), bool>) -> Resul
     let locked = if secret.is_empty() {
         false
     } else if id.is_empty() {
-        return Err("secret(암호화한 키)이 있는데 id가 없습니다. 둘은 짝이라 함께 둡니다(새 접속 정보는 둘 다 빼고 적습니다).".into());
+        return Err("secret(암호화한 키)이 있는데 id가 없습니다. 새 접속 정보는 둘 다 빼고 적습니다.".into());
     } else if let Some(locked) = known.get(&(id.clone(), secret.clone())) {
         *locked
     } else {
@@ -719,13 +718,13 @@ pub fn write_text_at(path: &Path, text: &str, base: &str) -> Result<Vec<ConnInfo
     // 예전 판(1)의 `region`은 앱이 정해 적어 두던 값이고 지금 판에서는 사용자가 적은 값이다. 어느 쪽으로 읽을지 짐작하지 않고 묻는다.
     if edited.version.is_some_and(|version| version != VERSION) {
         return Err(format!(
-            "version이 {VERSION}가 아닙니다. 예전 판의 글이면 version을 {VERSION}로 고치고, region에는 직접 정한 지역만 남겨 주세요(예전 판의 region은 앱이 주소를 보고 적어 둔 값입니다. 비우면(\"\") 주소를 보고 정합니다)."
+            "version이 {VERSION}가 아닙니다. 이전 버전의 파일이면 version을 {VERSION}로 바꾸고, region은 직접 정한 값만 남겨 주세요(비우면 자동)."
         ));
     }
 
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if text_locked(path)?.text != base {
-        return Err("그 사이 접속 정보 파일이 바뀌었습니다(다른 곳에서 저장했습니다). 이 창을 닫고 다시 열어 주세요.".into());
+        return Err("그사이 접속 정보 파일이 바뀌었습니다. 이 창을 닫고 다시 열어 주세요.".into());
     }
     // 파일을 읽을 수 없으면(깨진 파일을 이 창에서 고치는 중) 있던 짝이 없는 것으로 보고 모두 확인한다.
     let known: HashMap<(String, String), bool> = load(path).map(|vault| vault.connections.into_iter().map(|c| ((c.id, c.secret.trim().to_string()), c.locked)).collect()).unwrap_or_default();
@@ -899,7 +898,7 @@ mod tests {
         let long = "a".repeat(65);
         for bad in ["kr/s3", "k r", "한국", long.as_str()] {
             conn.region = bad.to_string();
-            assert!(save_at(&path, &conn).unwrap_err().contains("지역 이름"), "{bad}");
+            assert!(save_at(&path, &conn).unwrap_err().contains("리전 이름"), "{bad}");
         }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -1023,10 +1022,10 @@ mod tests {
         };
         // 읽을 수 없는 글, 모르는 칸, 틀린 값은 까닭을 알리고 저장하지 않는다.
         assert!(write_text_at(&path, "{ 깨진 글", &base).unwrap_err().contains("1번째 줄"));
-        assert!(write(&|v| v["connections"][0]["regoin"] = "kr".into()).unwrap_err().contains("모르는 칸입니다: \"regoin\""));
+        assert!(write(&|v| v["connections"][0]["regoin"] = "kr".into()).unwrap_err().contains("알 수 없는 칸입니다: \"regoin\""));
         assert!(write(&|v| v["connections"][0]["path_style"] = "yes".into()).unwrap_err().contains("값의 종류"));
         assert!(write(&|v| v["connections"][1]["endpoint"] = "ftp://x".into()).unwrap_err().contains("2번째 접속 정보(\"고친 이름\")"));
-        assert!(write(&|v| v["connections"][1]["region"] = "a/b".into()).unwrap_err().contains("지역 이름"));
+        assert!(write(&|v| v["connections"][1]["region"] = "a/b".into()).unwrap_err().contains("리전 이름"));
         assert!(write(&|v| v["connections"][1]["signature"] = "v5".into()).unwrap_err().contains("signature"));
         assert!(write(&|v| { v["connections"][1].as_object_mut().unwrap().remove("endpoint"); }).unwrap_err().contains("\"endpoint\" 칸이 없습니다"));
         // id와 secret은 짝이다: id를 바꾸거나, 다른 접속 정보의 secret을 옮겨 붙이거나, 키 원문을 적으면 받지 않는다.

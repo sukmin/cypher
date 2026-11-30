@@ -92,16 +92,16 @@ export function saveHost(spec, original = null) {
 function readAddress(given, portText) {
   let target = (given || '').trim();
   let port = (portText || '').trim();
-  if (!target) return { problem: '접속할 주소를 적어 주세요 (예: 192.168.0.10, example.com).', field: 'target' };
-  if (target.includes('@')) return { problem: '주소만 적어 주세요. 사용자 이름은 접속할 때 세션 화면에서 묻습니다.', field: 'target' };
+  if (!target) return { problem: '접속할 주소를 입력하세요.', field: 'target' };
+  if (target.includes('@')) return { problem: '주소만 입력하세요. 사용자 이름은 접속할 때 묻습니다.', field: 'target' };
   // `host:2222`(콜론이 하나뿐인 것. 대괄호 없는 IPv6 주소는 콜론이 여럿이라 그대로 둔다)나 `[IPv6 주소]:2222`
   const joined = /^([^:[\]]+):(\d{1,5})$/.exec(target) || /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(target);
   if (joined && !joined[2]) target = joined[1];
   else if (joined) {
-    if (port && port !== joined[2]) return { problem: '포트를 두 곳에 다르게 적었습니다. 포트는 포트 칸에만 적어 주세요.', field: 'port' };
+    if (port && port !== joined[2]) return { problem: '포트는 포트 칸에만 입력하세요.', field: 'port' };
     [target, port] = [joined[1], joined[2]];
   }
-  if (/\s/.test(target) || target.startsWith('-')) return { problem: '주소는 빈칸 없이 적습니다 (예: example.com).', field: 'target' };
+  if (/\s/.test(target) || target.startsWith('-')) return { problem: '주소는 공백 없이 입력하세요.', field: 'target' };
   if (port && !(/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) < 65536)) return { problem: '포트는 1~65535의 숫자입니다.', field: 'port' };
   return { target, port: port ? Number(port) : 0 };
 }
@@ -128,9 +128,9 @@ export async function showSsh(opts = {}, fill = null) {
     row.append(make('span', '', labelText), input);
     return { row, input };
   };
-  const target = field('주소', '예: 192.168.0.10, example.com 또는 ~/.ssh/config의 이름', fill?.target, '서버의 주소(호스트 이름이나 IP)나 ~/.ssh/config에 적어 둔 이름.\n사용자 이름은 적지 않습니다: 접속할 때 세션 화면에서 묻습니다.');
+  const target = field('주소', '예: 192.168.0.10, example.com, ~/.ssh/config의 호스트', fill?.target);
   const port = field('포트', '(선택) 기본 22', fill?.port ? String(fill.port) : '');
-  const name = field('이름', '(선택) 사이드바에 보일 이름 · 예: 운영 웹 1', fill?.name);
+  const name = field('이름', '(선택) 사이드바에 보일 이름', fill?.name);
   port.input.inputMode = 'numeric';
 
   const problem = make('p', 'form-problem', '');
@@ -143,10 +143,9 @@ export async function showSsh(opts = {}, fill = null) {
   };
 
   const go = make('button', 'ssh-go', '접속');
-  go.title = '적은 곳에 접속 (Enter) · 사용자 이름과 비밀번호는 세션 화면에서 묻습니다';
+  go.title = 'Enter';
   go.onclick = () => { const spec = read(); if (spec) connect(spec); };
   const keep = make('button', '', '저장하고 접속');
-  keep.title = '주소와 포트를 저장해 두고(다음에 한 번 눌러 접속) 접속';
   keep.onclick = () => { const spec = read(); if (spec && saveHost(spec, fill)) connect(spec); };
   const only = make('button', '', '저장만');
   only.onclick = () => {
@@ -168,15 +167,15 @@ export async function showSsh(opts = {}, fill = null) {
     const row = make('div', 'row');
     const use = make('button', 'row-title', `⇌ ${specLabel(spec)}`);
     if (spec.name) use.append(make('span', 'template-summary', `${spec.target}${spec.port ? `:${spec.port}` : ''}`));
-    use.title = `${specLabel(spec)}${note ? `\n${note}` : ''}\n클릭: 접속`;
+    use.title = '접속';
     use.onclick = () => connect(spec);
     row.append(use, make('span', 'row-note', note));
     if (stored) {
       const edit = make('button', 'close', '✎');
-      edit.title = '이 서버를 아래 칸에 불러와 고치기';
+      edit.title = '편집';
       edit.onclick = () => { close(); showSsh(opts, spec); };
       const remove = make('button', 'close', '×');
-      remove.title = '저장해 둔 서버에서 지우기 (열려 있는 세션에는 영향이 없습니다)';
+      remove.title = '목록에서 지우기';
       remove.onclick = () => {
         save(load().filter((other) => !sameEntry(other, spec)));
         close();
@@ -195,19 +194,12 @@ export async function showSsh(opts = {}, fill = null) {
     ));
 
   const close = openPopup(`SSH 접속${opts.group ? ` — 워크스페이스 "${opts.group}"` : ''}`, [
-    ...(saved.length ? [make('div', 'menu-caption', '저장해 둔 서버 (누르면 접속)')] : []),
+    ...(saved.length ? [make('div', 'menu-caption', '저장한 서버')] : []),
     ...saved.map((spec) => serverRow(spec, '', true)),
-    ...(configRows.length ? [make('div', 'menu-caption', '~/.ssh/config에 적어 둔 호스트 (누르면 접속)'), ...configRows] : []),
-    make('div', 'menu-caption', fill ? '고쳐서 접속하거나 저장' : '새로 접속'),
+    ...(configRows.length ? [make('div', 'menu-caption', '~/.ssh/config의 호스트'), ...configRows] : []),
+    make('div', 'menu-caption', fill ? '수정해서 접속하거나 저장' : '새로 접속'),
     form,
-    make('p', 'note', '주소와 포트만 저장합니다. 사용자 이름·비밀번호·키 파일의 암호·일회용 번호·처음 보는 서버의 키는 접속할 때마다 세션 화면에서 차례로 묻고, 저장하지 않습니다 '
-      + '(로그인하지 못하면 사용자 이름부터 다시 묻습니다 · ~/.ssh/config에 User를 적어 둔 호스트는 그 사용자로 접속). '
-      + 'Cypher에 든 SSH로 접속하며, ~/.ssh/config·키 파일·known_hosts·SSH 에이전트(Windows OpenSSH, Pageant)는 명령줄의 ssh처럼 씁니다. '
-      + '같은 워크스페이스에서 같은 서버에 같은 사용자로 접속해 있으면 비밀번호를 다시 묻지 않고 그 연결을 같이 씁니다(워크스페이스가 다르면 같이 쓰지 않고 다시 인증합니다). '
-      + 'SSH는 워크스페이스마다 하나입니다: 사이드바에는 SSH 줄 하나만 놓이고, 서버에 더 접속하면 그 SSH 창의 탭으로 열립니다. 사용자 이름도 묻지 않고 세션을 더 열려면 SSH 탭을 오른쪽 클릭 → "세션 복제"(바로 옆 탭으로, Ctrl+Shift+T·D). '
-      + '탭은 SSH 창 안에서 끌어 옮깁니다(창의 가장자리에 놓으면 나눠 보기, 다른 창의 탭 줄에 놓으면 그 창으로). '
-      + '글자 크기는 SSH 창 위쪽의 [가−]·[가+](Ctrl+휠)로 SSH 세션만 따로 바꿉니다. 출력을 파일로 남기려면 SSH 창 위쪽의 [● 출력 기록]을 누르세요. '
-      + '여러 서버에 같은 명령을 넣으려면 SSH 탭을 SSH 창의 가장자리로 끌어다 놓아 나란히 띄운 뒤 SSH 창 위쪽의 [≫ 동시 입력]을 누르세요.'),
+    make('p', 'note', '주소와 포트만 저장합니다. 사용자 이름과 비밀번호는 접속할 때마다 세션 화면에서 묻고 저장하지 않습니다.'),
   ]);
   target.input.focus();
 }

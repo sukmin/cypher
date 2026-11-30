@@ -62,7 +62,7 @@ pub async fn reader_pick(start: Option<String>) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = rfd::FileDialog::new()
             .set_title("문서로 볼 파일")
-            .add_filter("문서(Markdown·글자 파일)", &["md", "markdown", "txt", "log", "json", "toml", "yaml", "yml", "csv"])
+            .add_filter("문서(Markdown·텍스트 파일)", &["md", "markdown", "txt", "log", "json", "toml", "yaml", "yml", "csv"])
             .add_filter("모든 파일", &["*"]);
         if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {
             dialog = dialog.set_directory(dir);

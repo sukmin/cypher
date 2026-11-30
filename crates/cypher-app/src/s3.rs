@@ -130,7 +130,7 @@ fn clip(text: &str) -> String {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}\n… (뒤는 잘랐습니다. 전체 {}바이트)", &text[..end], text.len())
+    format!("{}\n… (뒷부분은 생략했습니다. 전체 {}바이트)", &text[..end], text.len())
 }
 
 /// 접속 하나: 저장소 주소와 풀어 둔 키. 화면의 S3 항목 하나가 접속해 있는 동안 든다.
@@ -248,9 +248,9 @@ fn build_tls(insecure: bool) -> Result<Arc<rustls::ClientConfig>, String> {
 
 fn status_text(status: u16, reason: &str) -> String {
     match status {
-        301 | 302 | 307 | 308 => format!("저장소가 다른 주소로 가라고 답했습니다(HTTP {status}). 저장소 주소와 주소 방식을 확인하세요."),
+        301 | 302 | 307 | 308 => format!("저장소가 다른 주소로 이동하라고 응답했습니다(HTTP {status}). 저장소 주소와 주소 방식을 확인하세요."),
         // 본문 없이 온 거절(HEAD 등)은 까닭을 알 수 없다: 권한이 없을 수도, 키·서명·시계가 틀렸을 수도 있다.
-        401 | 403 => format!("저장소가 거절했습니다 (HTTP {status}: 권한이 없거나 키·서명·시계가 맞지 않습니다)"),
+        401 | 403 => format!("저장소가 거절했습니다 (HTTP {status}). 권한, 키, 서명 방식, PC 시계를 확인하세요."),
         404 => "찾을 수 없습니다 (HTTP 404)".to_string(),
         _ => format!("HTTP {status} {reason}").trim().to_string(),
     }
@@ -274,9 +274,9 @@ fn transport_text(error: &ureq::Transport) -> String {
     let text = error.to_string();
     let lower = text.to_ascii_lowercase();
     if lower.contains("certificate") || lower.contains("unknownissuer") {
-        format!("서버의 인증서를 확인할 수 없습니다: {text} — 사내 인증 기관의 인증서가 Windows에 설치돼 있는지 확인하거나, 접속 정보에서 \"인증서 확인 안 함\"을 켜세요.")
+        format!("서버의 인증서를 확인할 수 없습니다: {text} — 사내 인증서를 Windows에 설치하거나 \"인증서 확인 안 함\"을 켜세요.")
     } else {
-        format!("저장소에 닿지 못했습니다: {text}")
+        format!("저장소에 연결하지 못했습니다: {text}")
     }
 }
 
@@ -542,7 +542,7 @@ impl Client {
         for key in single {
             // `.`·`..`뿐인 마디가 든 키는 주소로 적을 수 없다: 그 하나만 실패로 적는다(닿지 못한 실패로 보고 남은 것을 그만두지 않게).
             if api::has_dot_segment(&key) {
-                failed.push((key, "주소로 적을 수 없는 키(`.`·`..` 마디)라 하나씩 지울 수 없습니다. 저장소의 관리 화면에서 지워 주세요.".into()));
+                failed.push((key, "`.`·`..`이 든 키라 하나씩 지울 수 없습니다. 저장소의 관리 화면에서 지워 주세요.".into()));
                 continue;
             }
             if let Err(fail) = self.delete_one(bucket, &key) {
@@ -600,7 +600,7 @@ impl Client {
         request.query = Client::part_query(upload, None);
         match self.send(&request, Body::None) {
             Ok(_) => why,
-            Err(_) => format!("{why} — 올리다 만 조각을 치우지 못했습니다. 저장소에 남아 자리를 차지할 수 있습니다(저장소의 관리 화면에서 끝나지 않은 올리기를 지워 주세요)."),
+            Err(_) => format!("{why} — 중단된 업로드의 파트를 정리하지 못했습니다. 저장소의 관리 화면에서 끝나지 않은 멀티파트 업로드를 지워 주세요."),
         }
     }
 
@@ -611,7 +611,7 @@ impl Client {
         let size = head.header("content-length").and_then(|length| length.trim().parse::<u64>().ok()).unwrap_or(size);
         // 한 번에 하는 복사(CopyObject)처럼 종류·사용자 메타데이터·표준 헤더(Content-Encoding 등)·저장 등급을 옮긴다.
         if let Some(name) = unreadable_kept(&head) {
-            return Err(format!("`{name}`의 값에 이 프로그램이 다룰 수 없는 글자(한글 등)가 있어, 나눠 복사하면 그 값이 사라집니다. 복사하지 않았습니다."));
+            return Err(format!("`{name}` 값에 한글 등 다룰 수 없는 글자가 있어 복사하지 않았습니다."));
         }
         let mut headers: Vec<(String, String)> = head.header("content-type").map(|kind| vec![("content-type".to_string(), kind.to_string())]).unwrap_or_default();
         let mut names = head.headers_names();
@@ -719,11 +719,10 @@ pub struct TestResult {
 fn test_fail_text(fail: &Fail, bucket: &str) -> String {
     let hint = match fail.code.as_str() {
         "AccessDenied" | "AllAccessDisabled" if bucket.is_empty() => {
-            "저장소에 닿았고 서명도 통한 것으로 보이지만, 이 키로는 버킷 목록을 볼 수 없다는 답입니다. 정해진 버킷만 쓰는 키라면 버킷 칸에 그 버킷 이름을 적어 보세요(접속하면 그 버킷으로 바로 들어갑니다)."
+            "이 키로는 버킷 목록을 볼 수 없습니다. 버킷 칸에 쓸 버킷 이름을 입력해 보세요."
         }
-        "AccessDenied" | "AllAccessDisabled" => "저장소에 닿았고 서명도 통한 것으로 보이지만, 이 키로는 그 버킷의 목록을 볼 수 없다는 답입니다.",
-        "AuthorizationHeaderMalformed" | "PermanentRedirect" => "저장소가 바라는 지역을 답에 적어 주었으면(expecting 뒤의 이름) 그 이름을 지역 칸에 적어 보세요.",
-        "SignatureDoesNotMatch" => "주소와 지역이 따로인 저장소라면 지역 칸에 그 지역을 적어야 합니다.",
+        "AccessDenied" | "AllAccessDisabled" => "이 키로는 그 버킷의 목록을 볼 수 없습니다.",
+        "AuthorizationHeaderMalformed" | "PermanentRedirect" => "응답의 expecting 뒤에 적힌 이름을 리전 칸에 입력해 보세요.",
         _ => return fail.text.clone(),
     };
     format!("{}\n{hint}", fail.text)
@@ -740,10 +739,10 @@ fn test_conn(path: &Path, conn: &vault::ConnInput, unlock: Option<&str>) -> Resu
     let bucket = opened.info.bucket.clone();
     let client = Client::new(opened)?;
     let result = if bucket.is_empty() {
-        client.buckets().map(|buckets| format!("저장소가 답했습니다: 버킷 {}개", buckets.len()))
+        client.buckets().map(|buckets| format!("저장소가 응답했습니다: 버킷 {}개", buckets.len()))
     } else {
         let request = Request { method: "GET", bucket: Some(bucket.clone()), query: api::list_query("", false, 1, None, false), ..Request::default() };
-        client.send(&request, Body::None).map(|_| format!("저장소가 답했습니다: 버킷 {bucket:?}의 목록을 읽을 수 있습니다"))
+        client.send(&request, Body::None).map(|_| format!("저장소가 응답했습니다: 버킷 {bucket:?}의 목록을 읽을 수 있습니다"))
     };
     let exchange = client.history.lock().unwrap_or_else(|e| e.into_inner()).1.back().cloned();
     Ok(match result {
@@ -1075,11 +1074,11 @@ pub async fn s3_put_text(
             Ok(response) => {
                 if let Some(seen) = etag.as_deref().filter(|seen| !seen.is_empty()) {
                     if response.header("etag").unwrap_or("").trim_matches('"') != seen.trim_matches('"') {
-                        return Err("읽은 뒤에 이 객체가 바뀌었습니다(다른 사람이나 다른 프로그램이 고쳤습니다). 저장하지 않았습니다. 고친 글을 복사해 둔 뒤 다시 열어 고쳐 주세요.".into());
+                        return Err("읽은 뒤에 이 객체가 바뀌었습니다. 저장하지 않았으니 수정한 내용을 복사해 두고 다시 열어 주세요.".into());
                     }
                 }
                 if let Some(name) = unreadable_kept(&response) {
-                    return Err(format!("이 객체에 붙은 `{name}`의 값에 이 프로그램이 다룰 수 없는 글자(한글 등)가 있어, 고쳐 저장하면 그 값이 사라집니다. 저장하지 않았습니다. 고친 글을 복사해 두고 다른 도구로 저장해 주세요."));
+                    return Err(format!("`{name}` 값에 한글 등 다룰 수 없는 글자가 있어 저장하지 않았습니다. 다른 도구로 저장해 주세요."));
                 }
             }
             Err(fail) if fail.missing() => return Err("읽은 뒤에 이 객체가 지워졌습니다. 저장하지 않았습니다.".into()),
@@ -1459,13 +1458,13 @@ fn scan_local(paths: &[String], prefix: &str, run: &mut Run) -> Result<(Vec<Loca
         path.file_name().map(|name| name.to_string_lossy().into_owned()).filter(|name| !name.is_empty())
     }
     fn visit(dir: &Path, key: &str, found: &mut Vec<Local>, run: &mut Run) -> Result<(), String> {
-        run.step(&format!("올릴 파일 찾는 중: {}", dir.display()))?;
+        run.step(&format!("업로드할 파일 찾는 중: {}", dir.display()))?;
         // 건너뛴 것은 실패 목록에 까닭과 함께 적는다(끝났다고만 알리고 몇 개를 빼먹은 것을 모르게 하지 않는다).
         let mut children: Vec<std::fs::DirEntry> = Vec::new();
         for child in std::fs::read_dir(dir).map_err(|e| format!("폴더를 읽지 못했습니다({}): {e}", dir.display()))? {
             match child {
                 Ok(child) => children.push(child),
-                Err(e) => run.note(&key.to_string(), &format!("이 폴더 안의 항목 하나를 읽지 못해 올리지 않았습니다: {e}")),
+                Err(e) => run.note(&key.to_string(), &format!("이 폴더 안의 항목 하나를 읽지 못해 업로드하지 않았습니다: {e}")),
             }
         }
         children.sort_by_key(|child| child.file_name());
@@ -1473,12 +1472,12 @@ fn scan_local(paths: &[String], prefix: &str, run: &mut Run) -> Result<(Vec<Loca
         for child in children {
             let Some(name) = name_of(&child.path()) else { continue };
             let Ok(kind) = child.file_type() else {
-                run.note(&format!("{key}{name}"), "종류를 알 수 없어 올리지 않았습니다.");
+                run.note(&format!("{key}{name}"), "종류를 알 수 없어 업로드하지 않았습니다.");
                 continue;
             };
             // 바로 가기(심볼릭 링크·연결 지점)는 따라가지 않는다(끝없이 돌거나 뜻하지 않은 폴더가 올라간다).
             if kind.is_symlink() {
-                run.note(&format!("{key}{name}"), "바로 가기(심볼릭 링크·연결 지점)라 따라가지 않고 올리지 않았습니다.");
+                run.note(&format!("{key}{name}"), "심볼릭 링크·연결 지점이라 업로드하지 않았습니다.");
                 continue;
             }
             if kind.is_dir() {
@@ -1497,7 +1496,7 @@ fn scan_local(paths: &[String], prefix: &str, run: &mut Run) -> Result<(Vec<Loca
     let (mut found, mut folders, mut files) = (Vec::new(), Vec::new(), Vec::new());
     for given in paths {
         let path = Path::new(given);
-        let name = name_of(path).ok_or_else(|| format!("올릴 수 없는 경로입니다: {given}"))?;
+        let name = name_of(path).ok_or_else(|| format!("업로드할 수 없는 경로입니다: {given}"))?;
         let meta = std::fs::metadata(path).map_err(|e| format!("읽을 수 없습니다({given}): {e}"))?;
         if meta.is_dir() {
             let key = format!("{prefix}{name}/");
@@ -1542,7 +1541,7 @@ fn file_sha256(file: &mut std::fs::File, size: u64, run: &Run) -> Result<String,
         let want = left.min(buffer.len() as u64) as usize;
         let read = file.read(&mut buffer[..want]).map_err(|e| e.to_string())?;
         if read == 0 {
-            return Err("올리는 사이 파일이 줄었습니다. 다 쓰인 뒤에 다시 올려 주세요.".into());
+            return Err("업로드하는 사이 파일 크기가 줄었습니다. 파일 쓰기가 끝난 뒤에 다시 업로드해 주세요.".into());
         }
         hasher.update(&buffer[..read]);
         left -= read as u64;
@@ -1585,7 +1584,7 @@ fn upload_file(client: &Client, bucket: &str, local: &Local, mut file: std::fs::
             let response = client.send(&request, Body::Reader(&mut feed, length as u64)).map_err(|fail| fail.text)?;
             let etag = response.header("etag").unwrap_or("").to_string();
             if etag.is_empty() {
-                return Err("저장소가 조각의 확인 값(ETag)을 돌려주지 않았습니다.".into());
+                return Err("저장소가 파트의 ETag를 돌려주지 않았습니다.".into());
             }
             parts.push((number, etag));
             left -= length as u64;
@@ -1603,7 +1602,7 @@ fn upload(client: &Client, bucket: &str, prefix: &str, paths: &[String], run: &m
     // 겹침을 묻지 않고 뒤의 것이 앞의 것을 덮으므로, 아무것도 올리지 않고 알린다.
     let mut seen: HashSet<&str> = HashSet::new();
     if let Some(twice) = locals.iter().find(|local| !seen.insert(local.key.as_str())) {
-        return Err(format!("같은 이름으로 올라가게 되는 것이 둘 이상 있어 올리지 않았습니다: {} (다른 폴더의 같은 이름 파일은 따로 올려 주세요)", twice.key));
+        return Err(format!("같은 이름으로 업로드되는 것이 둘 이상 있어 업로드하지 않았습니다: {} (따로 업로드해 주세요)", twice.key));
     }
     let keys: Vec<&String> = locals.iter().map(|local| &local.key).collect();
     let present = existing(client, bucket, &scopes_of(prefix, &folders, &files, &keys), run)?;
@@ -1651,14 +1650,14 @@ fn upload(client: &Client, bucket: &str, prefix: &str, paths: &[String], run: &m
 #[tauri::command]
 pub fn s3_upload(app: AppHandle, handle: u32, bucket: String, prefix: String, paths: Vec<String>) -> Result<u32, String> {
     let client = client(handle)?;
-    Ok(start_job(handle, "올리기", sink_of(app), move |run| upload(&client, &bucket, &prefix, &paths, run)))
+    Ok(start_job(handle, "업로드", sink_of(app), move |run| upload(&client, &bucket, &prefix, &paths, run)))
 }
 
 /// 올릴 파일을 고른다(여러 개). 취소하면 빈 목록.
 #[tauri::command]
 pub async fn s3_pick_files(start: Option<String>) -> Vec<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("S3 저장소에 올릴 파일");
+        let mut dialog = rfd::FileDialog::new().set_title("S3 저장소에 업로드할 파일");
         if let Some(dir) = start.filter(|dir| Path::new(dir).is_dir()) {
             dialog = dialog.set_directory(dir);
         }
@@ -1735,7 +1734,7 @@ fn prepare_download(target: &Target, job: u32) -> Result<(std::fs::File, PathBuf
     let mut name = target.path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".cypher-part-{}-{job}", std::process::id()));
     let temp = target.path.with_file_name(name);
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| format!("받는 동안 쓸 파일을 만들지 못했습니다({}): {e}", temp.display()))?;
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| format!("다운로드하는 동안 쓸 파일을 만들지 못했습니다({}): {e}", temp.display()))?;
     Ok((file, temp))
 }
 
@@ -1747,7 +1746,7 @@ fn download_one(client: &Client, bucket: &str, target: &Target, mut file: std::f
         let mut buffer = vec![0u8; 256 << 10];
         loop {
             run.check()?;
-            let read = reader.read(&mut buffer).map_err(|e| format!("받다가 끊겼습니다: {e}"))?;
+            let read = reader.read(&mut buffer).map_err(|e| format!("다운로드하다가 끊겼습니다: {e}"))?;
             if read == 0 {
                 break;
             }
@@ -1778,7 +1777,7 @@ fn download(client: &Client, bucket: &str, base: &str, items: &[Item], dest: &Pa
             let _ = std::fs::create_dir_all(&target.path);
             if target.remote.size > 0 {
                 // 이름이 `/`로 끝나는데 내용이 든 객체(드물다): 이 PC에서는 폴더가 되므로 내용은 받지 못한다.
-                run.note(&target.remote.key, "이름이 `/`로 끝나는 객체에 내용이 있어, 폴더만 만들고 내용은 받지 않았습니다.");
+                run.note(&target.remote.key, "이름이 `/`로 끝나는 객체에 내용이 있어, 폴더만 만들고 내용은 다운로드하지 않았습니다.");
             }
             run.event.done += 1;
             continue;
@@ -1819,9 +1818,9 @@ pub fn s3_download(app: AppHandle, handle: u32, bucket: String, base: String, it
     let client = client(handle)?;
     let dest = PathBuf::from(dest);
     if !dest.is_dir() {
-        return Err(format!("내려받을 폴더가 없습니다: {}", dest.display()));
+        return Err(format!("다운로드할 폴더가 없습니다: {}", dest.display()));
     }
-    Ok(start_job(handle, "내려받기", sink_of(app), move |run| download(&client, &bucket, &base, &items, &dest, run)))
+    Ok(start_job(handle, "다운로드", sink_of(app), move |run| download(&client, &bucket, &base, &items, &dest, run)))
 }
 
 // ── 지우기 ──
@@ -1921,11 +1920,11 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
     for item in &plan.items {
         let top = destination(plan, item, &item.key);
         if same_bucket && top == item.key {
-            return Err(format!("같은 자리에는 놓을 수 없습니다: {}", item.key));
+            return Err(format!("같은 위치에는 붙여넣을 수 없습니다: {}", item.key));
         }
         if item.key.ends_with('/') {
             if same_bucket && top.starts_with(&item.key) {
-                return Err(format!("폴더를 자기 안으로는 넣을 수 없습니다: {}", item.key));
+                return Err(format!("폴더를 그 폴더의 하위 폴더로는 붙여넣을 수 없습니다: {}", item.key));
             }
             let found = expand(client, &plan.bucket, std::slice::from_ref(item), run)?;
             pairs.extend(found.into_iter().map(|remote| { let to = destination(plan, item, &remote.key); (remote.key, remote.size, to) }));
@@ -1941,7 +1940,7 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
     if same_bucket {
         let sources: HashSet<&str> = pairs.iter().map(|(from, _, _)| from.as_str()).collect();
         if let Some((_, _, to)) = pairs.iter().find(|(_, _, to)| sources.contains(to.as_str())) {
-            return Err(format!("놓일 자리가 옮기거나 복사할 것과 겹쳐 그만두었습니다({to}). 다른 폴더에 놓아 주세요."));
+            return Err(format!("붙여넣을 위치가 옮기거나 복사할 것과 겹쳐 중단했습니다({to}). 다른 폴더에 붙여넣어 주세요."));
         }
     }
     // 폴더 자리만 나타내는 빈 객체(`이름/`, 크기 0). 내용이 든 것은 여느 객체처럼 다룬다(이미 있으면 묻고, 건너뛰면 원본을 남긴다).
@@ -2128,7 +2127,7 @@ mod tests {
         // 지역을 적지 않으면 주소를 보고 정한 지역(us-east-1)으로 서명한다: 저장소가 거절하고, 까닭과 고칠 곳을 알린다.
         let result = test_conn(&path, &conn("", SECRET, "v4"), None).unwrap();
         assert!(!result.ok && result.region == "us-east-1");
-        assert!(result.text.contains("expecting 'kr-standard'") && result.text.contains("지역 칸"), "{}", result.text);
+        assert!(result.text.contains("expecting 'kr-standard'") && result.text.contains("리전 칸"), "{}", result.text);
         // 주소와 따로 지역을 적으면 통한다. 보낸 요청은 키와 서명을 가려서 돌려준다.
         let result = test_conn(&path, &conn("kr-standard", SECRET, "v4"), None).unwrap();
         assert!(result.ok && result.text.contains("버킷 1개") && result.region == "kr-standard", "{}", result.text);
@@ -2146,7 +2145,7 @@ mod tests {
         assert_eq!(fake.count("GET /"), 4);
         assert!(!path.exists());
         // 적은 것을 읽을 수 없으면 요청을 보내지 않는다.
-        assert!(test_conn(&path, &conn("a/b", SECRET, "v4"), None).unwrap_err().contains("지역 이름"));
+        assert!(test_conn(&path, &conn("a/b", SECRET, "v4"), None).unwrap_err().contains("리전 이름"));
         assert!(test_conn(&path, &conn("kr-standard", "", "v4"), None).unwrap_err().contains("둘 다"));
         assert_eq!(fake.count("GET /"), 4);
 
@@ -2183,7 +2182,7 @@ mod tests {
         let mut away = conn("", SECRET, "v4");
         away.endpoint = "http://127.0.0.1:1".into();
         let result = test_conn(&path, &away, None).unwrap();
-        assert!(!result.ok && result.text.contains("닿지 못했습니다"), "{}", result.text);
+        assert!(!result.ok && result.text.contains("연결하지 못했습니다"), "{}", result.text);
         assert_eq!(result.exchange.unwrap().status, 0);
     }
 
@@ -2414,8 +2413,8 @@ mod tests {
 
         // 하면 안 되는 것: 같은 자리, 자기 안으로, 이름에 `/`.
         for (bad, why) in [
-            (plan(&["src/새 이름.txt"], "src/", false, None), "같은 자리"),
-            (plan(&["dst/renamed/"], "dst/renamed/deep/", true, None), "자기 안"),
+            (plan(&["src/새 이름.txt"], "src/", false, None), "같은 위치"),
+            (plan(&["dst/renamed/"], "dst/renamed/deep/", true, None), "하위 폴더"),
             (plan(&["src/새 이름.txt"], "src/", true, Some("a/b")), "`/`"),
         ] {
             let bad = CopyPlan { base: if bad.items[0].key.starts_with("dst/") { "dst/".into() } else { "src/".into() }, ..bad };
@@ -2805,7 +2804,7 @@ mod tests {
         let gone = Client::for_test(Endpoint::parse("http://127.0.0.1:1", true).unwrap(), Signature::V2, ACCESS, SECRET);
         assert!(gone.buckets().is_err());
         let entry = gone.history.lock().unwrap().1[0].clone();
-        assert!(entry.status == 0 && entry.problem.contains("닿지 못했습니다"), "{entry:?}");
+        assert!(entry.status == 0 && entry.problem.contains("연결하지 못했습니다"), "{entry:?}");
         assert_eq!(entry.request_headers.iter().find(|(name, _)| name == "authorization").unwrap().1, format!("AWS {}****:****", &ACCESS[..4]));
 
         // 100건을 넘으면 오래된 것부터 버린다.

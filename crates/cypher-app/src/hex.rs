@@ -204,7 +204,7 @@ fn find(source: &dyn Source, pattern: &[u8], from: u64, backward: bool, ignore_c
 #[tauri::command]
 pub async fn hex_find(path: String, patches: Vec<Patch>, pattern: Vec<u8>, from: u64, backward: bool, ignore_case: bool) -> Result<Option<u64>, String> {
     if pattern.len() > MAX_PATTERN {
-        return Err(format!("찾을 것이 너무 깁니다({MAX_PATTERN}바이트까지)."));
+        return Err(format!("찾을 내용이 너무 깁니다({MAX_PATTERN}바이트까지)."));
     }
     tauri::async_runtime::spawn_blocking(move || {
         let source = FileSource::open(Path::new(&path), &patches)?;
@@ -272,7 +272,7 @@ fn save(path: &Path, patches: &[Patch], expected: (u64, Option<u64>), force: boo
         return Err("changed-on-disk".into());
     }
     if let Some(bad) = patches.iter().find(|p| p.offset + p.bytes.len() as u64 > now.size) {
-        return Err(format!("파일 끝을 넘는 자리({:#x})를 고쳤습니다. 파일이 줄었으면 다시 여세요.", bad.offset));
+        return Err(format!("파일 끝을 넘는 오프셋({:#x})을 수정했습니다. 파일이 줄었으면 다시 여세요.", bad.offset));
     }
     match target {
         Some(target) if target != path => {
@@ -286,7 +286,7 @@ fn save(path: &Path, patches: &[Patch], expected: (u64, Option<u64>), force: boo
                     permissions.set_readonly(false);
                     std::fs::set_permissions(target, permissions)
                 })
-                .map_err(|e| format!("{}의 읽기 전용을 풀지 못했습니다: {e}", target.display()))
+                .map_err(|e| format!("{}의 읽기 전용 속성을 해제하지 못했습니다: {e}", target.display()))
                 .and_then(|_| write(target, now.size, patches));
             if result.is_err() && !existed {
                 let _ = std::fs::remove_file(target);
@@ -326,14 +326,14 @@ fn write(dest: &Path, size: u64, patches: &[Patch]) -> Result<HexFile, String> {
                 Some(UNABLE_TO_MOVE_REPLACEMENT) => match std::fs::rename(&temp, dest) {
                     // 임시 파일을 원래 이름으로 옮긴다(이때는 원래 파일의 속성을 지키지 못한다).
                     Ok(()) => stat(dest),
-                    Err(again) => Err(format!("저장하다 멈췄습니다. 새 내용은 {}에 남아 있습니다. 그 파일의 이름을 {}(으)로 바꾸세요: {err} / {again}", temp.display(), dest.display())),
+                    Err(again) => Err(format!("저장 중에 중단되었습니다. 새 내용은 {}에 남아 있습니다. 그 파일의 이름을 {}(으)로 바꾸세요: {err} / {again}", temp.display(), dest.display())),
                 },
                 Some(UNABLE_TO_MOVE_REPLACEMENT_2) => {
-                    Err(format!("저장하다 멈췄습니다. 새 내용은 {}에 남아 있고, 원래 파일은 같은 폴더에 다른 이름으로 남았을 수 있습니다: {err}", temp.display()))
+                    Err(format!("저장 중에 중단되었습니다. 새 내용은 {}에 남아 있고, 원래 파일은 같은 폴더에 다른 이름으로 남았을 수 있습니다: {err}", temp.display()))
                 }
                 _ => {
                     let _ = std::fs::remove_file(&temp);
-                    Err(format!("저장하지 못했습니다(다른 프로그램이 파일을 쓰고 있을 수 있습니다. 원래 파일은 그대로입니다): {err}"))
+                    Err(format!("저장하지 못했습니다(원래 파일은 그대로입니다): {err}"))
                 }
             };
         }

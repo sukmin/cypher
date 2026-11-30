@@ -69,7 +69,7 @@ export function parseErd(source) {
       if (found) title = unquote(found[1].trim());
       at += 1;
     }
-    if (at >= lines.length) fail(from + 1, '머리말(---)이 닫히지 않았습니다', '제목 아래 줄에 ---를 한 번 더 적어 닫습니다');
+    if (at >= lines.length) fail(from + 1, '제목 블록(---)이 닫히지 않았습니다', '제목 아래 줄에 ---를 한 번 더 적어 닫습니다');
     at += 1;
   }
 
@@ -78,7 +78,7 @@ export function parseErd(source) {
     const no = at + 1;
     if (!text || text.startsWith('%%')) continue;
     if (text.length > MAX_LINE) {
-      fail(no, `줄이 너무 깁니다(${text.length}자)`, `한 줄은 ${MAX_LINE}자까지 읽습니다. 긴 설명은 줄이거나 나눠 적습니다`);
+      fail(no, `줄이 너무 깁니다(${text.length}자)`, `한 줄은 ${MAX_LINE}자까지입니다`);
       continue;
     }
     let wrongStart = false;
@@ -104,7 +104,7 @@ export function parseErd(source) {
       } else {
         const found = ATTRIBUTE.exec(text);
         if (!found) {
-          fail(no, `속성을 읽지 못했습니다: ${clip(text)}`, '속성은 한 줄에 하나씩 "자료형 이름"으로 적고, 뒤에 PK·FK·UK와 "설명"을 붙일 수 있습니다 (예: bigint id PK "번호")');
+          fail(no, `속성을 읽지 못했습니다: ${clip(text)}`, '"자료형 이름" 순서로 한 줄에 하나씩 적습니다. 예: bigint id PK "번호"');
           continue;
         }
         open.attrs.push({
@@ -137,11 +137,11 @@ export function parseErd(source) {
     if (way) {
       if (way === 'TB' || way === 'BT') direction = 'TB';
       else if (way === 'LR' || way === 'RL') direction = 'LR';
-      else fail(no, `방향을 읽지 못했습니다: ${clip(text)}`, 'direction TB(위에서 아래로) 또는 direction LR(왼쪽에서 오른쪽으로)로 적습니다');
+      else fail(no, `방향을 읽지 못했습니다: ${clip(text)}`, 'direction TB 또는 direction LR로 적습니다');
       continue;
     }
     if (IGNORED.test(text) || wrongStart) continue; // 첫 줄이 틀렸다고 이미 알린 줄은 한 번 더 알리지 않는다.
-    fail(no, `알 수 없는 줄입니다: ${clip(text)}`, '관계는 "A ||--o{ B : 설명", 개체는 "이름 {" 다음 줄부터 속성을 적고 "}"로 닫습니다');
+    fail(no, `알 수 없는 줄입니다: ${clip(text)}`, '관계는 "A ||--o{ B : 설명", 개체는 "이름 {" 다음 줄부터 속성을 한 줄에 하나씩 적고 "}"로 닫습니다');
   }
   if (open) fail(openLine, `개체 "${open.id}"의 { 가 닫히지 않았습니다`, '속성 아래 줄에 }를 적어 닫습니다');
   return { title, direction, entities: [...entities.values()], relations, errors };
@@ -595,7 +595,7 @@ async function svgToPng(node, width, height) {
   canvas.height = Math.round(height * scale);
   canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!blob) throw new Error('그림을 만들지 못했습니다');
+  if (!blob) throw new Error('이미지를 만들지 못했습니다');
   return new Uint8Array(await blob.arrayBuffer());
 }
 
@@ -641,13 +641,13 @@ const GUIDE = [
   '관계: A ||--o{ B : "설명"',
   '  왼쪽 끝  ||  하나     |o  없거나 하나     }|  하나 이상     }o  없거나 여럿',
   '  오른쪽 끝  ||  하나     o|  없거나 하나     |{  하나 이상     o{  없거나 여럿',
-  '  선  --  식별 관계(실선)     ..  비식별 관계(점선)',
-  '개체: 이름 {  다음 줄부터 속성,  } 로 닫기',
-  '속성: 자료형 이름 PK,FK,UK "설명"   (예: bigint id PK "번호")',
-  '보일 이름: CUSTOMER["고객"] {',
-  '방향: direction LR (왼쪽→오른쪽) · direction TB (위→아래, 기본)',
+  '  선  --  실선(식별)     ..  점선(비식별)',
+  '개체: 이름 {  다음 줄부터 속성을 한 줄에 하나씩,  } 로 닫기',
+  '속성: 자료형 이름 PK,FK,UK "설명"   예: bigint id PK',
+  '표시 이름: CUSTOMER["고객"] {',
+  '방향: direction LR · direction TB (기본)',
   '제목: 맨 위에 ---  /  title: 제목  /  ---',
-  '주석: %% 로 시작하는 줄',
+  '주석: %% 로 시작',
 ];
 
 /**
@@ -698,13 +698,13 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     $info,
     button('문법', 'erDiagram 쓰는 법과 예시', (ev) => showMenu(ev, [
       ...GUIDE.map((caption) => ({ caption })),
-      { label: '예시로 바꾸기 (지금 글은 Ctrl+Z로 되살립니다)', action: () => { replaceText(SAMPLE, true); $code.focus(); } },
+      { label: '예시로 바꾸기', action: () => { replaceText(SAMPLE, true); $code.focus(); } },
     ])),
     button('복사', '코드 복사', () => invoke('clipboard_write', { text: $code.value }).then(() => setStatus('ERD 코드를 복사했습니다.'))),
-    button('내보내기', 'PNG·SVG로 저장 · 이미지 항목으로 넣기', (ev) => showMenu(ev, [
+    button('내보내기', 'PNG·SVG로 내보내기', (ev) => showMenu(ev, [
       { label: 'PNG로 저장…', action: () => exportAs('png') },
       { label: 'SVG로 저장…', action: () => exportAs('svg') },
-      { label: '이미지 항목으로 넣기 (같은 워크스페이스)', action: () => exportAs('item') },
+      { label: '이미지 항목으로 넣기', action: () => exportAs('item') },
     ])),
   );
   const body = make('div', 'erd-body');
@@ -781,14 +781,14 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     const drawn = model.entities.length ? drawErd(model, layoutErd(model, measure), theme, measure) : null;
     size = drawn && { width: drawn.width, height: drawn.height };
     $view.replaceChildren(...(drawn ? [drawn.node] : []));
-    $empty.textContent = drawn ? '' : (model.errors.length ? '그릴 수 있는 개체가 없습니다. 아래의 오류를 고쳐 보세요.' : '왼쪽에 erDiagram 글을 쓰면 여기에 그림이 나옵니다. ([문법] 단추: 쓰는 법과 예시)');
+    $empty.textContent = drawn ? '' : (model.errors.length ? '그릴 개체가 없습니다. 아래 오류를 확인하세요.' : '왼쪽에 erDiagram 코드를 적으면 다이어그램이 나옵니다. 쓰는 법은 [문법]에 있습니다.');
     $empty.hidden = !!drawn;
     $info.textContent = `개체 ${model.entities.length} · 관계 ${model.relations.length}${model.errors.length ? ` · 오류 ${model.errors.length}` : ''}`;
     $info.classList.toggle('bad', model.errors.length > 0);
     $problems.replaceChildren(...model.errors.map((error) => {
       const row = make('div', 'erd-problem');
       row.append(make('b', '', `${error.line}번째 줄`), make('span', '', error.message), make('small', '', error.fix));
-      row.title = '이 줄로 가기';
+      row.title = '이 줄로 이동';
       row.onclick = () => goToLine(error.line);
       return row;
     }));
@@ -865,7 +865,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
       stored = now;
     } catch (err) {
       if (!disposed) {
-        setStatus(`ERD를 저장하지 못했습니다: ${err} · 잠시 뒤 다시 저장합니다.`);
+        setStatus(`ERD 자동 저장 실패: ${err}`);
         scheduleSave(SAVE_RETRY_MS);
       }
     }
@@ -898,7 +898,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
 
   async function exportAs(kind) {
     const fresh = parseErd($code.value);
-    if (!fresh.entities.length) return setStatus('내보낼 그림이 없습니다. 개체를 하나 이상 적어 주세요.');
+    if (!fresh.entities.length) return setStatus('내보낼 다이어그램이 없습니다. 개체를 하나 이상 적어 주세요.');
     const theme = readTheme();
     const made = standalone(fresh, layoutErd(fresh, measure), theme, measure);
     const name = title();
@@ -916,7 +916,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
           headers: { 'x-name': encodeURIComponent(name), 'x-ext': 'png' },
         });
         await api.addImages([image], { near: item, source: `ERD: ${name}` });
-        return setStatus('이 항목과 같은 워크스페이스에 이미지 항목으로 넣었습니다.');
+        return setStatus('이미지 항목으로 넣었습니다.');
       }
       setStatus(saved ? `내보냈습니다: ${saved}` : '');
     } catch (err) {
@@ -1008,7 +1008,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
         kept = await invoke('erd_read', { id }); // 아직 적어 둔 것이 없으면 null, 읽지 못하면 오류다.
       } catch (err) {
         unread = true;
-        setStatus(`ERD의 내용을 읽지 못했습니다: ${err} · 이 항목을 다시 보면 다시 읽습니다(그때까지 자동 저장하지 않습니다).`);
+        setStatus(`ERD의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
       }
     }
     $code.value = given ?? kept ?? SAMPLE;
@@ -1044,7 +1044,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
       await flush();
       // 마지막 저장이 실패했으면 그대로 닫지 않는다(닫으면 다시 저장하지 않고, 저장소의 옛 내용만 보관된다).
       return unread || $code.value === stored
-        || confirm('ERD의 마지막으로 고친 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
+        || confirm('ERD의 마지막으로 수정한 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
     },
     dispose: () => {
       disposed = true;

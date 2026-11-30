@@ -83,10 +83,10 @@ fn is_newer(latest: &str, current: &str) -> bool {
 
 /// GitHub의 릴리즈 정보에서 쓸 것만 꺼낸다. 묶음은 이름이 `-windows-x64.zip`으로 끝나고 이 저장소의 릴리즈 주소에 있는 것만 받는다.
 fn parse_release(json: &Value) -> Result<Release, String> {
-    let tag = json["tag_name"].as_str().ok_or("릴리즈 정보의 형식이 바뀌었습니다(버전을 찾지 못함)")?;
+    let tag = json["tag_name"].as_str().ok_or("릴리스 정보의 형식이 바뀌었습니다(버전을 찾지 못함)")?;
     let version = tag.trim().trim_start_matches(['v', 'V']).to_string();
     if version_parts(&version).is_none() {
-        return Err(format!("릴리즈의 버전을 읽지 못했습니다: {tag}"));
+        return Err(format!("릴리스의 버전을 읽지 못했습니다: {tag}"));
     }
     let asset = json["assets"].as_array().into_iter().flatten().find_map(|asset| {
         let name = asset["name"].as_str()?;
@@ -122,7 +122,7 @@ fn latest() -> Result<Release, String> {
         .set("User-Agent", "Cypher")
         .set("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("최신 릴리즈를 확인하지 못했습니다: {e}"))?
+        .map_err(|e| format!("최신 릴리스를 확인하지 못했습니다: {e}"))?
         .into_string()
         .map_err(|e| e.to_string())?;
     parse_release(&serde_json::from_str(&body).map_err(|e| e.to_string())?)
@@ -137,16 +137,16 @@ fn install_dir() -> Result<PathBuf, String> {
 /// 이 자리에서 설치할 수 없는 까닭. 설치할 수 있으면 None.
 fn blocked(release: &Release) -> Option<String> {
     if cfg!(debug_assertions) {
-        return Some("개발용 빌드에서는 설치하지 않습니다(확인만 합니다).".into());
+        return Some("개발용 빌드에서는 설치하지 않습니다.".into());
     }
     let Some(asset) = &release.asset else {
-        return Some("이 릴리즈에는 Windows 64비트 묶음이 없습니다. 릴리즈 페이지에서 직접 받으세요.".into());
+        return Some("이 릴리스에는 Windows 64비트 패키지가 없습니다. 릴리스 페이지에서 직접 다운로드하세요.".into());
     };
     if asset.sha256.is_none() {
-        return Some("이 릴리즈에는 묶음의 확인값(SHA-256)이 없어 설치하지 않습니다. 릴리즈 페이지에서 직접 받으세요.".into());
+        return Some("이 릴리스에는 체크섬(SHA-256)이 없어 설치하지 않습니다. 릴리스 페이지에서 직접 다운로드하세요.".into());
     }
     if asset.size == 0 || asset.size > MAX_SIZE {
-        return Some("묶음의 크기가 이상해 설치하지 않습니다. 릴리즈 페이지에서 직접 받으세요.".into());
+        return Some("패키지의 크기가 올바르지 않아 설치하지 않습니다. 릴리스 페이지에서 직접 다운로드하세요.".into());
     }
     let dir = match install_dir() {
         Ok(dir) => dir,
@@ -159,7 +159,7 @@ fn blocked(release: &Release) -> Option<String> {
             let _ = std::fs::remove_file(&probe);
             None
         }
-        Err(_) => Some(format!("실행 파일이 있는 폴더({})에 쓸 수 없습니다. 릴리즈 페이지에서 직접 받아 바꾸세요.", dir.display())),
+        Err(_) => Some(format!("실행 파일이 있는 폴더({})에 쓸 수 없습니다. 릴리스 페이지에서 직접 다운로드해 교체하세요.", dir.display())),
     }
 }
 
@@ -178,8 +178,8 @@ type Report<'a> = &'a dyn Fn(&'static str, u64, u64);
 
 /// 묶음을 받아 `to`에 저장한다. 받으면서 SHA-256을 구해 `asset`의 것과 견준다. 받는 양은 1%가 바뀔 때마다 알린다.
 fn download(asset: &Asset, to: &Path, report: Report) -> Result<(), String> {
-    let expected = asset.sha256.as_deref().ok_or("묶음의 확인값이 없습니다")?;
-    let response = agent(300).get(&asset.url).set("User-Agent", "Cypher").call().map_err(|e| format!("묶음을 내려받지 못했습니다: {e}"))?;
+    let expected = asset.sha256.as_deref().ok_or("패키지의 체크섬이 없습니다")?;
+    let response = agent(300).get(&asset.url).set("User-Agent", "Cypher").call().map_err(|e| format!("패키지를 다운로드하지 못했습니다: {e}"))?;
     let mut reader = response.into_reader().take(MAX_SIZE + 1);
     let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
@@ -188,7 +188,7 @@ fn download(asset: &Asset, to: &Path, report: Report) -> Result<(), String> {
     let percent = |total: u64| total.saturating_mul(100) / asset.size.max(1);
     report("download", 0, asset.size);
     loop {
-        let read = reader.read(&mut buf).map_err(|e| format!("묶음을 내려받다가 끊겼습니다: {e}"))?;
+        let read = reader.read(&mut buf).map_err(|e| format!("패키지를 다운로드하는 중에 연결이 끊겼습니다: {e}"))?;
         if read == 0 {
             break;
         }
@@ -201,11 +201,11 @@ fn download(asset: &Asset, to: &Path, report: Report) -> Result<(), String> {
     }
     file.flush().map_err(|e| e.to_string())?;
     if total != asset.size {
-        return Err(format!("내려받은 묶음의 크기가 다릅니다({total}바이트, 릴리즈에는 {}바이트).", asset.size));
+        return Err(format!("다운로드한 패키지의 크기가 다릅니다({total}바이트, 릴리스에는 {}바이트).", asset.size));
     }
     let actual: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
     if actual != expected {
-        return Err("내려받은 묶음의 확인값(SHA-256)이 릴리즈의 것과 다릅니다. 설치하지 않았습니다.".into());
+        return Err("다운로드한 패키지의 체크섬(SHA-256)이 맞지 않아 설치하지 않았습니다.".into());
     }
     Ok(())
 }
@@ -218,7 +218,7 @@ fn download(asset: &Asset, to: &Path, report: Report) -> Result<(), String> {
 fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     let relative = zip.parent().zip(zip.file_name()).and_then(|(dir, name)| Some((dir, name, to.strip_prefix(dir).ok()?)));
-    let (dir, zip, to) = relative.ok_or("묶음을 풀 폴더가 묶음이 든 폴더 아래에 있지 않습니다")?;
+    let (dir, zip, to) = relative.ok_or("패키지의 압축을 풀 폴더가 올바르지 않습니다")?;
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let tar = root.join("System32").join("tar.exe");
     let done = Command::new(&tar)
@@ -229,9 +229,9 @@ fn unzip(zip: &Path, to: &Path) -> Result<(), String> {
         .current_dir(dir)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("묶음을 풀지 못했습니다({}): {e}", tar.display()))?;
+        .map_err(|e| format!("패키지의 압축을 풀지 못했습니다({}): {e}", tar.display()))?;
     if !done.status.success() {
-        return Err(format!("묶음을 풀지 못했습니다: {}", String::from_utf8_lossy(&done.stderr).trim()));
+        return Err(format!("패키지의 압축을 풀지 못했습니다: {}", String::from_utf8_lossy(&done.stderr).trim()));
     }
     Ok(())
 }
@@ -255,7 +255,7 @@ fn find_package(unpacked: &Path, names: &[&str]) -> Result<PathBuf, String> {
         .flatten()
         .map(|entry| entry.path())
         .find(|path| path.is_dir() && has(path))
-        .ok_or_else(|| "묶음 안에서 cypher.exe와 cypher-bridge.exe를 찾지 못했습니다. 설치하지 않았습니다.".to_string())
+        .ok_or_else(|| "패키지에 cypher.exe와 cypher-bridge.exe가 없어 설치하지 않았습니다.".to_string())
 }
 
 /// `from` 폴더의 파일들을 `to` 폴더에 놓는다. 이미 있는 파일은 이름을 바꿔 두고(실행 중이어도 된다) 새 파일을 놓는다.
@@ -280,7 +280,7 @@ fn replace_files(from: &Path, to: &Path, stamp: &str) -> Result<Vec<String>, Str
             kept = Some(old);
         }
         done.push((target.clone(), kept));
-        std::fs::copy(from.join(name), &target).map(drop).map_err(|e| format!("{}을(를) 놓지 못했습니다: {e}", target.display()))
+        std::fs::copy(from.join(name), &target).map(drop).map_err(|e| format!("{}을(를) 복사하지 못했습니다: {e}", target.display()))
     };
     let outcome = names.iter().try_for_each(&mut put);
     if let Err(text) = outcome {
@@ -409,16 +409,16 @@ fn install_latest(report: Report) -> Result<String, String> {
     if let Some(reason) = blocked(&release) {
         return Err(reason);
     }
-    let asset = release.asset.as_ref().ok_or("묶음이 없습니다")?;
-    let work = crate::data_dir().ok_or("내려받을 폴더를 찾지 못했습니다")?.join("update").join(std::process::id().to_string());
+    let asset = release.asset.as_ref().ok_or("패키지가 없습니다")?;
+    let work = crate::data_dir().ok_or("다운로드할 폴더를 찾지 못했습니다")?.join("update").join(std::process::id().to_string());
     let target = install_dir()?;
     // 창을 닫았다 다시 열어 한 번 더 누르면 설치가 겹칠 수 있다. 둘은 같은 작업 폴더를 쓰므로 하나만 돌게 한다.
     use std::sync::atomic::Ordering;
     if INSTALLED.lock().unwrap().as_deref() == Some(release.version.as_str()) {
-        return Err(format!("{}은(는) 이미 설치했습니다. Cypher를 다시 시작하면 새 버전으로 뜹니다.", release.version));
+        return Err(format!("{}은(는) 이미 설치했습니다. 다시 시작하면 적용됩니다.", release.version));
     }
     if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("이미 내려받아 설치하고 있습니다. 잠시 뒤에 다시 확인하세요.".into());
+        return Err("이미 다운로드해 설치하고 있습니다. 잠시 뒤에 다시 확인하세요.".into());
     }
     let outcome = install(asset, &target, &work, report);
     INSTALLING.store(false, Ordering::SeqCst);
@@ -487,7 +487,7 @@ fn launch_new(exe: &Path, folder: Option<PathBuf>, spawned: impl FnOnce()) -> Re
     if let Some(folder) = folder {
         launch.env("WEBVIEW2_USER_DATA_FOLDER", folder);
     }
-    let mut child = launch.spawn().map_err(|e| format!("새 버전을 띄우지 못했습니다({}): {e}", exe.display()))?;
+    let mut child = launch.spawn().map_err(|e| format!("새 버전을 실행하지 못했습니다({}): {e}", exe.display()))?;
     spawned();
     let started = std::time::Instant::now();
     while started.elapsed() < NEW_WINDOW_WAIT {
@@ -495,7 +495,7 @@ fn launch_new(exe: &Path, folder: Option<PathBuf>, spawned: impl FnOnce()) -> Re
             return Ok(());
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("새 버전이 뜨지 못하고 끝났습니다({status}). 이 창은 계속 쓸 수 있습니다."));
+            return Err(format!("새 버전이 시작되지 못하고 종료되었습니다({status})."));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -720,7 +720,7 @@ mod tests {
         let wrong = Asset { sha256: Some("0".repeat(64)), ..asset };
         let other = root.join("app2");
         std::fs::create_dir_all(&other).unwrap();
-        assert!(install(&wrong, &other, &root.join("work2"), &|_, _, _| {}).unwrap_err().contains("확인값"));
+        assert!(install(&wrong, &other, &root.join("work2"), &|_, _, _| {}).unwrap_err().contains("체크섬"));
         assert!(std::fs::read_dir(&other).unwrap().next().is_none());
         done(&root);
     }

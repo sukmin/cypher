@@ -79,13 +79,13 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   const $go = button('▶ 실행', '', () => (busy() ? stop() : start()));
   $go.classList.add('run-go');
   const $command = make('input', 'run-command');
-  Object.assign($command, { value: command, placeholder: '실행할 명령 (예: cargo test) — Enter: 실행', spellcheck: false, autocomplete: 'off' });
+  Object.assign($command, { value: command, placeholder: '실행할 명령 (예: cargo test)', spellcheck: false, autocomplete: 'off' });
   const $state = make('span', 'run-state');
   const bar = make('div', 'doc-bar');
   bar.append(
     $go, $command, $state,
-    button('Claude에 넣기', '명령과 출력의 끝부분(고른 글이 있으면 그 글)을 Claude 세션 입력창에 넣기', (ev) => api.toClaude?.(item, report(), ev)),
-    button('출력 복사', '출력 전체를 복사 (고른 글이 있으면 그 글)', () => {
+    button('Claude에 넣기', '명령과 출력 끝부분을 Claude 입력창에 넣기', (ev) => api.toClaude?.(item, report(), ev)),
+    button('출력 복사', '', () => {
       const text = term.getSelection() || output(Infinity);
       if (!text) return setStatus('복사할 출력이 없습니다.');
       return invoke('clipboard_write', { text }).then(() => setStatus('출력을 복사했습니다.')).catch((err) => setStatus(String(err)));
@@ -94,9 +94,9 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   const $term = make('div', 'term run-term');
   // 명령을 아직 정하지 않은 동안의 빈 영역(출력 화면 위를 덮는다): 실행할 파일을 끌어다 놓거나 고르면 명령을 채워 준다.
   const zone = emptyZone(make, {
-    title: '실행할 명령을 위 칸에 적고 Enter를 누르세요',
-    hint: '스크립트나 실행 파일을 여기에 끌어다 놓거나 아래 단추로 고르면 그 파일을 실행하는 명령을 채워 줍니다. 채운 명령은 ▶ 실행을 눌러야 돕니다.',
-    pick: { label: '실행할 파일 고르기…', tip: '실행할 스크립트·실행 파일 고르기', action: () => pickFile() },
+    title: '실행할 명령을 위 칸에 입력하고 Enter를 누르세요',
+    hint: '스크립트나 실행 파일을 끌어다 놓거나 선택하면 명령을 채워 줍니다. 실행은 ▶ 실행으로 합니다.',
+    pick: { label: '실행할 파일 선택…', action: () => pickFile() },
   });
   const $stage = make('div', 'run-stage');
   $stage.append($term, zone.node);
@@ -121,7 +121,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
 
   /** 지금 상태를 말로. `brief`이면 사이드바 줄에 맞게 짧게. */
   function stateText(brief = false) {
-    if (phase === 'idle') return brief ? (command ? '아직 실행하지 않음' : '') : (command ? '아직 실행하지 않음 · ▶를 누르면 실행' : '명령을 적고 Enter');
+    if (phase === 'idle') return brief ? (command ? '아직 실행하지 않음' : '') : (command ? '아직 실행하지 않음' : '명령을 입력하고 Enter');
     if (busy()) {
       const at = new Date(startedAt);
       return brief ? `실행 중 · ${two(at.getHours())}:${two(at.getMinutes())} 시작` : `실행 중 · ${clock(Date.now() - startedAt)}`;
@@ -137,10 +137,10 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   function refresh() {
     zone.node.hidden = !blank();
     $go.textContent = busy() ? '■ 멈춤' : phase === 'idle' ? '▶ 실행' : '▶ 다시 실행';
-    $go.title = busy() ? '명령 멈추기 (프로세스를 끝냅니다)' : `이 폴더에서 실행: ${item.cwd} (Ctrl+Enter)`;
+    $go.title = busy() ? '' : 'Ctrl+Enter';
     $go.classList.toggle('stop', busy());
     $command.readOnly = busy();
-    $command.title = `폴더: ${item.cwd}${busy() ? '\n실행 중에는 명령을 바꿀 수 없습니다.' : ''}`;
+    $command.title = `폴더: ${item.cwd}`;
     $state.textContent = stateText();
     $state.className = `run-state ${busy() ? 'busy' : phase}`;
     clearInterval(clockTimer);
@@ -161,7 +161,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   async function start() {
     const line = $command.value.trim();
     if (busy()) return;
-    if (!line) { $command.focus(); return setStatus('실행할 명령을 적어 주세요.'); }
+    if (!line) { $command.focus(); return setStatus('실행할 명령을 입력하세요.'); }
     command = line;
     $command.value = line;
     phase = 'starting';
@@ -225,7 +225,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     refresh();
     onChange();
     $go.focus();
-    setStatus(`명령을 채웠습니다: ${line} · ▶ 실행(Enter)을 누르면 이 폴더에서 실행합니다: ${item.cwd}`);
+    setStatus(`명령을 채웠습니다: ${line}`);
     return true;
   }
 
@@ -276,7 +276,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   function report() {
     const picked = term.getSelection().trim();
     const body = picked || output(CLAUDE_LINES);
-    return `명령 \`${command || $command.value.trim()}\` (폴더: ${item.cwd}) — ${stateText()}\n${picked ? '고른 출력' : `출력의 끝부분(${CLAUDE_LINES}줄까지)`}:\n${body || '(출력 없음)'}\n`;
+    return `명령 \`${command || $command.value.trim()}\` (폴더: ${item.cwd}) — ${stateText()}\n${picked ? '선택한 출력' : `출력의 끝부분(${CLAUDE_LINES}줄까지)`}:\n${body || '(출력 없음)'}\n`;
   }
 
   /**
@@ -340,7 +340,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     if (ev.key !== 'Enter') return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (busy()) setStatus('실행 중입니다. 다시 실행하려면 먼저 [■ 멈춤]을 누르세요.'); else start();
+    if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start();
   });
   $command.addEventListener('input', () => {
     if (busy()) return;

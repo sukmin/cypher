@@ -105,7 +105,7 @@ fn safe_name(name: &str) -> String {
 fn ask_target(title: &str, name: &str, ext: &str, start: Option<&str>) -> Option<PathBuf> {
     let label = match ext {
         "png" => "PNG 이미지",
-        "svg" => "SVG 그림",
+        "svg" => "SVG 이미지",
         "pdf" => "PDF 문서",
         _ => "파일",
     };

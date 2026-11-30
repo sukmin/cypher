@@ -15,22 +15,22 @@
     <ul id="sessions" tabindex="-1"></ul>
     <div id="tools">
       <button id="waiting" title="대기 중인 세션만 보기 · 다음 대기 세션 (Ctrl+Shift+N)">대기 0</button>
-      <button id="notices" title="알림 기록 (Ctrl+Shift+A) · 숫자: 안 본 알림">알림 0</button>
-      <button id="timers" title="타이머·알람 맞추기 (24시간 이내)">타이머</button>
-      <button id="changes" title="바뀐 파일과 차이 보기 (Ctrl+Shift+G)">변경 내용</button>
+      <button id="notices" title="알림 기록 (Ctrl+Shift+A)">알림 0</button>
+      <button id="timers" title="타이머·알람 맞추기">타이머</button>
+      <button id="changes" title="바뀐 파일 보기·비교 (Ctrl+Shift+G)">변경 내용</button>
     </div>
   </aside>
-  <div id="sidebar-grip" title="끌기: 너비 조절 · 두 번 누르기: 기본 너비"></div>
+  <div id="sidebar-grip" title="드래그: 너비 조절 · 더블클릭: 기본 너비"></div>
   <main>
     <div id="where" hidden></div>
-    <div id="terms"><div id="empty">왼쪽 위의 [+ 워크스페이스]로 워크스페이스를 만들고, 워크스페이스 머리의 +로 세션이나 항목을 더하세요.</div></div>
+    <div id="terms"><div id="empty">왼쪽 위의 [+ 워크스페이스]로 워크스페이스를 만들고, 워크스페이스 이름 줄의 +로 세션이나 항목을 추가하세요.</div></div>
     <div id="composer" hidden>
-      <div id="composer-grip" title="끌기: 높이 조절 · 두 번 누르기: 기본 높이"></div>
+      <div id="composer-grip" title="드래그: 높이 조절 · 더블클릭: 기본 높이"></div>
       <div id="composer-body">
         <textarea id="composer-text" spellcheck="false" autocomplete="off"></textarea>
         <div id="composer-side">
           <button id="composer-send" title="세션 입력창에 넣기 (Ctrl+Enter)">프롬프트</button>
-          <label id="composer-enter-label" title="넣은 뒤 바로 보내기 (끄면 입력창에 넣기만)"><input type="checkbox" id="composer-enter" checked> 바로 전송</label>
+          <label id="composer-enter-label" title="넣은 뒤 바로 보내기"><input type="checkbox" id="composer-enter" checked> 바로 전송</label>
         </div>
       </div>
       <div id="composer-tabs">
@@ -55,7 +55,7 @@
   <aside id="diff" class="side" hidden>
     <div class="side-head">
       <span id="diff-title" class="side-title">변경 내용</span>
-      <button id="diff-refresh" title="다시 읽기">새로 고침</button>
+      <button id="diff-refresh">새로 고침</button>
       <button id="diff-close" class="close" title="닫기">×</button>
     </div>
     <ul id="diff-files" class="side-list"></ul>
@@ -73,8 +73,8 @@
   <dialog id="restarting">
     <b>새 버전으로 다시 시작하는 중입니다</b>
     <progress></progress>
-    <p>새 창이 뜰 때까지 잠시 기다려 주세요. 이 창은 새 창이 뜨면 스스로 닫힙니다.</p>
-    <p class="dim">새 실행 파일을 처음 띄울 때는 Windows가 그 파일을 검사하느라 수십 초 걸릴 수 있습니다.</p>
+    <p>새 창이 뜰 때까지 잠시 기다려 주세요.</p>
+    <p class="dim">처음 실행할 때는 Windows 검사로 수십 초 걸릴 수 있습니다.</p>
   </dialog>
   <dialog id="ask">
     <form method="dialog">

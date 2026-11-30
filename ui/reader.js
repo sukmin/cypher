@@ -127,7 +127,7 @@ function inline(source, ctx, nested = false) {
     }
     if (g.ialt != null) {
       // 그림은 불러오지 않는다(본창은 바깥 그림을 막는다). 이름만 보여 주고, 누르면 그 파일·주소를 연다.
-      const name = `🖼 ${esc(g.ialt.replace(/\\(.)/g, '$1') || '그림')}`;
+      const name = `🖼 ${esc(g.ialt.replace(/\\(.)/g, '$1') || '이미지')}`;
       const target = nested ? '' : cleanDest(g.idest);
       return hold(target ? anchor(target, name, ' reader-image') : `<span class="reader-image">${name}</span>`);
     }
@@ -590,19 +590,19 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   };
   const $title = make('span', 'doc-title');
   const $note = make('span', 'reader-note');
-  const $open = button('파일 열기', 'Markdown·글자 파일 열기 (Ctrl+O)', () => pick());
+  const $open = button('파일 열기', 'Markdown·텍스트 파일 열기 (Ctrl+O)', () => pick());
   const $back = button('← 뒤로', '이전 문서로 (Alt+←)', () => back());
   const $zoom = make('span', 'reader-zoom');
   const tools = [
-    button('새로 고침', '다시 읽기 (바뀌면 자동 갱신)', () => reload()),
-    button('목차', '목차에서 골라 이동', (ev) => contents(ev)),
-    button('찾기', '찾기 (Ctrl+F)', () => find()),
-    button('메모로 편집', '메모 항목으로 열어 고치기', () => api.openMemo?.(path)),
+    button('새로 고침', '', () => reload()),
+    button('목차', '', (ev) => contents(ev)),
+    button('찾기', 'Ctrl+F', () => find()),
+    button('메모로 편집', '', () => api.openMemo?.(path)),
     button('Claude에 넣기', '파일 경로를 Claude 세션 입력창에 넣기', (ev) => api.toClaude?.(item, path, ev)),
-    button('탐색기에서 보기', '탐색기에서 보기', () => outside(path, false)),
-    button('−', '글자 작게 (Ctrl+−, Ctrl+휠)', () => setZoom(currentZoom() - 10)),
+    button('탐색기에서 보기', '', () => outside(path, false)),
+    button('−', '글자 작게 (Ctrl+−)', () => setZoom(currentZoom() - 10)),
     $zoom,
-    button('+', '글자 크게 (Ctrl++, Ctrl+휠) · 기본 크기 (Ctrl+0)', () => setZoom(currentZoom() + 10)),
+    button('+', '글자 크게 (Ctrl++) · 기본 크기 (Ctrl+0)', () => setZoom(currentZoom() + 10)),
   ];
   const bar = make('div', 'doc-bar');
   bar.append($title, $note, $open, $back, ...tools);
@@ -623,8 +623,8 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   // 볼 파일을 아직 정하지 않은 동안의 빈 영역: 파일을 끌어다 놓거나, 고르거나, 경로를 적는다.
   const zone = emptyZone(make, {
     title: '문서로 볼 파일을 여기에 끌어다 놓으세요',
-    hint: 'Markdown(.md)이나 글자 파일을 서식 있는 모습으로 보여 줍니다. 파일이 바뀌면 화면도 따라 바뀝니다.',
-    pick: { label: '파일 고르기…', tip: 'Markdown·글자 파일 고르기 (Ctrl+O)', action: () => pick() },
+    hint: 'Markdown·텍스트 파일을 서식 있게 보여 줍니다. 파일이 바뀌면 자동으로 갱신됩니다.',
+    pick: { label: '파일 선택…', tip: 'Markdown·텍스트 파일 선택 (Ctrl+O)', action: () => pick() },
     path: { placeholder: '또는 파일 경로를 적고 Enter', action: (given) => open(given) },
   });
   const $scroll = make('div', 'reader-scroll');
@@ -676,7 +676,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     $body.className = `reader-body${rich ? '' : ' plain'}`;
     $body.innerHTML = html;
     loaded = true;
-    if (longLine) note(`한 줄이 ${MAX_LINE.toLocaleString('ko-KR')}자를 넘는 글이라 서식 없이 글자 그대로 보여 줍니다`);
+    if (longLine) note(`한 줄이 ${MAX_LINE.toLocaleString('ko-KR')}자를 넘어 서식 없이 보여 줍니다`);
     setScroll(scroll);
     if (findOpen) search(true);
   }
@@ -723,7 +723,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
       if (disposed || watched !== path || loading || stamp === seen) return;
       seen = stamp;
       if (stamp == null) {
-        note(loaded ? '파일이 없어졌습니다. 마지막으로 읽은 내용을 보여 주고 있습니다.' : '파일이 없습니다. 생기면 바로 보여 줍니다.', true);
+        note(loaded ? '파일이 없어졌습니다(마지막으로 읽은 내용).' : '파일이 없습니다.', true);
       } else {
         // 읽지 못하면(너무 크거나 글자 파일이 아님) 파일이 다시 바뀔 때까지는 또 읽지 않는다.
         if (await load(watched, { keep: true })) {
@@ -962,7 +962,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     const picked = selected();
     const link = ev.target.closest?.('[data-href]');
     showMenu(ev, [
-      ...(picked ? [{ label: '선택한 글 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
+      ...(picked ? [{ label: '선택한 텍스트 복사  (Ctrl+C)', action: () => copyText(picked) }] : []),
       ...(link ? [{ label: '링크 주소 복사', action: () => copyText(link.dataset.href) }] : []),
       { label: '찾기…  (Ctrl+F)', action: () => find() },
       { label: '문서 경로 복사', action: () => copyText(path) },

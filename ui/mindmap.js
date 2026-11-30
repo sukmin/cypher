@@ -33,8 +33,8 @@ const MARK_COLORS = [
   ['blue', '파랑', '#3b8fe6'], ['purple', '보라', '#9b6be0'], ['gray', '회색', '#8a939e'],
 ];
 const MARK_EMOJI = [
-  ['✅', '완료'], ['❌', '안 함'], ['❗', '중요'], ['❓', '물음'], ['⚠️', '주의'], ['💡', '생각'], ['🔥', '급함'],
-  ['📌', '고정'], ['👍', '좋음'], ['👎', '나쁨'], ['❤️', '마음'], ['🎯', '목표'], ['⏰', '기한'], ['🤝', '의논'],
+  ['✅', '완료'], ['❌', '안 함'], ['❗', '중요'], ['❓', '질문'], ['⚠️', '주의'], ['💡', '아이디어'], ['🔥', '급함'],
+  ['📌', '고정'], ['👍', '좋음'], ['👎', '나쁨'], ['❤️', '하트'], ['🎯', '목표'], ['⏰', '기한'], ['🤝', '논의'],
   ['🔒', '막힘'], ['🐞', '버그'], ['🚀', '출시'], ['💰', '비용'], ['👀', '검토'], ['🙂', '만족'], ['😟', '걱정'],
 ];
 const STAR_POINTS = Array.from({ length: 10 }, (_, i) => {
@@ -84,7 +84,7 @@ const MARK_ROWS = [];    // 메뉴에 보이는 줄
     row(MARK_COLORS.map(([key, label, color]) => ({ id: `${shape}-${key}`, group: shape, only: true, label: `${label} ${name}`, draw: () => MARK_DRAW[shape](color) })));
   }
   row(MARK_COLORS.map(([, , color], index) => ({ id: `p${index + 1}`, group: 'rank', only: true, label: `순위 ${index + 1}`, draw: () => MARK_DRAW.rank(color, index + 1) })));
-  row([0, 25, 50, 75, 100].map((percent) => ({ id: `task-${percent}`, group: 'task', only: true, label: percent === 100 ? '진행: 끝남' : `진행 ${percent}%`, draw: () => MARK_DRAW.task(percent) })));
+  row([0, 25, 50, 75, 100].map((percent) => ({ id: `task-${percent}`, group: 'task', only: true, label: percent === 100 ? '진행: 완료' : `진행 ${percent}%`, draw: () => MARK_DRAW.task(percent) })));
   for (let i = 0; i < MARK_EMOJI.length; i += 7) {
     row(MARK_EMOJI.slice(i, i + 7).map(([char, label]) => ({ id: char, group: 'emoji', only: false, label, draw: () => MARK_DRAW.emoji(char) })));
   }
@@ -137,8 +137,8 @@ function readToken(token, out) {
 
 /** 표식을 적으려다 틀린 것으로 보이는 낱말(없는 색·번호, 목록에 없는 이모지). */
 const looksLikeMark = (token) => /^(flag|star|task)(-\w*)?$|^p\d+$/i.test(token) || /^\p{Extended_Pictographic}/u.test(token);
-const MARK_HELP = `쓸 수 있는 표식: \`flag-\`·\`star-\` 뒤에 ${MARK_COLORS.map(([key]) => key).join('/')}, \`p1\`~\`p7\`, \`task-0\`/\`25\`/\`50\`/\`75\`/\`100\`, 이모지 ${MARK_EMOJI.map(([char]) => char).join(' ')}. 표식이 아니라 글의 일부라면 줄 끝에 \` {}\`를 덧붙여 주세요.`;
-const ATTR_HELP = '쓸 수 있는 꾸밈: 색 `#rgb`·`#rrggbb`, `fold`, `left`·`right`, 표식(`flag-red`, `star-blue`, `p1`, `task-50`, `✅` …). 꾸밈이 아니라 글의 일부라면 줄 끝에 ` {}`를 덧붙여 주세요.';
+const MARK_HELP = '쓸 수 있는 마커는 아래 "코드 쓰는 법"에 있습니다. 글로 쓰려면 줄 끝에 ` {}`를 붙여 주세요.';
+const ATTR_HELP = '쓸 수 있는 옵션: 색(`#rgb`), `fold`, `left`·`right`, 마커. 글로 쓰려면 줄 끝에 ` {}`를 붙여 주세요.';
 
 /**
  * 줄 끝의 {…} 꾸밈을 떼어 낸다. 아는 낱말이 하나도 없으면 꾸밈이 아니라 글의 일부로 본다.
@@ -152,7 +152,7 @@ function readAttrs(raw, problems) {
     const open = problems && /\{([^{}]*)$/.exec(raw);
     const words = open ? open[1].split(/[\s,]+/).filter(Boolean) : [];
     if (words.length && words.every((word) => readToken(word, {}))) {
-      problems.push({ message: '꾸밈을 `}`로 닫지 않았습니다.', fix: '줄 끝에 `}`를 붙여 주세요.' });
+      problems.push({ message: '옵션을 `}`로 닫지 않았습니다.', fix: '줄 끝에 `}`를 붙여 주세요.' });
     }
     return plain;
   }
@@ -164,10 +164,10 @@ function readAttrs(raw, problems) {
     if (!problems || !meant) return plain;
     for (const token of unknown) {
       problems.push(token.startsWith('#')
-        ? { message: `읽을 수 없는 색입니다: \`${token}\``, fix: '색은 `#` 다음에 16진수 3자리나 6자리로 적습니다. 예: `{#3b9fe6}`' }
+        ? { message: `읽을 수 없는 색입니다: \`${token}\``, fix: '16진수 3자리나 6자리로 적어 주세요. 예: `{#3b9fe6}`' }
         : looksLikeMark(token)
-          ? { message: `없는 표식입니다: \`${token}\``, fix: MARK_HELP }
-          : { message: `모르는 꾸밈입니다: \`${token}\``, fix: ATTR_HELP });
+          ? { message: `없는 마커입니다: \`${token}\``, fix: MARK_HELP }
+          : { message: `알 수 없는 옵션입니다: \`${token}\``, fix: ATTR_HELP });
     }
   }
   return { ...out, text: raw.slice(0, m.index).trim() };
@@ -240,7 +240,7 @@ export function readCode(source) {
     const problems = [];
     const fail = (message, fix) => problems.push({ message, fix });
     const lead = /^[ \t 　]*/.exec(raw)[0];
-    if (/[ 　]/.test(lead)) fail('줄 앞에 보통 빈칸이 아닌 빈칸(전각 빈칸 등)이 있습니다.', '줄 앞의 빈칸을 지우고 스페이스 글쇠로 다시 들여 주세요.');
+    if (/[ 　]/.test(lead)) fail('줄 앞에 전각 공백 같은 특수 공백이 있습니다.', '스페이스 키로 다시 들여써 주세요.');
     const body = raw.slice(lead.length).trimEnd();
     const report = () => { for (const problem of problems) errors.push({ line, ...problem }); };
 
@@ -249,29 +249,29 @@ export function readCode(source) {
       let words = h ? h[1] ?? '' : '';
       if (!h) {
         words = body.replace(/^(#+|[-*+])\s*/, '');
-        fail('첫 줄은 중심 주제여야 합니다.', `\`# \`(샵 하나와 빈칸)로 시작하게 적어 주세요. 예: \`# ${words || '중심 주제'}\``);
+        fail('첫 줄은 중심 주제여야 합니다.', `\`# \`(\`#\` 하나와 공백)으로 시작하게 적어 주세요. 예: \`# ${words || '중심 주제'}\``);
       }
       const attrs = readAttrs(unescapeText(words), problems);
-      if (attrs.fold || attrs.side) fail('중심 주제에는 `fold`·`left`·`right`를 쓸 수 없습니다.', '첫 줄에서 그 낱말을 지워 주세요.');
+      if (attrs.fold || attrs.side) fail('중심 주제에는 `fold`·`left`·`right`를 쓸 수 없습니다.', '첫 줄에서 그 단어를 지워 주세요.');
       root = Object.assign(nodeOf(attrs), { fold: false, side: '', line });
       logic = !!attrs.logic;
       return report();
     }
 
-    if (lead.includes('\t')) fail('들여쓰기에 탭 문자가 있습니다.', '탭을 지우고 빈칸으로 들여 주세요(한 단계에 두 칸).');
+    if (lead.includes('\t')) fail('들여쓰기에 탭 문자가 있습니다.', '탭 대신 공백 두 칸으로 들여써 주세요.');
     const indent = lead.replace(/\t/g, '  ').length; // 탭은 두 칸으로 센다(오류로 알린 뒤 나머지를 계속 읽으려고).
     const bullet = /^[-*+](?:\s+(.*))?$/s.exec(body);
     let words = bullet ? bullet[1] ?? '' : body;
     if (bullet) {
       // 그대로 읽는다.
     } else if (body.startsWith('#')) {
-      fail('중심 주제(`#`로 시작하는 줄)는 첫 줄 하나만 둘 수 있습니다.', '가지로 적으려면 `#` 대신 `- `로 시작해 주세요.');
+      fail('`#` 줄(중심 주제)은 첫 줄에만 쓸 수 있습니다.', '`#` 대신 `- `로 시작해 주세요.');
       words = body.replace(/^#+\s*/, '');
     } else if (/^[-*+][^\s\-*+]/.test(body)) {
       words = body.slice(1);
       fail('`-` 다음에 한 칸을 띄워야 합니다.', `이렇게 적어 주세요: \`- ${words}\``);
     } else {
-      fail('가지는 `- `로 시작해야 합니다.', '줄 앞에 `- `를 붙여 주세요. 윗줄의 글을 잇는 것이라면 윗줄 끝에 `\\n`을 적고 이어서 쓰세요.');
+      fail('가지는 `- `로 시작해야 합니다.', '줄 앞에 `- `를 붙여 주세요.');
     }
 
     // 들여쓰기: 바로 윗줄보다 깊으면 그 하위, 위쪽 어느 가지와 같으면 그 형제. 그 밖에는 어디에 붙을지 알 수 없다.
@@ -279,13 +279,13 @@ export function readCode(source) {
     while (stack.length && stack[stack.length - 1].indent > indent) stack.pop();
     if (stack.length && stack[stack.length - 1].indent === indent) stack.pop();
     else if (before.length && before[before.length - 1] >= indent) {
-      fail(`들여쓰기(${indent}칸)가 위쪽 가지들과 맞지 않습니다.`, `이 줄기에서 쓴 들여쓰기는 ${[...new Set(before)].join('·')}칸입니다. 그중 하나에 맞춰 주세요.`);
+      fail(`들여쓰기(${indent}칸)가 위쪽 가지들과 맞지 않습니다.`, `위쪽 가지의 들여쓰기(${[...new Set(before)].join('·')}칸) 중 하나에 맞춰 주세요.`);
     }
     const parent = stack.length ? stack[stack.length - 1].node : root;
     const depth = stack.length + 1;
     const attrs = readAttrs(unescapeText(words), problems);
-    if (attrs.logic) fail('`logic`은 중심 주제(첫 줄)에만 쓸 수 있습니다.', '이 줄에서 지우고, 필요하면 첫 줄 끝에 `{logic}`을 적어 주세요.');
-    if (attrs.side && depth > 1) fail('`left`·`right`는 중심 주제 바로 아래 가지에만 쓸 수 있습니다.', '이 줄에서 그 낱말을 지워 주세요.');
+    if (attrs.logic) fail('`logic`은 중심 주제(첫 줄)에만 쓸 수 있습니다.', '첫 줄로 옮겨 주세요.');
+    if (attrs.side && depth > 1) fail('`left`·`right`는 중심 주제 바로 아래 가지에만 쓸 수 있습니다.', '이 줄에서 그 단어를 지워 주세요.');
     const node = Object.assign(nodeOf(attrs), { line });
     if (depth > 1) node.side = '';
     parent.children.push(node);
@@ -561,7 +561,7 @@ async function svgToPng(svg, width, height) {
   canvas.height = Math.round(height * scale);
   canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!blob) throw new Error('그림을 만들지 못했습니다');
+  if (!blob) throw new Error('이미지를 만들지 못했습니다');
   return new Uint8Array(await blob.arrayBuffer());
 }
 
@@ -616,26 +616,26 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   const $title = make('span', 'doc-title', '');
   const $zoom = make('span', 'image-zoom', '100%');
   // 그림 ↔ 코드 전환: 지금 화면 쪽이 눌린 모양이다.
-  const $modeMap = button('그림', '그림으로 보기 (Ctrl+E)', () => setMode(false));
-  const $modeCode = button('코드', '코드(개요 글)로 보고 고치기 (Ctrl+E)', () => setMode(true));
+  const $modeMap = button('맵', '마인드맵으로 보기 (Ctrl+E)', () => setMode(false));
+  const $modeCode = button('코드', '코드로 편집 (Ctrl+E)', () => setMode(true));
   const $mode = make('span', 'mm-mode');
   $mode.append($modeMap, $modeCode);
-  const $fold = button('접기', '고른 가지 접기·펴기 (Ctrl+/)', () => toggleFold());
+  const $fold = button('접기', '접기·펼치기 (Ctrl+/)', () => toggleFold());
   // 그림에서만 쓰는 단추(코드 화면에서는 숨긴다).
   const mapOnly = [
     button('+ 하위', '하위 가지 추가 (Tab)', () => addChild()),
     button('+ 형제', '형제 가지 추가 (Enter)', () => addSibling(1)),
-    button('삭제', '고른 가지 삭제 (Delete)', () => removeSelected()),
-    button('색', '고른 가지의 색', (ev) => colorMenu(ev)),
-    button('표식', '표식 붙이기·떼기 (가지 오른쪽 클릭)', (ev) => showMenu(ev, markItems(selected || root))),
+    button('삭제', '선택한 가지 삭제 (Delete)', () => removeSelected()),
+    button('색', '선택한 가지의 색', (ev) => colorMenu(ev)),
+    button('마커', '마커 붙이기·떼기', (ev) => showMenu(ev, markItems(selected || root))),
     $fold,
     button('맞춤', '전체 맞춤 (Ctrl+0)', () => fit()),
-    button('축소', '축소 (Ctrl+-, 휠)', () => zoomBy(1 / 1.25)),
+    button('축소', 'Ctrl+-, 휠', () => zoomBy(1 / 1.25)),
     $zoom,
-    button('확대', '확대 (Ctrl++, 휠)', () => zoomBy(1.25)),
-    button('구조', '펼치는 방향: 양쪽 · 오른쪽', (ev) => showMenu(ev, [
-      { label: `${logic ? '' : '● '}양쪽으로 펼치기 (마인드맵)`, action: () => change(() => { logic = false; }) },
-      { label: `${logic ? '● ' : ''}오른쪽으로만 펼치기 (논리도)`, action: () => change(() => { logic = true; }) },
+    button('확대', 'Ctrl++, 휠', () => zoomBy(1.25)),
+    button('구조', '펼치는 방향', (ev) => showMenu(ev, [
+      { label: `${logic ? '' : '● '}양쪽으로 펼치기`, action: () => change(() => { logic = false; }) },
+      { label: `${logic ? '● ' : ''}오른쪽으로만 펼치기`, action: () => change(() => { logic = true; }) },
     ])),
   ];
   const bar = make('div', 'doc-bar');
@@ -643,14 +643,14 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     $mode,
     ...mapOnly,
     $title,
-    button('열기', '개요 파일(.md, .txt) 열기 (Ctrl+O)', () => openFile()),
-    button('저장', '파일로 저장 (Ctrl+S) · 내용은 자동 보관됨', () => saveFile(false)),
-    button('내보내기', 'PNG·PDF·SVG로 내보내기 · 이미지 항목으로 넣기', (ev) => showMenu(ev, [
+    button('열기', '개요 파일 열기 (Ctrl+O)', () => openFile()),
+    button('저장', '파일로 저장 (Ctrl+S)', () => saveFile(false)),
+    button('내보내기', 'PNG·PDF·SVG로 내보내기', (ev) => showMenu(ev, [
       { label: 'PNG 이미지로 내보내기…', action: () => exportAs('png') },
       { label: 'PDF로 내보내기…', action: () => exportAs('pdf') },
       { label: 'SVG로 내보내기…', action: () => exportAs('svg') },
-      { label: '사이드바의 이미지 항목으로 넣기', action: () => exportAs('item') },
-      { label: '코드(개요 글)를 클립보드에 복사', action: () => { if (settle('복사')) invoke('clipboard_write', { text: text() }).then(() => setStatus('코드(개요 글)를 복사했습니다.')); } },
+      { label: '이미지 항목으로 넣기', action: () => exportAs('item') },
+      { label: '코드 복사', action: () => { if (settle('복사하지')) invoke('clipboard_write', { text: text() }).then(() => setStatus('코드를 복사했습니다.')); } },
       { label: '다른 이름으로 저장…', action: () => saveFile(true) },
     ])),
   );
@@ -663,22 +663,22 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   const $problems = make('div', 'mm-problems');
   const $guide = make('div', 'mm-guide');
   const $guideHead = make('button', 'mm-guide-head');
-  $guideHead.title = '코드 쓰는 법 펴기·접기';
+  $guideHead.title = '펼치기·접기';
   const $guideBody = make('div', 'mm-guide-body');
   for (const [sample, what] of [
     ['# 중심 주제', '첫 줄에 하나만'],
-    ['- 가지', '`- ` 다음에 글. 글 없이 `-`만 적으면 빈 가지'],
+    ['- 가지', '`-`만 적으면 빈 가지'],
     ['  - 하위 가지', '윗줄보다 두 칸 더 들여쓰기'],
     ['- 첫 줄\\n둘째 줄', '`\\n`은 가지 안의 줄 바꿈'],
-    ['- 가지 {#3b9fe6 fold}', '줄 끝 꾸밈: 색 · `fold` 접힘 · `left`/`right` 놓을 쪽 · 첫 줄의 `logic` 오른쪽으로만'],
-    ['- 가지 {flag-red p1 ✅}', `표식: flag-·star- + ${MARK_COLORS.map(([key]) => key).join('/')} · p1~p7 · task-0/25/50/75/100 · ${MARK_EMOJI.map(([char]) => char).join(' ')}`],
+    ['- 가지 {#3b9fe6 fold}', '줄 끝 옵션: 색 · `fold` 접힘 · `left`/`right` 놓을 쪽 · 첫 줄의 `logic` 오른쪽으로만'],
+    ['- 가지 {flag-red p1 ✅}', `마커: flag-·star- + ${MARK_COLORS.map(([key]) => key).join('/')} · p1~p7 · task-0/25/50/75/100 · ${MARK_EMOJI.map(([char]) => char).join(' ')}`],
   ]) {
     const row = make('div', 'mm-guide-row');
     row.title = `${sample}  —  ${what.replace(/`/g, '')}`;
     row.append(make('code', '', sample), rich('', what));
     $guideBody.append(row);
   }
-  $guideBody.lastChild.title = `표식 이름 — 깃발 flag-색 · 별 star-색 (색: ${MARK_COLORS.map(([key, label]) => `${key} ${label}`).join(', ')}) · 순위 p1~p7 · 진행 task-0/25/50/75/100 · ${MARK_EMOJI.map(([char, label]) => `${char} ${label}`).join(' · ')}`;
+  $guideBody.lastChild.title = `마커 이름 — 깃발 flag-색 · 별 star-색 (색: ${MARK_COLORS.map(([key, label]) => `${key} ${label}`).join(', ')}) · 순위 p1~p7 · 진행 task-0/25/50/75/100 · ${MARK_EMOJI.map(([char, label]) => `${char} ${label}`).join(' · ')}`;
   // 쓰는 법은 접어 둘 수 있다(작은 창에서 글 칸이 좁아지지 않게). 접었는지는 기억해 둔다.
   const showGuide = (open) => {
     $guideBody.hidden = !open;
@@ -703,7 +703,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   // 가지 글을 고치는 칸. 고치지 않을 때도 그림의 키를 받는 칸으로 쓴다(보이지 않게 두고 초점만 준다: idleKeys 참고).
   const $edit = make('textarea', 'mm-edit idle');
   Object.assign($edit, { spellcheck: false, autocomplete: 'off', rows: 1 });
-  const $hint = make('div', 'mm-hint', 'Tab: 하위 · Enter: 형제 · 글자 입력·F2·두 번 누르기: 고치기(Shift+Enter: 줄 바꿈, Esc: 취소) · Delete: 지우기 · 가지 끌기: 옮기기 · 휠: 확대·축소 · 빈 곳 끌기: 그림 옮기기 · Shift+빈 곳 끌기·Ctrl+클릭: 여러 개 고르기 · 오른쪽 클릭: 표식·색 · Ctrl+E: 코드');
+  const $hint = make('div', 'mm-hint', 'Tab: 하위 · Enter: 형제 · 글자 입력·F2·더블클릭: 편집 · Delete: 지우기 · 드래그: 옮기기 · 휠: 확대·축소 · Ctrl+클릭: 여러 개 선택 · 오른쪽 클릭: 마커·색 · Ctrl+E: 코드');
   $stage.append($svg, $edit, $hint);
   const body = make('div', 'mm-body');
   body.append($codeView, $stage);
@@ -740,8 +740,8 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (selected) picked.add(selected);
     drawMap($view, nodes, screenColors($stage), family(), editing ? null : selected, editing ? null : picked);
     applyView();
-    $title.textContent = `${path ? `${baseName(path)}${fileDirty() ? ' *' : ''} · ` : ''}가지 ${countAll(root) - 1}개${picked.size > 1 ? ` · ${picked.size}개 고름` : ''}`;
-    $fold.textContent = selected?.fold && selected.children.length ? '펴기' : '접기';
+    $title.textContent = `${path ? `${baseName(path)}${fileDirty() ? ' *' : ''} · ` : ''}가지 ${countAll(root) - 1}개${picked.size > 1 ? ` · ${picked.size}개 선택됨` : ''}`;
+    $fold.textContent = selected?.fold && selected.children.length ? '펼치기' : '접기';
     $title.title = path || '파일로 저장하지 않음 (자동 보관됨)';
   }
   const countAll = (node) => 1 + node.children.reduce((sum, child) => sum + countAll(child), 0);
@@ -1014,14 +1014,14 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       }
     });
     return [
-      { caption: `표식${list.length > 1 ? ` · 고른 가지 ${list.length}개` : ''} · 붙은 것을 다시 누르면 뗍니다` },
+      { caption: `마커${list.length > 1 ? ` · 가지 ${list.length}개` : ''}` },
       ...MARK_ROWS.map((row) => ({
         icons: row.map((mark) => ({
           node: markIcon(mark.id), title: `${mark.label}  {${mark.id}}`, on: node.marks.includes(mark.id),
           action: () => toggle(mark.id),
         })),
       })),
-      ...(list.some((other) => other.marks.length) ? [{ label: '표식 모두 떼기', action: () => change(() => { for (const other of list) other.marks = []; }) }] : []),
+      ...(list.some((other) => other.marks.length) ? [{ label: '마커 모두 떼기', action: () => change(() => { for (const other of list) other.marks = []; }) }] : []),
     ];
   }
 
@@ -1244,12 +1244,12 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (tops.length > 1) {
       await invoke('clipboard_write', { text: toOutline({ ...newNode(''), children: tops }, false).replace(/^.*\n/, '') });
       if (cut) removeNodes(tops);
-      return setStatus(cut ? `가지 ${tops.length}개를 잘라 냈습니다.` : `가지 ${tops.length}개를 개요 글로 복사했습니다.`);
+      return setStatus(cut ? `가지 ${tops.length}개를 잘라 냈습니다.` : `가지 ${tops.length}개를 개요 텍스트로 복사했습니다.`);
     }
     const node = tops[0] || selected || root;
     await invoke('clipboard_write', { text: toOutline(node, false) });
     if (cut && node.parent) removeNode(node);
-    setStatus(cut && node.parent ? '가지를 잘라 냈습니다.' : '가지를 개요 글로 복사했습니다.');
+    setStatus(cut && node.parent ? '가지를 잘라 냈습니다.' : '가지를 개요 텍스트로 복사했습니다.');
   }
 
   async function pasteNode() {
@@ -1450,7 +1450,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     const node = nodeOfEvent(ev);
     if (!node) {
       return showMenu(ev, [
-        { label: '그림 전체가 보이게 (맞춤)', action: () => fit() },
+        { label: '전체 맞춤 (Ctrl+0)', action: () => fit() },
         { label: '붙여넣기', action: () => pasteNode() },
         { label: '되돌리기', action: () => step(undo, redo) },
       ]);
@@ -1459,14 +1459,14 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (picked.size > 1 && picked.has(node)) { selected = node; render(); } else select(node, false);
     const onRoot = !node.parent;
     const tops = picked.size > 1 ? topPicked() : []; // 여러 개를 골랐으면 복사·지우기는 고른 것 모두에, 색·표식도 모두에 한다.
-    const many = tops.length > 1 ? `고른 가지 ${tops.length}개 ` : '';
+    const many = tops.length > 1 ? `선택한 가지 ${tops.length}개 ` : '';
     showMenu(ev, [
-      { label: '하위 가지 더하기 (Tab)', action: () => addChild() },
-      ...(onRoot ? [] : [{ label: '형제 가지 더하기 (Enter)', action: () => addSibling(1) }]),
-      { label: '글 고치기 (F2)', action: () => beginEdit(node) },
+      { label: '하위 가지 추가 (Tab)', action: () => addChild() },
+      ...(onRoot ? [] : [{ label: '형제 가지 추가 (Enter)', action: () => addSibling(1) }]),
+      { label: '텍스트 편집 (F2)', action: () => beginEdit(node) },
       colorItem(node),
       ...markItems(node),
-      ...(!onRoot && node.children.length ? [{ label: node.fold ? '펴기' : '접기', action: () => toggleFold(node) }] : []),
+      ...(!onRoot && node.children.length ? [{ label: node.fold ? '펼치기' : '접기', action: () => toggleFold(node) }] : []),
       ...(node.parent === root && !logic ? [{
         label: node.dir > 0 ? '왼쪽으로 옮기기' : '오른쪽으로 옮기기',
         action: () => { const side = node.dir > 0 ? 'left' : 'right'; change(() => { pinSides(); node.side = side; }); },
@@ -1541,17 +1541,17 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     $problems.className = `mm-problems ${codeErrors.length ? 'bad' : 'ok'}`;
     $modeMap.classList.toggle('blocked', codeErrors.length > 0);
     $modeMap.title = codeErrors.length
-      ? '코드에 오류가 있어 그림으로 바꿀 수 없음 · 아래 안내대로 수정'
-      : '그림으로 보기 (Ctrl+E)';
+      ? '코드 오류를 수정해야 맵으로 볼 수 있습니다'
+      : '마인드맵으로 보기 (Ctrl+E)';
     if (!codeErrors.length) {
-      $problems.replaceChildren(make('div', 'head', `✓ 오류 없음 · 가지 ${countAll(root) - 1}개 — 그림에 반영됐습니다. [그림](Ctrl+E)을 누르면 그림으로 돌아갑니다.`));
+      $problems.replaceChildren(make('div', 'head', `✓ 오류 없음 · 가지 ${countAll(root) - 1}개`));
       return;
     }
     $problems.replaceChildren(
-      make('div', 'head', `오류 ${codeErrors.length}개 — 고치기 전에는 그림으로 바뀌지 않습니다. 그림과 저장된 내용은 마지막으로 올바르던 코드 그대로입니다.`),
+      make('div', 'head', `오류 ${codeErrors.length}개 — 수정하기 전에는 맵에 반영되지 않습니다.`),
       ...codeErrors.slice(0, 50).map((error) => {
         const row = make('button');
-        row.title = '이 줄로 가기';
+        row.title = '이 줄로 이동';
         row.append(make('span', 'where', `${error.line}번째 줄`), rich('', error.message),
           make('span', 'src', lines[error.line - 1] ?? ''), rich('fix', `→ ${error.fix}`));
         row.onclick = () => jumpTo(error.line, true);
@@ -1607,7 +1607,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   /** 코드 화면에 반영하지 못한 글(오류)이 있으면 알려 주고 false. 파일로 쓰기 전에 부른다. `what`: "저장하지"처럼. */
   function settle(what) {
     if (!codeMode || checkCode()) return true;
-    pointAtErrors(`코드에 오류가 ${codeErrors.length}개 있어 ${what} 않았습니다. 아래 안내대로 고친 뒤 다시 해 주세요.`);
+    pointAtErrors(`코드에 오류가 ${codeErrors.length}개 있어 ${what} 않았습니다.`);
     return false;
   }
 
@@ -1628,7 +1628,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       if (focus) jumpTo(row + 1);
     } else {
       if (!checkCode()) {
-        pointAtErrors(`코드에 오류가 ${codeErrors.length}개 있어 그림으로 바꾸지 않았습니다. 아래 안내대로 고쳐 주세요.`);
+        pointAtErrors(`코드에 오류가 ${codeErrors.length}개 있어 맵으로 바꾸지 않았습니다.`);
         return false;
       }
       // 커서가 있던 줄의 가지를 고른다: 그 줄까지 적힌 가지의 수가 곧 차례다.
@@ -1753,7 +1753,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       fileText = now;
       render();
       onChange();
-      setStatus(`저장했습니다: ${target} (UTF-8)`);
+      setStatus(`저장했습니다: ${target}`);
     } catch (err) {
       setStatus(`저장하지 못했습니다: ${err}`);
     }
@@ -1778,7 +1778,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
           headers: { 'x-name': encodeURIComponent(fileName()), 'x-ext': 'png' },
         });
         await api.addImages([image], { near: item, source: `마인드맵: ${fileName()}` });
-        return setStatus('이 항목과 같은 워크스페이스에 이미지 항목으로 넣었습니다.');
+        return setStatus('이미지 항목으로 넣었습니다.');
       } else {
         saved = await printPdf(made);
       }
@@ -1867,7 +1867,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       } catch (err) {
         // 읽지 못한 것은 내용이 없는 것과 다르다. 기본 내용으로 덮어쓰지 않게 자동 저장을 멈추고, 이 항목을 다시 볼 때 다시 읽는다.
         unread = true;
-        setStatus(`마인드맵의 내용을 읽지 못했습니다: ${err} · 이 항목을 다시 보면 다시 읽습니다(그때까지 자동 저장하지 않습니다).`);
+        setStatus(`마인드맵의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
       }
     }
     load(given ?? kept ?? '# 중심 주제\n');
@@ -1929,11 +1929,11 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       if (editing) commitEdit(); // 고치던 가지 글도 보관되게 한다.
       if (codeMode) checkCode(); // 방금 쳐서 아직 검사하지 않은 올바른 글은 먼저 반영한다.
       if (codeMode && $codeText.value !== codeApplied
-        && !confirm('코드에 오류가 있어 아직 그림에 반영되지 않은 글이 있습니다.\n닫으면 그 글은 사라집니다(마지막으로 올바르던 내용은 30일 동안 보관됩니다). 닫을까요?')) return false;
+        && !confirm('코드에 오류가 있어 아직 맵에 반영되지 않은 글이 있습니다.\n닫으면 그 글은 사라집니다(마지막으로 올바르던 내용은 30일 동안 보관됩니다). 닫을까요?')) return false;
       await flush();
       // 마지막 저장이 실패했으면 그대로 닫지 않는다(닫으면 다시 저장하지 않고, 저장소의 옛 내용만 보관된다).
       return unread || stored === text()
-        || confirm('마인드맵의 마지막으로 고친 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
+        || confirm('마인드맵의 마지막으로 수정한 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
     },
     dispose: () => {
       disposed = true;

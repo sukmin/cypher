@@ -60,7 +60,7 @@ pub fn closed_restore(kind: String, id: String, ext: Option<String>) -> Result<b
             }
             ("images", ext)
         }
-        _ => return Err("되살릴 수 없는 종류입니다".into()),
+        _ => return Err("복원할 수 없는 종류입니다".into()),
     };
     restore_in(&crate::user_dir().join(folder), &id, &ext)
 }

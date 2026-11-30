@@ -564,10 +564,10 @@ async fn join(io: &mut Io, conn: Arc<Conn>, scope: &str) -> Result<Option<Arc<Co
         }
     };
     if alive {
-        io.note(&format!("[{} 연결을 같이 씁니다 · 다시 인증하지 않습니다]", conn.label));
+        io.note(&format!("[{} 연결을 같이 씁니다]", conn.label));
         Ok(Some(conn))
     } else {
-        io.note(&format!("[{} 연결이 답하지 않아 새로 접속합니다]", conn.label));
+        io.note(&format!("[{} 연결이 응답하지 않아 새로 접속합니다]", conn.label));
         conn.leave(scope);
         conn.release();
         Ok(None)
@@ -587,7 +587,7 @@ async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String
     let known = known_user(given, &settings);
     if known.is_none() {
         let (host, port) = endpoint(spec, &settings, alias);
-        io.note(&format!("[내장 SSH로 {}에 접속합니다 · 사용자 이름과 비밀번호는 여기서 묻고 저장하지 않습니다]", host_port(&host, port)));
+        io.note(&format!("[내장 SSH로 {}에 접속합니다]", host_port(&host, port)));
     }
     loop {
         let user = match &known {
@@ -603,7 +603,7 @@ async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String
                 Ok(None) => {}
                 Err(Closed) => return None,
             },
-            Live::Elsewhere => io.note("[다른 워크스페이스에서 이 서버에 접속해 있지만, 연결은 워크스페이스끼리 같이 쓰지 않습니다 · 새로 접속합니다]"),
+            Live::Elsewhere => io.note("[연결은 워크스페이스끼리 같이 쓰지 않습니다 · 새로 접속합니다]"),
             Live::None => {}
         }
         match connect(io, &plan, env, scope).await {
@@ -611,7 +611,7 @@ async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String
                 remember(&conn);
                 return Some((conn, scope.to_string()));
             }
-            Login::Retry if known.is_none() && !io.is_killed() => io.note("[사용자 이름부터 다시 묻습니다 · 그만두려면 Ctrl+C]"),
+            Login::Retry if known.is_none() && !io.is_killed() => io.note("[사용자 이름부터 다시 묻습니다 · 중단하려면 Ctrl+C]"),
             Login::Retry | Login::Stop => return None,
         }
     }
@@ -722,7 +722,7 @@ impl client::Handler for Client {
                          경고: {shown}의 서버 키가 바뀌었습니다!\n\
                          @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@{RESET}\n\
                          누군가 연결을 가로채고 있을 수 있습니다(중간자 공격). 서버를 새로 설치했거나 키를 바꾼 것일 수도 있습니다.\n\
-                         서버가 보인 {algorithm} 키의 지문: {fingerprint}\n\
+                         서버가 제시한 {algorithm} 키의 지문: {fingerprint}\n\
                          기록된 키: {} {line}번째 줄\n\
                          서버 관리자에게 바뀐 것이 맞는지 확인한 뒤 그 줄을 지우고 다시 접속하세요. 접속하지 않습니다.",
                         file.display()
@@ -750,10 +750,10 @@ impl client::Handler for Client {
         let (reply, answer) = oneshot::channel();
         // 다른 종류의 키만 기록돼 있는 서버(접속할 때 그 종류를 먼저 달라고 했는데도 다른 종류를 보였다)는 처음 보는 서버가 아니다.
         let head = if others.is_empty() {
-            format!("{YELLOW}{shown}에 처음 접속합니다. 서버가 보인 키가 진짜인지 확인할 길이 없습니다.{RESET}")
+            format!("{YELLOW}{shown}에 처음 접속합니다. 서버가 제시한 키가 진짜인지 확인할 방법이 없습니다.{RESET}")
         } else {
             format!(
-                "{RED}주의: {shown}의 키는 다른 종류({})로 기록돼 있는데, 서버가 기록에 없는 {algorithm} 키를 보였습니다.{RESET}\n\
+                "{RED}주의: {shown}의 키는 다른 종류({})로 기록돼 있는데, 서버가 기록에 없는 {algorithm} 키를 제시했습니다.{RESET}\n\
                  서버가 키를 바꿨거나, 누군가 연결을 가로채고 있을 수 있습니다.",
                 others.join(", ")
             )
@@ -761,7 +761,7 @@ impl client::Handler for Client {
         let question = format!(
             "{head}\n\
              {algorithm} 키의 지문: {fingerprint}\n\
-             서버 관리자에게 받은 지문과 같으면 yes를 치세요. 이 키를 known_hosts에 적고 접속합니다. (yes/no) "
+             서버 관리자에게 받은 지문과 같으면 yes를 입력하세요. 이 키를 known_hosts에 적고 접속합니다. (yes/no) "
         );
         if self.asks.send(Ask::YesNo(question, reply)).is_err() || !answer.await.unwrap_or(false) {
             return Ok(false);
@@ -773,7 +773,7 @@ impl client::Handler for Client {
                 rules::known_host_line(&self.host, self.port, &algorithm, &blob)
             };
             if let Err(err) = append_known_host(learn, &line) {
-                let _ = self.asks.send(Ask::Notice(format!("{YELLOW}known_hosts에 적지 못했습니다({}): {err} · 이번 접속에만 믿습니다{RESET}", learn.display())));
+                let _ = self.asks.send(Ask::Notice(format!("{YELLOW}known_hosts에 적지 못했습니다({}): {err} · 이번 접속에서만 신뢰합니다{RESET}", learn.display())));
             } else {
                 let _ = self.asks.send(Ask::Notice(format!("{GRAY}[{shown}의 키를 {}에 적었습니다]{RESET}", learn.display())));
             }
@@ -981,7 +981,7 @@ async fn connect(io: &mut Io, plan: &Plan, env: &SshEnv, scope: &str) -> Login {
                                 io.fail("접속하지 않습니다.");
                                 return Login::Stop;
                             }
-                            Some(_) => answer = io.ask("yes 또는 no를 치세요: ", true).await,
+                            Some(_) => answer = io.ask("yes 또는 no를 입력하세요: ", true).await,
                         }
                     }
                 }
@@ -1065,7 +1065,7 @@ async fn authenticate(io: &mut Io, handle: &mut client::Handle<Client>, plan: &P
             password(io, handle, plan).await
         } else {
             let known = if methods.is_empty() { "없음".to_string() } else { method_names(&methods) };
-            io.fail(&format!("{}@{}에 인증하지 못했습니다(서버가 받는 방법: {known}).", plan.user, plan.host));
+            io.fail(&format!("{}@{}에 인증하지 못했습니다(서버가 허용하는 방법: {known}).", plan.user, plan.host));
             return false;
         };
         match outcome {
@@ -1125,7 +1125,7 @@ async fn public_keys(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Pl
                         return Outcome::Done;
                     }
                     russh::client::AuthResult::Failure { remaining_methods, partial_success: true } => {
-                        io.note("[공개 키는 받아들였고, 서버가 인증을 더 요구합니다]");
+                        io.note("[공개 키는 승인되었고, 서버가 추가 인증을 요구합니다]");
                         return Outcome::Partial(methods_of(&remaining_methods));
                     }
                     russh::client::AuthResult::Failure { .. } => {}
@@ -1145,7 +1145,7 @@ async fn public_keys(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Pl
         if matches!(key, Err(russh::keys::Error::KeyIsEncrypted)) {
             key = Err(russh::keys::Error::KeyIsEncrypted);
             for attempt in 0..3 {
-                let prompt = if attempt == 0 { format!("키 파일 {}의 암호(비우면 건너뜀): ", path.display()) } else { "암호가 맞지 않습니다. 다시: ".into() };
+                let prompt = if attempt == 0 { format!("키 파일 {}의 암호(비우면 건너뜀): ", path.display()) } else { "암호가 맞지 않습니다. 다시 입력: ".into() };
                 let Some(phrase) = io.ask(&prompt, false).await else { return Outcome::Abort };
                 if phrase.is_empty() {
                     break;
@@ -1178,7 +1178,7 @@ async fn public_keys(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Pl
             }
             Ok(russh::client::AuthResult::Failure { remaining_methods, partial_success }) => {
                 if partial_success {
-                    io.note("[공개 키는 받아들였고, 서버가 인증을 더 요구합니다]");
+                    io.note("[공개 키는 승인되었고, 서버가 추가 인증을 요구합니다]");
                     return Outcome::Partial(methods_of(&remaining_methods));
                 }
                 last_methods = Some(methods_of(&remaining_methods));
@@ -1248,7 +1248,7 @@ async fn keyboard(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Plan)
                 return if partial_success {
                     Outcome::Partial(next)
                 } else if asked {
-                    io.fail("인증하지 못했습니다(답이 맞지 않습니다).");
+                    io.fail("인증하지 못했습니다(응답이 맞지 않습니다).");
                     Outcome::More(next)
                 } else {
                     // 묻지도 않고 거절했다(이 방법을 쓰지 않는 서버).
@@ -1385,7 +1385,7 @@ async fn shell(io: &mut Io, conn: &Arc<Conn>, mut paused: watch::Receiver<bool>)
                 Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
                 Some(ChannelMsg::ExitSignal { signal_name, error_message, .. }) => {
                     code = Some(255);
-                    io.note(&format!("[원격 프로그램이 신호로 끝났습니다: {signal_name:?} {error_message}]"));
+                    io.note(&format!("[원격 프로그램이 신호를 받아 종료되었습니다: {signal_name:?} {error_message}]"));
                 }
                 Some(ChannelMsg::Success) => replies += 1,
                 Some(ChannelMsg::Failure) => {

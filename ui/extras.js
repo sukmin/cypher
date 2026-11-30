@@ -73,15 +73,15 @@ export function showSnippets() {
     row.append(use, remove);
     return row;
   });
-  const add = make('button', 'row add', '+ 새 지시 저장');
+  const add = make('button', 'row add', '+ 새 프롬프트 저장');
   add.onclick = async () => {
     close();
-    const text = await api.ask('저장할 지시', '예: 시험 돌리고 실패한 것만 고쳐줘');
+    const text = await api.ask('저장할 프롬프트', '예: 테스트 돌리고 실패한 것만 고쳐줘');
     if (text) { list.push(text); saveSnippets(list); }
     showSnippets();
   };
-  const note = make('p', 'note', list.length ? '' : '자주 쓰는 지시를 저장해 두면 클릭 한 번으로 입력합니다.');
-  const close = openPopup('자주 쓰는 지시', [...rows, note, add]);
+  const note = make('p', 'note', list.length ? '' : '자주 쓰는 프롬프트를 저장해 두면 클릭 한 번으로 입력합니다.');
+  const close = openPopup('자주 쓰는 프롬프트', [...rows, note, add]);
 }
 
 // ───────────────────────── 기억 내보내기·가져오기 ─────────────────────────
@@ -103,28 +103,28 @@ export async function showMemory(session) {
       const args = command === 'memory_export' ? { cwd, dest: picked } : { cwd, source: picked };
       setStatus(done(await invoke(command, args)));
     } catch (err) {
-      setStatus(`기억 ${command === 'memory_export' ? '내보내기' : '가져오기'} 실패: ${err}`);
+      setStatus(`메모리 ${command === 'memory_export' ? '내보내기' : '가져오기'} 실패: ${err}`);
     }
     close();
     showMemory(s);
   };
   try {
     const info = await invoke('memory_info', { cwd });
-    const exportButton = make('button', 'row add', '내보내기… (이 폴더의 기억을 고른 폴더로 복사)');
+    const exportButton = make('button', 'row add', '내보내기…');
     exportButton.disabled = !info.files;
-    exportButton.onclick = () => run('memory_export', '기억을 내보낼 폴더',
-      (r) => `기억 파일 ${r.copied}개를 내보냈습니다: ${r.target}`);
-    const importButton = make('button', 'row add', '가져오기… (고른 폴더의 기억을 이 폴더로 복사)');
-    importButton.onclick = () => run('memory_import', '가져올 기억이 있는 폴더',
-      (r) => `기억 파일 ${r.copied}개를 가져왔습니다.${r.backup ? ` 기존 기억은 백업했습니다: ${r.backup}` : ''} 새 세션부터 적용됩니다.`);
-    const openButton = make('button', 'row add', '기억 폴더 열기');
+    exportButton.onclick = () => run('memory_export', '메모리를 내보낼 폴더',
+      (r) => `메모리 파일 ${r.copied}개를 내보냈습니다: ${r.target}`);
+    const importButton = make('button', 'row add', '가져오기…');
+    importButton.onclick = () => run('memory_import', '가져올 메모리가 있는 폴더',
+      (r) => `메모리 파일 ${r.copied}개를 가져왔습니다(새 세션부터 적용).${r.backup ? ` 백업: ${r.backup}` : ''}`);
+    const openButton = make('button', 'row add', '메모리 폴더 열기');
     openButton.onclick = () => invoke('memory_open', { cwd }).catch((err) => setStatus(String(err)));
-    close = openPopup('Claude 기억 내보내기·가져오기', [
+    close = openPopup('Claude 메모리 내보내기·가져오기', [
       make('p', 'note', `대상 폴더: ${cwd}`),
-      make('p', 'note', `기억 위치: ${info.dir}`),
-      make('p', 'note', info.files ? `기억 파일 ${info.files}개` : '아직 쌓인 기억이 없습니다.'),
+      make('p', 'note', `메모리 위치: ${info.dir}`),
+      make('p', 'note', info.files ? `메모리 파일 ${info.files}개` : '아직 쌓인 메모리가 없습니다.'),
       exportButton, importButton, openButton,
-      make('p', 'note', '가져올 때 기존 기억은 먼저 백업하고, 색인(MEMORY.md)은 합칩니다. 이름이 같은 파일은 가져온 것으로 바뀝니다.'),
+      make('p', 'note', '가져오면 이름이 같은 파일은 덮어쓰고 MEMORY.md는 합칩니다(기존 메모리는 먼저 백업).'),
     ]);
   } catch (err) {
     setStatus(String(err));
@@ -132,60 +132,60 @@ export async function showMemory(session) {
 }
 
 const HELP = [
-  ['워크스페이스', '세션과 항목은 워크스페이스 안에서만 만듭니다: 사이드바 위의 [+ 워크스페이스]로 워크스페이스를 만들고(이어서 그 워크스페이스의 폴더를 고름. 한 번 정한 폴더는 바꿀 수 없음), 워크스페이스 머리의 +로 세션·항목을 더하기 · 이름 아래 폴더 줄의 [폴더]: 그 폴더를 탐색기에서 열기 · 워크스페이스 오른쪽 클릭: 폴더 열기(정하지 않았으면 정하기)·이름 바꾸기·틀로 저장·삭제'],
-  ['Ctrl+Shift+T·D', '새 세션 (지금 보는 항목의 워크스페이스에, 지금 창 자리에 · SSH 세션을 보고 있고 마지막에 연 것이 SSH면 그 연결을 바로 옆 탭으로 복제) · 화면을 나누려면 사이드바의 항목이나 SSH 탭을 화면 가장자리로 끌어다 놓기'],
+  ['워크스페이스', '사이드바 위의 [+ 워크스페이스]로 만들기(폴더는 나중에 바꿀 수 없음) · 이름 줄의 +: 세션·항목 추가 · [폴더]: 탐색기에서 열기 · 오른쪽 클릭: 폴더 열기·이름 바꾸기·템플릿으로 저장·삭제'],
+  ['Ctrl+Shift+T·D', '새 세션 (SSH 세션을 보고 있고 마지막에 연 것이 SSH면 그 연결을 옆 탭으로 복제) · 화면 나누기: 항목이나 SSH 탭을 화면 가장자리로 끌어다 놓기'],
   ['Ctrl+Shift+W', '세션 닫기'],
   ['Ctrl+Shift+X', '나란히 보기에서 빼기 (세션은 유지)'],
   ['Ctrl+Tab', '다음 세션 (Shift: 이전)'],
   ['Ctrl+Shift+←/→', '나란히 보이는 창 사이 이동'],
-  ['Ctrl+Shift+0~9', '북마크: 지금 보는 항목에 그 숫자를 붙이기 (같은 숫자를 다시 누르면 풂 · 다른 항목이 쓰던 숫자면 옮겨 옴 · 항목 오른쪽 클릭 메뉴의 숫자로도 지정)'],
-  ['Ctrl+0~9', '북마크로 바로 가기: 그 숫자를 붙인 세션·항목을 화면에 띄움 (그 숫자의 북마크가 없으면 원래 동작 — 문서·ERD의 Ctrl+0 등)'],
+  ['Ctrl+Shift+0~9', '북마크: 지금 항목에 숫자 붙이기 (다시 누르면 해제)'],
+  ['Ctrl+0~9', '북마크로 이동'],
   ['Ctrl+Shift+N', '다음 대기 세션으로 이동'],
-  ['Ctrl+Shift+K', '빠른 이동: 항목·명령을 글자로 찾아 가기 (초성도 됩니다: ㄱㅈ → 결제 · 열자마자 Enter: 바로 전에 보던 항목)'],
-  ['Ctrl+Shift+R', '가장 나중에 닫은 항목 다시 열기 (목록은 도구 → 닫은 항목 다시 열기)'],
-  ['Ctrl+Shift+F', '화면에서 찾기 (치는 대로 찾고 개수 표시 · Alt+C: 대/소문자 구분 · Alt+X: 정규식)'],
-  ['Ctrl+Shift+A', '알림 기록: 지나간 완료·승인 대기·Claude가 보낸 알림 모아 보기 (사이드바 아래 [알림 N]의 숫자는 보지 않은 알림)'],
-  ['Ctrl+Shift+G', '변경 내용 옆 창 · 줄을 누르거나 끌어 고르고(Shift+클릭: 범위) 한마디를 적어 Enter: Claude 세션 입력창에 넣기 · 파일 오른쪽 클릭: 되돌리기 · [커밋…]: 고른 파일만 커밋'],
-  ['Ctrl+Shift+P', '자주 쓰는 지시'],
-  ['Ctrl+Shift+O', '새 사이트 항목(브라우저): 빈 페이지로 열리고 위의 주소 칸에 주소를 칩니다'],
+  ['Ctrl+Shift+K', '빠른 이동: 항목·명령 찾기 (초성 가능: ㄱㅈ → 결제 · 열자마자 Enter: 바로 전 항목)'],
+  ['Ctrl+Shift+R', '가장 나중에 닫은 항목 다시 열기'],
+  ['Ctrl+Shift+F', '화면에서 찾기 (Alt+C: 대/소문자 구분 · Alt+X: 정규식)'],
+  ['Ctrl+Shift+A', '알림 기록'],
+  ['Ctrl+Shift+G', '변경 내용 패널 · 줄을 선택하고(Shift+클릭: 범위) 한마디 적어 Enter: Claude 세션 입력창에 넣기 · 파일 오른쪽 클릭: 되돌리기 · [커밋…]: 선택한 파일만 커밋'],
+  ['Ctrl+Shift+P', '자주 쓰는 프롬프트'],
+  ['Ctrl+Shift+O', '새 사이트 항목(브라우저)'],
   ['Ctrl+Shift+H', '새 HTTP 항목'],
   ['Ctrl+Shift+M', '새 메모 항목'],
-  ['Ctrl+Shift+E', '프롬프트 편집기로 (세션 하나만 보일 때 · SSH 세션에는 없음) · Ctrl+Enter: 입력창에 넣기 · Alt+↑/↓: 보낸 프롬프트 기록'],
+  ['Ctrl+Shift+E', '프롬프트 편집기 (SSH 세션 제외) · Ctrl+Enter: 입력창에 넣기 · Alt+↑/↓: 보낸 프롬프트 기록'],
   ['메모: Ctrl+F / Ctrl+R', '찾기 / 바꾸기 (Alt+C 대소문자, Alt+O 단어, Alt+X 정규식)'],
   ['메모: Ctrl+S / Ctrl+O', '저장 / 열기 · Ctrl+G: 줄로 이동 · F5: 시간/날짜 · Alt+Z: 줄 바꿈'],
-  ['이미지: F / 1 / + / -', '창에 맞춤 / 실제 크기 / 확대 / 축소 · Alt(또는 Ctrl)+휠: 커서 기준 확대·축소 · 끌기: 이동'],
-  ['이미지: 휠, ←/→', '같은 워크스페이스의 이전·다음 이미지 · I: 정보 · Ctrl+C: 복사 · Ctrl+S: 저장 · Ctrl+V: 붙여넣기'],
-  ['문서: Ctrl+F / Alt+←', '찾기 / 링크를 따라오기 전 문서로 · 목차 · Ctrl+휠, Ctrl+더하기/빼기/0: 글자 크기 · 파일이 바뀌면 스스로 다시 그림'],
-  ['할 일', 'Space: 체크 · Enter·F2: 고치기(고친 뒤 Enter: 아래에 이어 적기) · Ctrl+Enter: 아래에 넣기 · Tab/Shift+Tab: 하위 일로·위로 · Alt+↑/↓: 옮기기 · Delete: 지우기 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 글로 편집'],
-  ['명령', 'Enter(명령 칸)·Ctrl+Enter: 실행 · [■ 멈춤]: 프로세스 끝내기 · [Claude에 넣기]: 명령과 출력의 끝부분(고른 글)을 세션 입력창에'],
-  ['표', '열 이름 누르기: 정렬(오름 → 내림 → 원래) · Ctrl+F: 거르기 · 칸 누르기: 전체 값 보기 · 방향키: 칸 옮기기 · Ctrl+C: 칸 복사 · Ctrl+O: 다른 파일 · 파일이 바뀌면 스스로 다시 읽음'],
-  ['코드: Ctrl+클릭 / F12', '정의로 가기 (Ctrl+B도 됨 · 받는 쪽의 자료형을 따라감 · 정의 위에서 누르면 구현이나 쓰는 곳을 보여 줌) · Ctrl+Alt+B: 구현으로 가기 · Alt+F7: 쓰는 곳 찾기 · Alt+←/→(마우스의 뒤로·앞으로 단추): 뒤로·앞으로'],
-  ['코드: F8 · [차이]', '바뀐 파일을 한 화면에서 차이(diff)로 보기 ↔ 코드 그대로 보기: 지운 줄은 빨강(−), 더한 줄은 초록(+) · 바뀌지 않은 줄은 접힘(누르면 펼침) · Ctrl+클릭: 그 줄을 코드에서 보기 · [바뀐 파일] 목록은 고친 파일·추가한 파일·삭제한 파일로 나뉨'],
-  ['코드: F7 / Shift+F7', '다음·이전 바뀐 곳으로 (git 기준 · [바뀐 파일]을 누르면 왼쪽에 바뀐 곳이 모여 보임 · 줄 번호 옆의 색 표시를 누르면 이전 내용)'],
-  ['코드: Ctrl+P / Ctrl+T', '파일 찾기(이름:줄번호) / 기호 찾기(머리글자도 됨: gU → getUser) · Ctrl+F12: 이 파일의 구조 · Ctrl+G: 줄로 가기'],
-  ['코드: Ctrl+F / Ctrl+Shift+F', '이 파일에서 찾기 / 프로젝트 전체에서 찾기(대소문자·단어·정규식) · 줄 번호 옆 색 줄: 더한 줄(녹색)·고친 줄(파랑)·지운 자리(빨강) · [바뀐 파일]: 바뀐 파일만 보기 · 위쪽 글꼴 칸·Ctrl+휠: 코드의 글꼴과 글자 크기(앱의 글꼴과 따로)'],
-  ['SSH 세션', '워크스페이스 머리의 + → "+ SSH 세션…": 저장해 둔 서버나 ~/.ssh/config의 호스트를 눌러 접속(Cypher에 든 SSH · 서버는 주소와 포트만 저장하고, 사용자 이름·서버 키 확인·비밀번호는 접속할 때마다 세션 화면에서 물음) · SSH 창 위쪽의 탭 줄: 계정(사용자@주소) 탭을 누르면 그 세션, × 또는 오른쪽 클릭 → 세션 닫기: 묻고 닫음 · 오른쪽 클릭 → 세션 복제: 바로 옆 탭으로(다시 묻지 않음) · 탭을 화면 가장자리로 끌기: 나눠 보기, 다른 SSH 창의 탭 줄로 끌기: 그 창으로 옮기기 · SSH 창 위쪽의 [≫ 동시 입력]: 나란히 보이는 SSH 창에 함께 입력 · [가−] 크기 [가+](Ctrl+휠): SSH 세션의 글자 크기만 바꾸기(크기를 누르면 기본으로) · 연결은 같은 워크스페이스의 세션끼리만 같이 씀(워크스페이스가 다르면 다시 인증) · SSH 세션에는 프롬프트 편집기를 두지 않음'],
-  ['출력 기록', 'SSH 창 위쪽의 [● 출력 기록](셸 세션은 오른쪽 클릭 → 출력을 파일로 기록…): 파일을 고르면 그 뒤의 출력을 끌 때까지 글자로 적음 · 끌 때도 오른쪽 클릭 → 출력 기록 끄기 · 기록 파일을 문서 항목으로 보기'],
-  ['헥사', '0~F: 덮어쓰기 · Tab: 16진수 칸 ↔ 글자 칸 · Shift+방향키: 고르기 · Ctrl+Z/Y: 되돌리기 · Ctrl+S: 저장(Ctrl+Shift+S: 다른 이름으로) · Ctrl+F, F3: 찾기 · Ctrl+G: 자리로 가기 · Ctrl+C/V: 복사·붙여넣기 · 오른쪽 칸 누르기: 그 바이트로'],
-  ['타이머·알람', '사이드바 아래 [타이머]: 몇 분 뒤(타이머)나 몇 시(알람)에 알림 · 24시간 이내 · Cypher가 꺼져 있는 동안 지나간 것은 다시 켠 직후에 알림'],
-  ['워크스페이스 틀', '도구 → 워크스페이스 틀, 또는 워크스페이스 머리 오른쪽 클릭 → 틀로 저장: 워크스페이스의 구성(세션 폴더·메모·사이트·HTTP·문서·할 일·명령·표)을 저장해 두고 한 번에 펼치기'],
-  ['끌어다 놓기', '사이드바에 놓으면 항목으로(이미지·메모·표·HTTP·사이트, 그 밖의 파일은 헥사) · 터미널에 놓으면 경로·글자 입력'],
-  ['사이트(브라우저)', '[캡처]: 화면을 이미지 항목으로(Shift+클릭: 페이지 전체) · [Claude에게]: 같은 워크스페이스의 Claude 세션에 넘기기 · [외부 브라우저]: 기본 브라우저로 열기'],
-  ['마인드맵', 'Tab: 하위 가지 · Enter: 형제 가지(글 없이 Enter: 빈 가지) · 글자 입력·F2: 고치기 · Delete: 지우기 · 끌기: 옮기기 · Alt+↑/↓: 순서 바꾸기'],
-  ['마인드맵', 'Ctrl+E: 그림 ↔ 코드 · 오른쪽 클릭: 표식(깃발·별·순위·진행·이모지)·색 · Ctrl+/: 접기 · Ctrl+Z/Y: 되돌리기 · Ctrl+C/V: 가지 복사·붙여넣기 · 휠: 확대·축소 · 빈 곳 끌기: 그림 옮기기 · Shift+빈 곳 끌기: 여러 개 고르기 · Ctrl+0: 맞춤 · Ctrl+S: 저장'],
-  ['사이드바 빈 곳 클릭 뒤 ↑/↓', '항목 사이를 오가기 (Home/End: 처음·끝, Enter: 그 항목으로 초점)'],
-  ['설정 → 모양', '테마(어두운·밝은·Windows 고전), 글꼴, 글자 크기'],
-  ['Ctrl+Shift+B', '동시 입력 (나란히 보이는 모든 세션) · SSH 세션끼리만 하려면 SSH 창 위쪽의 [≫ 동시 입력]'],
+  ['이미지: F / 1 / + / -', '창에 맞춤 / 실제 크기 / 확대 / 축소 · Alt(또는 Ctrl)+휠: 확대·축소 · 드래그: 이동'],
+  ['이미지: 휠, ←/→', '이전·다음 이미지 · I: 정보 · Ctrl+C: 복사 · Ctrl+S: 저장 · Ctrl+V: 붙여넣기'],
+  ['문서: Ctrl+F / Alt+←', '찾기 / 이전 문서로 · Ctrl+휠, Ctrl+더하기/빼기/0: 글자 크기'],
+  ['할 일', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓: 옮기기 · Delete: 지우기 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
+  ['명령', 'Enter·Ctrl+Enter: 실행 · [■ 멈춤]: 프로세스 끝내기 · [Claude에 넣기]: 명령과 출력 끝부분을 세션 입력창에'],
+  ['표', '열 이름 누르기: 정렬 · Ctrl+F: 필터 · 칸 누르기: 전체 값 보기 · 방향키: 칸 이동 · Ctrl+C: 칸 복사 · Ctrl+O: 다른 파일'],
+  ['코드: Ctrl+클릭 / F12', '정의로 이동 (Ctrl+B) · Ctrl+Alt+B: 구현으로 이동 · Alt+F7: 사용처 찾기 · Alt+←/→(마우스 뒤로·앞으로 버튼): 뒤로·앞으로'],
+  ['코드: F8 · [비교]', '바뀐 파일 비교 보기 ↔ 코드 보기 · Ctrl+클릭: 그 줄을 코드에서 보기'],
+  ['코드: F7 / Shift+F7', '다음·이전 바뀐 곳으로 (git 기준)'],
+  ['코드: Ctrl+P / Ctrl+T', '파일 찾기(이름:줄 번호) / 심벌 찾기(머리글자 가능: gU → getUser) · Ctrl+F12: 파일 구조 · Ctrl+G: 줄로 이동'],
+  ['코드: Ctrl+F / Ctrl+Shift+F', '이 파일에서 찾기 / 프로젝트 전체에서 찾기 · Ctrl+휠: 코드 글자 크기'],
+  ['SSH 세션', '이름 줄의 + → "+ SSH 세션…": 저장한 서버나 ~/.ssh/config의 호스트에 접속 · 탭 오른쪽 클릭: 세션 닫기·세션 복제 · 탭을 화면 가장자리로 드래그: 나눠 보기 · 다른 SSH 창의 탭 줄로 드래그: 그 창으로 옮기기 · [≫ 동시 입력]: 나란히 보이는 SSH 창에 함께 입력 · [가−]/[가+](Ctrl+휠): 글자 크기(크기 숫자 클릭: 기본으로)'],
+  ['출력 기록', 'SSH 창의 [● 출력 기록] 또는 셸 세션 오른쪽 클릭 → 출력을 파일로 기록…: 이후 출력을 파일에 기록 · 끄기: 오른쪽 클릭 → 출력 기록 끄기'],
+  ['헥사', '0~F: 덮어쓰기 · Tab: 16진수 칸 ↔ 텍스트 칸 · Shift+방향키: 선택 · Ctrl+Z/Y: 되돌리기 · Ctrl+S: 저장(Ctrl+Shift+S: 다른 이름으로) · Ctrl+F, F3: 찾기 · Ctrl+G: 오프셋으로 이동 · Ctrl+C/V: 복사·붙여넣기 · 오른쪽 칸 누르기: 그 바이트로'],
+  ['타이머·알람', '사이드바 아래 [타이머]: 몇 분 뒤나 정한 시각에 알림 (24시간 이내)'],
+  ['워크스페이스 템플릿', '워크스페이스 구성을 저장해 두고 한 번에 적용 · 도구 → 워크스페이스 템플릿 · 이름 줄 오른쪽 클릭 → 템플릿으로 저장'],
+  ['끌어다 놓기', '사이드바에 놓으면 항목으로 · 터미널에 놓으면 경로·텍스트 입력'],
+  ['사이트(브라우저)', '[캡처]: 화면을 이미지 항목으로(Shift+클릭: 페이지 전체) · [Claude에게]: Claude 세션에 넘기기 · [외부 브라우저]: 기본 브라우저로 열기'],
+  ['마인드맵', 'Tab: 하위 가지 · Enter: 형제 가지 · 글자 입력·F2: 편집(Shift+Enter: 줄 바꿈 · Esc: 취소) · Delete: 지우기 · 드래그: 옮기기 · Alt+↑/↓: 순서 바꾸기'],
+  ['마인드맵', 'Ctrl+E: 맵 ↔ 코드 · 오른쪽 클릭: 마커·색 · Ctrl+/: 접기 · Ctrl+Z/Y: 되돌리기 · Ctrl+C/V: 가지 복사·붙여넣기 · 휠: 확대·축소 · 빈 곳 드래그: 맵 옮기기 · Shift+빈 곳 드래그·Ctrl+클릭: 여러 개 선택 · Ctrl+0: 맞춤 · Ctrl+S: 저장'],
+  ['사이드바 빈 곳 클릭 뒤 ↑/↓', '항목 사이 이동 (Home/End: 처음·끝, Enter: 그 항목으로)'],
+  ['설정 → 모양', '테마, 글꼴, 글자 크기'],
+  ['Ctrl+Shift+B', '동시 입력 (나란히 보이는 모든 세션)'],
   ['Ctrl+V', '붙여넣기 (이미지 포함) · Ctrl+Shift+V: 이미지를 파일 경로로'],
   ['Ctrl+C', '선택 영역이 있으면 복사'],
-  ['터미널에서 끌기', '끌어 고르면(두 번·세 번 누르기도) 바로 클립보드에 복사 · 끄기: 설정 → 끌어서 고른 글 바로 복사 켜기/끄기 · 오른쪽 클릭: 고른 글이 있으면 복사, 없으면 붙여넣기 · Claude Code가 마우스를 받는 모드에서는 Claude Code가 스스로 고르고 복사함(터미널의 고르기는 Shift+끌기)'],
+  ['터미널에서 드래그', '선택하면(더블클릭·세 번 클릭 포함) 바로 클립보드에 복사(설정에서 끌 수 있음) · 오른쪽 클릭: 선택 영역이 있으면 복사, 없으면 붙여넣기 · Claude Code가 마우스 입력을 받을 때는 Shift+드래그로 선택'],
   ['Shift+Enter', '줄바꿈'],
   ['링크 클릭', '웹 주소는 브라우저, 경로는 탐색기 · Ctrl+클릭: 파일 열기'],
-  ['목록의 [보는 중]·[화면]', '지금 화면에 보이는 항목의 표시: 굵은 왼쪽 띠와 옅은 바탕 · [보는 중]: 입력이 가는 창의 항목 · [화면]: 나란히 보이는 다른 창의 항목'],
-  ['목록에서 Ctrl+클릭', '화면에 보이는 것을 화면에서 빼기 (세션은 유지)'],
-  ['목록에서 끌기', '다른 줄 위·아래: 순서 바꾸기 · 워크스페이스 머리: 그 워크스페이스로 · 화면: 놓은 위치대로 분할(화면을 나누는 것은 끌어다 놓기뿐) · SSH 세션을 SSH 창의 탭 줄에: 그 창의 탭으로 · 워크스페이스 머리를 끌기: 워크스페이스 순서 바꾸기'],
-  ['목록에서 두 번 누르기', '별칭 붙이기 (세션에는 영향 없음)'],
-  ['목록에서 오른쪽 클릭', '별칭·색·워크스페이스, 같은 폴더에 새 세션, 폴더 열기·경로 복사, 종료된 세션 다시 시작 등 · 빈 곳: 새 워크스페이스'],
+  ['목록의 [보는 중]·[화면]', '[보는 중]: 입력이 가는 창의 항목 · [화면]: 나란히 보이는 다른 창의 항목'],
+  ['목록에서 Ctrl+클릭', '화면에서 빼기 (세션은 유지)'],
+  ['목록에서 드래그', '다른 줄 위·아래: 순서 바꾸기 · 이름 줄 위: 그 워크스페이스로 옮기기 · 화면 가장자리: 화면 분할 · SSH 세션을 SSH 창의 탭 줄에: 그 창의 탭으로 · 이름 줄을 드래그: 워크스페이스 순서 바꾸기'],
+  ['목록에서 더블클릭', '별칭 붙이기'],
+  ['목록에서 오른쪽 클릭', '별칭·색·워크스페이스·폴더 열기·경로 복사 등 · 빈 곳: 새 워크스페이스'],
 ];
 
 /**
@@ -203,31 +203,31 @@ export async function showEngine() {
   const chrome = info.engine === 'chrome';
   const major = (version) => Number(String(version).split('.')[0]) || 0;
   // 최신 버전은 인터넷에서 읽어야 하므로, 사용자가 단추를 눌렀을 때만 확인한다.
-  const latest = row('최신 안정판', '아직 확인하지 않았습니다');
+  const latest = row('최신 안정 버전', '아직 확인하지 않았습니다');
   const verdict = make('p', 'note', '');
-  const check = make('button', 'row add', '최신 버전 확인 (인터넷에서 Chrome 안정판 버전을 읽어 옵니다)');
+  const check = make('button', 'row add', '최신 버전 확인');
   openPopup('브라우저 엔진 정보', [
-    row('엔진', chrome ? 'chrome — 설치된 브라우저를 전용 프로필로 띄워 조작' : 'webview — 사이드바의 사이트 항목(앱에 내장된 웹뷰)'),
+    row('엔진', chrome ? 'chrome — 설치된 브라우저' : 'webview — 앱에 내장된 웹뷰'),
     row('브라우저', info.browser),
     row('Chromium 버전', info.version || '알 수 없음'),
     ...(info.path ? [row('실행 파일', info.path)] : []),
     latest, verdict, check,
     make('p', 'note', chrome
-      ? '갱신: 이 브라우저가 스스로 갱신합니다. 수동으로 하려면 평소처럼 그 브라우저를 열어 "도움말 → Chrome 정보"(chrome://settings/help, Edge는 edge://settings/help)에서 업데이트한 뒤, Cypher용 브라우저 창을 닫았다 다시 엽니다.'
-      : '갱신: WebView2 런타임은 Edge와 함께 Windows가 자동으로 갱신합니다. 수동으로 하려면 Edge를 열어 edge://settings/help에서 업데이트하거나 Microsoft의 "WebView2 런타임(Evergreen)" 설치 프로그램을 실행한 뒤 Cypher를 다시 시작합니다.'),
-    make('p', 'note', 'Cypher는 Chromium을 직접 싣지 않아, 엔진 버전은 Cypher 버전과 무관하게 올라갑니다. Cypher는 스스로 버전을 확인하러 나가지 않습니다. 위 단추를 눌렀을 때만 googlechromelabs.github.io에서 최신 버전 번호를 읽습니다(보내는 정보는 없습니다).'),
+      ? '갱신: 브라우저가 자동으로 갱신합니다. 직접 하려면 chrome://settings/help(Edge는 edge://settings/help)에서 업데이트한 뒤 Cypher용 브라우저 창을 다시 엽니다.'
+      : '갱신: Windows가 Edge와 함께 자동으로 갱신합니다. 직접 하려면 edge://settings/help에서 업데이트한 뒤 Cypher를 다시 시작합니다.'),
+    make('p', 'note', '최신 버전 확인을 누를 때만 googlechromelabs.github.io에서 버전 번호를 읽습니다(보내는 정보 없음).'),
   ]);
   check.onclick = async () => {
     check.disabled = true;
     latest.lastChild.textContent = '확인 중…';
     try {
       const newest = await invoke('browser_latest_version');
-      latest.lastChild.textContent = `${newest} (Chrome 안정판)`;
+      latest.lastChild.textContent = `${newest} (Chrome 안정 버전)`;
       const behind = major(newest) - major(info.version);
       verdict.textContent = !info.version ? ''
-        : behind <= 0 ? '최신 단계입니다.'
-        : behind === 1 ? '한 단계 뒤입니다. 새 안정판이 순서대로 배포되는 동안에는 정상입니다(보통 며칠 안에 따라옵니다).'
-        : `${behind}단계 뒤처져 있습니다. 자동 갱신이 멈춘 것일 수 있으니 아래 방법으로 갱신하세요.`;
+        : behind <= 0 ? '최신 버전입니다.'
+        : behind === 1 ? '한 단계 뒤입니다(새 버전이 배포되는 동안에는 정상).'
+        : `${behind}단계 뒤처져 있습니다. 아래 방법으로 갱신하세요.`;
       verdict.style.color = behind >= 2 ? 'var(--dead)' : '';
     } catch (err) {
       latest.lastChild.textContent = String(err);
@@ -268,7 +268,7 @@ function licenseRow() {
   const { make } = api;
   const line = make('div', 'row help');
   const link = make('button', 'web-link', 'MIT 라이선스');
-  link.title = '라이선스 글을 기본 브라우저로 열기';
+  link.title = '기본 브라우저로 열기';
   link.onclick = () => openWeb(`${REPO}/blob/master/LICENSE`);
   line.append(make('kbd', '', '라이선스'), link);
   return line;
@@ -290,7 +290,7 @@ export async function showHelp() {
 /** Cypher 정보: 지금 버전, GitHub 주소, 릴리즈 페이지. 인터넷에 나가지 않는다(주소를 눌렀을 때 기본 브라우저가 연다). */
 export async function showAbout() {
   const { make } = api;
-  const releases = make('button', 'row add', '릴리즈 페이지 열기 (기본 브라우저)');
+  const releases = make('button', 'row add', '릴리스 페이지 열기');
   releases.onclick = () => openWeb(`${REPO}/releases`);
   const update = make('button', 'row add', 'Cypher 업데이트…');
   update.onclick = () => showUpdate();
@@ -298,9 +298,7 @@ export async function showAbout() {
     ...await aboutRows(),
     licenseRow(),
     releases, update,
-    make('p', 'note', 'Cypher는 MIT 라이선스로 공개되어 있어 누구나 쓰고, 고치고, 다시 배포할 수 있습니다. '
-      + '소스 코드와 릴리즈(내려받기·바뀐 내용)는 위 GitHub 주소에 있습니다. 주소를 누르면 기본 브라우저로 엽니다. '
-      + '이 창은 인터넷에 나가지 않습니다. 새 버전이 있는지는 "Cypher 업데이트…"에서 단추를 눌러 확인합니다.'),
+    make('p', 'note', 'Cypher는 MIT 라이선스로 공개되어 누구나 쓰고, 수정하고, 다시 배포할 수 있습니다.'),
   ]);
 }
 
@@ -334,21 +332,20 @@ export async function showUpdate() {
   const bar = make('progress', 'update-bar');
   bar.hidden = true;
   const wait = make('p', 'note update-wait',
-    '설치가 끝날 때까지 Cypher를 끄지 말고 기다려 주세요. 회선에 따라 몇 초에서 몇 분 걸립니다. '
-    + '그동안 세션은 그대로 쓸 수 있고, 이 창을 닫아도 설치는 계속됩니다.');
+    '설치가 끝날 때까지 Cypher를 끄지 마세요. 이 창을 닫아도 설치는 계속됩니다.');
   wait.hidden = true;
-  const check = make('button', 'row add', '업데이트 확인 (인터넷에서 GitHub의 최신 릴리즈를 읽어 옵니다)');
+  const check = make('button', 'row add', '업데이트 확인');
   const install = make('button', 'row add', '');
   install.hidden = true;
-  const page = make('button', 'row add', '릴리즈 페이지 열기 (기본 브라우저)');
+  const page = make('button', 'row add', '릴리스 페이지 열기');
   page.hidden = true;
-  const restart = make('button', 'row add', '지금 다시 시작 (열려 있는 세션은 끝나고, 다시 뜬 뒤 누르면 대화를 이어 갑니다)');
+  const restart = make('button', 'row add', '지금 다시 시작 (열린 세션은 종료됨)');
   restart.hidden = true;
   openPopup('Cypher 업데이트', [
-    row('지금 버전', current || '알 수 없음'),
+    row('현재 버전', current || '알 수 없음'),
     latest, verdict, bar, wait, notes, check, install, restart, page,
-    make('p', 'note', 'Cypher는 스스로 버전을 확인하러 나가지 않습니다. 위 단추를 눌렀을 때만 GitHub(api.github.com, github.com)에 접속하고, 보내는 정보는 없습니다. '
-      + '내려받은 묶음은 GitHub가 알려 주는 확인값(SHA-256)과 견준 뒤에 설치합니다. 설정·메모·워크스페이스는 그대로 둡니다.'),
+    make('p', 'note', '업데이트 확인을 누를 때만 GitHub에 접속합니다(보내는 정보 없음). '
+      + '패키지는 체크섬(SHA-256)을 확인한 뒤 설치하며, 설정·메모·워크스페이스는 그대로 둡니다.'),
   ]);
   let found = null;
   check.onclick = async () => {
@@ -364,13 +361,13 @@ export async function showUpdate() {
         verdict.textContent = '최신 버전을 쓰고 있습니다.';
       } else if (found.latest === installedVersion) {
         // 이미 설치했다. 실행 중인 것은 아직 옛 버전이라 "새 버전"으로 보이지만, 다시 설치할 것은 없다.
-        verdict.textContent = `${installedVersion}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 뜹니다.`;
+        verdict.textContent = `${installedVersion}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 실행됩니다.`;
         restart.hidden = false;
       } else {
         verdict.textContent = found.blocked ? `새 버전이 있습니다. ${found.blocked}` : '새 버전이 있습니다.';
         notes.textContent = found.notes.length > 4000 ? `${found.notes.slice(0, 4000)}\n…` : found.notes;
         notes.hidden = !found.notes;
-        install.textContent = `${found.latest} 내려받아 설치 (${megabytes(found.size)})`;
+        install.textContent = `${found.latest} 다운로드해 설치 (${megabytes(found.size)})`;
         install.hidden = !!found.blocked;
       }
     } catch (err) {
@@ -383,11 +380,11 @@ export async function showUpdate() {
     if (stage === 'download' && total > 0) {
       bar.max = total;
       bar.value = done;
-      verdict.textContent = `내려받는 중… ${megabytes(done)} / ${megabytes(total)} (${Math.floor((done * 100) / total)}%)`;
+      verdict.textContent = `다운로드 중… ${megabytes(done)} / ${megabytes(total)} (${Math.floor((done * 100) / total)}%)`;
     } else {
       bar.removeAttribute('value');
-      verdict.textContent = stage === 'check' ? '최신 릴리즈를 확인하는 중…'
-        : stage === 'unpack' ? '내려받은 묶음을 확인하고 푸는 중…'
+      verdict.textContent = stage === 'check' ? '최신 릴리스를 확인하는 중…'
+        : stage === 'unpack' ? '다운로드한 패키지를 확인하고 압축을 푸는 중…'
         : '실행 파일을 바꾸는 중…';
     }
   };
@@ -397,11 +394,11 @@ export async function showUpdate() {
     install.disabled = check.disabled = true;
     bar.hidden = wait.hidden = false;
     bar.removeAttribute('value');
-    verdict.textContent = '내려받아 설치하는 중…';
+    verdict.textContent = '다운로드해 설치하는 중…';
     if (lastProgress) showProgress(lastProgress);
     try {
       const version = await work;
-      verdict.textContent = `${version}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 뜹니다.`;
+      verdict.textContent = `${version}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 실행됩니다.`;
       install.hidden = true;
       restart.hidden = false;
     } catch (err) {
@@ -585,7 +582,7 @@ export function segmentsOf(lines) {
   for (const segment of segments) {
     const fresh = segment.lines.map((line) => line.newNo).filter((n) => n != null);
     const old = segment.lines.map((line) => line.oldNo).filter((n) => n != null);
-    segment.label = fresh.length ? lineSpan(fresh) : old.length ? `(지워진 줄, 옛 ${lineSpan(old)})` : '';
+    segment.label = fresh.length ? lineSpan(fresh) : old.length ? `(삭제된 줄, 원래 ${lineSpan(old)})` : '';
   }
   return segments;
 }
@@ -620,7 +617,7 @@ function initDiff() {
 
   const commit = make('button', '', '커밋…');
   Object.assign(commit, { id: 'diff-commit', disabled: true, onclick: showCommit });
-  commit.title = '고른 파일만 커밋 (푸시 안 함)';
+  commit.title = '선택한 파일만 커밋 (푸시 안 함)';
   $('diff-refresh').before(commit);
 
   const bar = make('div');
@@ -630,14 +627,14 @@ function initDiff() {
   const text = make('textarea');
   Object.assign(text, {
     id: 'diff-quote-text', rows: 1, spellcheck: false, autocomplete: 'off',
-    placeholder: '이 부분을 어떻게 할지 적으세요 (Enter: 세션에 넣기 · Shift+Enter: 줄바꿈)',
+    placeholder: '이 부분을 어떻게 할지 적으세요 (Enter: 세션에 넣기)',
   });
   const send = make('button', 'send', '세션에 넣기');
   send.id = 'diff-quote-send';
-  send.title = '고른 줄과 글을 세션 입력창에 넣기 (Enter) · 보내지는 않음';
+  send.title = '보내지 않고 입력창에만 넣기 (Enter)';
   send.onclick = sendQuote;
-  const clear = make('button', '', '선택 풀기');
-  clear.title = '고른 줄 풀기 (Esc)';
+  const clear = make('button', '', '선택 해제');
+  clear.title = '줄 선택 해제 (Esc)';
   clear.onclick = () => clearPicked();
   bar.append(where, text, send, clear);
   $view.after(bar);
@@ -700,7 +697,7 @@ function initDiff() {
       ev.preventDefault();
       const copied = pickedLines().map((line) => line.text.slice(1)).join('\n');
       api.invoke('clipboard_write', { text: copied })
-        .then(() => api.setStatus(`고른 ${picked.size}줄을 복사했습니다.`))
+        .then(() => api.setStatus(`선택한 ${picked.size}줄을 복사했습니다.`))
         .catch((err) => api.setStatus(String(err)));
     }
   });
@@ -744,7 +741,7 @@ async function loadDiff() {
     $files.replaceChildren(...changes.files.map((file) => {
       const row = make('li', file.path === diffSelected ? 'selected' : '');
       row.append(make('span', `status ${file.untracked ? 'new' : ''}`, file.status), make('span', 'path', file.path));
-      row.title = `${file.from ? `${file.from} → ` : ''}${file.path}\n클릭: 차이 보기 · 두 번 누르기: 열기 · 오른쪽 클릭: 메뉴`;
+      row.title = `${file.from ? `${file.from} → ` : ''}${file.path} (더블클릭: 열기)`;
       row.dataset.path = file.path;
       row.onclick = () => selectFile(file);
       row.ondblclick = () => openChanged(diffRoot, file.path, true);
@@ -815,7 +812,7 @@ function renderDiff(root, path, text) {
     row.append(make('span', 'no', `${number(line.oldNo)} ${number(line.newNo)} `), make('span', 'code', line.text || ' '));
     return row;
   });
-  if (all.length > MAX_DIFF_LINES) rows.push(make('div', 'meta', `… (${MAX_DIFF_LINES}줄까지만 보여 줍니다. 전체는 파일을 열어 보세요)`));
+  if (all.length > MAX_DIFF_LINES) rows.push(make('div', 'meta', `… (${MAX_DIFF_LINES}줄까지만 표시)`));
   $view.replaceChildren(...rows);
   $view.scrollTop = 0;
 }
@@ -911,17 +908,17 @@ function sendQuote() {
   const $text = $('diff-quote-text');
   const targets = quoteTargets();
   if (!targets.length) {
-    return api.setStatus('넣을 Claude 세션이 없습니다. 이 워크스페이스에 Claude 세션을 연 뒤 다시 누르세요(고른 줄과 적은 글은 그대로 있습니다).');
+    return api.setStatus('넣을 Claude 세션이 없습니다. 이 워크스페이스에 Claude 세션을 연 뒤 다시 누르세요.');
   }
   const give = (target) => {
     const now = pickedLines(); // 고르는 사이 차이가 새로 그려졌을 수 있다.
-    if (!now.length) return api.setStatus('고른 줄이 풀렸습니다(차이가 바뀌었습니다). 다시 골라 주세요.');
+    if (!now.length) return api.setStatus('변경 내용이 바뀌어 줄 선택이 해제되었습니다. 다시 선택해 주세요.');
     const text = quoteLines(diffSelected, now, $text.value);
     $text.value = '';
     $text.style.height = 'auto';
     clearPicked(false);
     if (api.pasteTo) api.pasteTo(target.s, text); else api.pasteText(text);
-    api.setStatus(`"${target.label}" 입력창에 넣었습니다(보내지는 않았습니다). 확인한 뒤 Enter로 보내세요.`);
+    api.setStatus(`"${target.label}" 입력창에 넣었습니다. 확인한 뒤 Enter로 보내세요.`);
   };
   if (targets.length === 1) return give(targets[0]);
   const rect = $('diff-quote-send').getBoundingClientRect();
@@ -959,11 +956,11 @@ function fileMenu(file, ev) {
 /** 파일 하나의 변경을 마지막 커밋의 내용으로 되돌린다. 되돌리기 전의 차이는 앱이 파일로 보관한다. */
 async function revertFile(root, file) {
   const { invoke, setStatus } = api;
-  const what = file.status === '삭제' ? '지운 파일을 되살립니다' : '마지막 커밋의 내용으로 돌아갑니다';
-  if (!confirm(`"${file.path}"의 변경을 되돌릴까요?\n${what}. 되돌리기 전의 차이는 파일로 보관해 둡니다.`)) return;
+  const what = file.status === '삭제' ? '삭제한 파일을 복원합니다' : '마지막 커밋의 내용으로 돌아갑니다';
+  if (!confirm(`"${file.path}"의 변경을 되돌릴까요?\n${what}. 되돌리기 전의 변경 내용은 파일로 보관해 둡니다.`)) return;
   try {
     const saved = await invoke('git_revert', { root, path: file.path, from: file.from || null, untracked: !!file.untracked });
-    setStatus(`되돌렸습니다: ${file.path} (되돌리기 전 차이 보관: ${saved})`);
+    setStatus(`되돌렸습니다: ${file.path} (백업: ${saved})`);
   } catch (err) {
     setStatus(`되돌리지 못했습니다: ${err}`);
   }
@@ -992,13 +989,13 @@ function showCommit() {
   Object.assign(all, { type: 'checkbox', checked: true });
   const count = make('span', 'row-note', '');
   const head = make('label', 'commit-file commit-all');
-  head.append(all, make('span', 'path', '모두 고르기'), count);
+  head.append(all, make('span', 'path', '모두 선택'), count);
   const list = make('div', 'commit-files');
   list.append(...checks.map((check) => check.row));
   const message = make('textarea', 'commit-message');
   Object.assign(message, {
     rows: 4, spellcheck: false, autocomplete: 'off',
-    placeholder: '커밋 메시지 (첫 줄이 제목 · Ctrl+Enter: 커밋)',
+    placeholder: '커밋 메시지 (Ctrl+Enter: 커밋)',
     value: commitDraft.root === root ? commitDraft.text : '',
   });
   const problem = make('p', 'note commit-error', '');
@@ -1009,10 +1006,10 @@ function showCommit() {
     const n = chosen().length;
     all.checked = n === files.length;
     all.indeterminate = n > 0 && n < files.length;
-    count.textContent = `${n}/${files.length}개 고름`;
+    count.textContent = `${n}/${files.length}개 선택`;
     run.disabled = busy || !n || !message.value.trim();
     run.textContent = busy ? '커밋하는 중…' : `커밋 (파일 ${n}개)`;
-    run.title = !n ? '커밋할 파일을 고르세요' : !message.value.trim() ? '커밋 메시지를 적으세요' : 'Ctrl+Enter';
+    run.title = !n ? '커밋할 파일을 선택하세요' : !message.value.trim() ? '커밋 메시지를 적으세요' : 'Ctrl+Enter';
   };
   // 이 커밋 창이 지금 화면에 떠 있는지. 창을 닫아도 내용은 그대로 붙어 있으므로(다른 창을 띄울 때 바뀐다) 열려 있는지도 본다.
   const showing = () => message.isConnected && $('popup').open;
@@ -1045,7 +1042,7 @@ function showCommit() {
   sync();
 
   const close = openPopup('커밋', [
-    make('p', 'note', `${diffBranch ? `${diffBranch} 브랜치` : '지금 브랜치'}에 커밋합니다. 고른 파일만 커밋하고, 푸시는 하지 않습니다.`),
+    make('p', 'note', `${diffBranch ? `${diffBranch} 브랜치` : '현재 브랜치'}에 커밋합니다(푸시는 하지 않음).`),
     head, list, message, problem, run,
   ]);
   message.focus();

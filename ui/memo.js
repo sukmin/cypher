@@ -173,12 +173,12 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   };
   const $title = make('span', 'doc-title');
   const $wrap = button('줄 바꿈', '자동 줄 바꿈 켜기/끄기 (Alt+Z)', () => setWrap(!wrap));
-  const $json = button('{ } JSON 정리', 'JSON 들여쓰기 정리 (Ctrl+Z: 되돌리기)', tidyJson);
+  const $json = button('{ } JSON 정리', 'JSON 들여쓰기 정리', tidyJson);
   const bar = make('div', 'doc-bar');
   bar.append(
     $title,
     button('열기', '파일 열기 (Ctrl+O)', () => openFile()),
-    button('저장', '저장 (Ctrl+S)', () => save(false), 'memo-save'),
+    button('저장', 'Ctrl+S', () => save(false), 'memo-save'),
     button('다른 이름으로', '다른 이름으로 저장 (Ctrl+Shift+S)', () => save(true)),
     button('찾기', '찾기 (Ctrl+F) · 바꾸기 (Ctrl+R)', () => openFind(false)),
     $wrap, $json,
@@ -197,7 +197,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   };
   const $case = toggle('Cc', '대/소문자 구분 (Alt+C)', 'matchCase');
   const $word = toggle('W', '단어 단위 (Alt+O)', 'word');
-  const $regex = toggle('.*', '정규식 (Alt+X) — ^·$는 줄마다 맞습니다. 바꿀 내용에 $1, ${이름}, $0, \\n, \\t', 'regex');
+  const $regex = toggle('.*', '정규식 (Alt+X) · 바꿀 내용에 $1 사용 가능', 'regex');
   const $count = make('span', 'find-count');
   const findRow = make('div', 'find-row');
   findRow.append(
@@ -210,7 +210,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   replaceRow.append(
     $replace,
     button('바꾸기', '바꾸고 다음으로 (Alt+P)', replaceOne),
-    button('모두 바꾸기', '모두 바꾸기 (Alt+A)', replaceAll),
+    button('모두 바꾸기', 'Alt+A', replaceAll),
   );
   const $find = make('div', 'memo-find');
   $find.append(findRow, replaceRow);
@@ -219,27 +219,27 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   const $back = make('div', 'memo-back');
   const $text = make('textarea', 'memo-text');
   Object.assign($text, { spellcheck: false, autocomplete: 'off' });
-  $text.placeholder = '여기에 메모를 씁니다. 쓰는 대로 임시 저장되고, Ctrl+S로 파일에 저장할 수 있습니다.';
+  $text.placeholder = '메모를 입력하세요 (자동 임시 저장)';
   const edit = make('div', 'memo-edit');
   edit.append($back, $text);
 
   const $pos = make('span', 'stat');
   const $chars = make('span', 'stat');
   const $pages = make('span', 'stat');
-  $pages.title = '200자 원고지 매수 (20칸 × 10줄)';
+  $pages.title = '200자 원고지 매수';
   const $invisible = make('button', 'stat invisible');
-  $invisible.title = '보이지 않거나 헷갈리는 문자 있음 · 눌러서 찾기·정리';
+  $invisible.title = '보이지 않는 문자 찾기·정리';
   $invisible.onclick = (ev) => invisibleMenu(ev);
   const $changed = make('button', 'stat invisible', '다른 곳에서 바뀜');
-  $changed.title = '파일이 다른 곳에서 바뀜 · 눌러서 다시 읽기·덮어쓰기';
+  $changed.title = '다시 읽기 또는 덮어쓰기';
   $changed.hidden = true;
   $changed.onclick = () => askChanged($changed);
   const $note = make('span', 'stat note-text');
   const $eol = make('button', 'stat');
-  $eol.title = '줄 끝 형식 (저장할 때 적용)';
+  $eol.title = '줄 끝 형식';
   $eol.onclick = (ev) => showMenu(ev, EOLS.map(([value, text]) => ({ label: `${value === eol ? '● ' : ''}${text}`, action: () => { eol = value; touch(); } })));
   const $encoding = make('button', 'stat');
-  $encoding.title = '인코딩 (저장할 때 적용)';
+  $encoding.title = '인코딩';
   $encoding.onclick = (ev) => showMenu(ev, ENCODINGS.map((value) => ({ label: `${value === encoding ? '● ' : ''}${value}`, action: () => { encoding = value; touch(); } })));
   const status = make('div', 'memo-status');
   status.append($pos, $chars, $pages, $invisible, $changed, $note, $eol, $encoding);
@@ -482,7 +482,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     replaceSelection(0, value.length, out);
     $text.scrollTop = scroll;
     search(false);
-    setStatus(`${count.toLocaleString('ko-KR')}곳을 바꿨습니다. (Ctrl+Z로 되돌릴 수 있습니다)`);
+    setStatus(`${count.toLocaleString('ko-KR')}곳을 바꿨습니다.`);
   }
 
   // ── 보이지 않는 문자 ──
@@ -491,9 +491,9 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     const counts = new Map();
     for (const m of invisible) counts.set(m.kind, (counts.get(m.kind) || 0) + 1);
     showMenu(ev, [
-      { label: '다음 문자로 가기', action: nextInvisible },
+      { label: '다음 문자로 이동', action: nextInvisible },
       ...[...counts].map(([kind, count]) => ({ label: `${kind} ${count}개만 정리`, action: () => cleanInvisible(kind) })),
-      { label: `모두 정리 (${invisible.length}개: 지우거나 일반 공백·줄 바꿈으로)`, action: () => cleanInvisible(null) },
+      { label: `모두 정리 (${invisible.length}개)`, action: () => cleanInvisible(null) },
     ]);
   }
 
@@ -521,7 +521,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     const scroll = $text.scrollTop;
     replaceSelection(0, value.length, out);
     $text.scrollTop = scroll;
-    setStatus(`보이지 않는 문자 ${targets.length}개를 정리했습니다. (Ctrl+Z로 되돌릴 수 있습니다)`);
+    setStatus(`보이지 않는 문자 ${targets.length}개를 정리했습니다.`);
   }
 
   // ── 편집 명령 ──
@@ -557,7 +557,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
       replaceSelection(0, value.length, out);
       $text.setSelectionRange(0, 0);
       $text.scrollTop = 0;
-      setStatus('JSON을 정리했습니다. (Ctrl+Z로 되돌릴 수 있습니다)');
+      setStatus('JSON을 정리했습니다.');
     } catch (err) {
       // 어디가 틀렸는지 알려 주고 커서를 그 위치로 옮긴다.
       const at = Number(/position (\d+)/.exec(String(err.message))?.[1]);
@@ -619,9 +619,9 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     if (!path) return;
     const rect = anchor.getBoundingClientRect();
     showMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, [
-      { caption: `"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다. 이 메모에는 그 변경이 들어 있지 않습니다.` },
-      { label: '다시 읽기 (디스크의 내용으로 바꾸고, 이 메모의 글은 30일 동안 보관)', action: () => reloadFromDisk(true) },
-      { label: '덮어쓰기 (이 메모의 글로 저장. 다른 곳에서 고친 내용은 사라짐)', action: () => save(false, true) },
+      { caption: `"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다.` },
+      { label: '다시 읽기 (지금 글은 30일 보관)', action: () => reloadFromDisk(true) },
+      { label: '덮어쓰기 (다른 곳의 변경은 사라짐)', action: () => save(false, true) },
       { label: '그대로 두기', action: () => $text.focus() },
     ]);
   }
@@ -654,7 +654,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
         $text.scrollTop = scroll;
       }
       touch();
-      if (kept) setStatus(`디스크의 내용으로 다시 읽었습니다: ${baseName(watched)} · 그 전의 글은 30일 동안 보관합니다: ${kept}`);
+      if (kept) setStatus(`다시 읽었습니다: ${baseName(watched)} · 이전 글 보관: ${kept}`);
       else if (!same) setStatus(`다른 곳에서 바뀐 내용을 다시 읽었습니다: ${baseName(watched)}`);
       return true;
     } catch (err) {
@@ -715,7 +715,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     try {
       const target = as ? null : path;
       // 읽지 못한 글자가 있던 파일을 원본에 덮어쓰면 그 부분이 영영 바뀐다. 먼저 확인한다.
-      if (target && lossy && !confirm(`"${baseName(path)}"에는 읽지 못한 글자(�)가 있습니다.\n이대로 원본에 저장하면 그 부분이 � 글자로 바뀝니다. 저장할까요?\n("취소"를 누르고 [다른 이름으로] 저장하면 원본은 그대로 남습니다)`)) return false;
+      if (target && lossy && !confirm(`"${baseName(path)}"에는 읽지 못한 글자(�)가 있습니다.\n저장하면 원본의 그 부분이 �로 바뀝니다. 저장할까요?`)) return false;
       const name = path ? baseName(path) : `${title().replace(/^메모 · /, '').replace(/[\\/:*?"<>|]/g, '_') || '메모'}.txt`;
       const written = await invoke('text_save', {
         path: target, name, start: path ? path.slice(0, path.lastIndexOf('\\')) : item.startCwd, text, encoding, eol,
@@ -741,7 +741,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
       if (String(err).startsWith(CHANGED_ON_DISK)) {
         // 다른 곳에서 바뀐 파일이다: 저장하지 않았다. 다시 읽을지 덮어쓸지 고르게 한다.
         setChanged(true);
-        setStatus(`저장하지 않았습니다: "${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다. [다시 읽기]나 [덮어쓰기]를 고르세요.`);
+        setStatus(`저장하지 않았습니다: "${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다. [다시 읽기]나 [덮어쓰기]를 선택하세요.`);
         askChanged($save);
         return false;
       }

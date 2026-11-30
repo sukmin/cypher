@@ -94,7 +94,7 @@ pub fn normalize_url(input: &str) -> Result<Url, String> {
         return Err(format!("네트워크 경로의 파일은 열지 않습니다: {text}"));
     }
     if text.contains('\\') && (lower.ends_with(".html") || lower.ends_with(".htm")) {
-        return Err(format!("이 컴퓨터의 HTML 파일은 전체 경로(예: C:\\work\\report.html)로 적어야 엽니다: {text}"));
+        return Err(format!("이 컴퓨터의 HTML 파일은 전체 경로(예: C:\\work\\report.html)로 적어야 열 수 있습니다: {text}"));
     }
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return Url::parse(text).map_err(|_| format!("올바르지 않은 주소입니다: {text}"));

@@ -93,29 +93,29 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   };
   const $title = make('span', 'doc-title');
   const $note = make('span', 'reader-note');
-  const $save = button('저장', '고친 바이트를 파일에 쓰기 (Ctrl+S)', () => saveFile(false));
+  const $save = button('저장', 'Ctrl+S', () => saveFile(false));
   const bar = make('div', 'doc-bar');
   bar.append(
     $title, $note,
-    button('파일 열기', '다른 파일 열기 (Ctrl+O)', () => pick()),
+    button('파일 열기', 'Ctrl+O', () => pick()),
     $save,
-    button('다른 이름으로', '다른 이름으로 저장 (Ctrl+Shift+S) · 원래 파일은 그대로', () => saveFile(true)),
-    button('찾기', '바이트나 글자 찾기 (Ctrl+F · 다음 F3 · 앞 Shift+F3)', () => openFind()),
-    button('이동', '자리로 가기 (Ctrl+G)', () => goPrompt()),
-    button('되돌리기', '고친 것 되돌리기 (Ctrl+Z · 다시 Ctrl+Y)', () => step(undo, redo)),
+    button('다른 이름으로', '다른 이름으로 저장 (Ctrl+Shift+S)', () => saveFile(true)),
+    button('찾기', '바이트·텍스트 찾기 (Ctrl+F)', () => openFind()),
+    button('이동', '오프셋으로 이동 (Ctrl+G)', () => goPrompt()),
+    button('되돌리기', 'Ctrl+Z · 다시 실행 Ctrl+Y', () => step(undo, redo)),
     button('Claude에 넣기', '파일 경로를 Claude 세션 입력창에 넣기', (ev) => api.toClaude?.(item, path, ev)),
-    button('탐색기에서 보기', '탐색기에서 보기', () => path && invoke('link_open', { target: path, cwd: item.cwd || '', openFile: false, line: null, col: null }).catch((err) => setStatus(String(err)))),
+    button('탐색기에서 보기', '', () => path && invoke('link_open', { target: path, cwd: item.cwd || '', openFile: false, line: null, col: null }).catch((err) => setStatus(String(err)))),
   );
 
   // 찾기 줄
   const $find = make('div', 'hex-find');
   $find.hidden = true;
   const $findInput = make('input', 'hex-find-input');
-  Object.assign($findInput, { spellcheck: false, autocomplete: 'off', placeholder: '찾을 바이트(4D 5A) 또는 글자' });
+  Object.assign($findInput, { spellcheck: false, autocomplete: 'off', placeholder: '찾을 바이트(4D 5A) 또는 텍스트' });
   const $findMode = make('button', '', '16진수');
-  $findMode.title = '찾을 것을 16진수 바이트로 읽을지, 글자(UTF-8)로 읽을지';
+  $findMode.title = '16진수 ↔ 텍스트(UTF-8)';
   const $findInfo = make('span', 'hex-find-info');
-  $find.append($findInput, $findMode, button('다음', '다음 (F3, Enter)', () => runFind(false)), button('앞', '앞 (Shift+F3, Shift+Enter)', () => runFind(true)), $findInfo, button('×', '닫기 (Esc)', () => closeFind()));
+  $find.append($findInput, $findMode, button('다음', 'F3 · Enter', () => runFind(false)), button('이전', 'Shift+F3 · Shift+Enter', () => runFind(true)), $findInfo, button('×', '닫기 (Esc)', () => closeFind()));
 
   // 왼쪽: 바이트
   const $head = make('div', 'hex-head');
@@ -130,8 +130,8 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   $scroll.append($spacer, $rows, $ime);
   const zone = emptyZone(make, {
     title: '헥사 에디터로 볼 파일을 여기에 끌어다 놓으세요',
-    hint: '왼쪽 절반에는 바이트를 16진수와 글자로, 오른쪽 절반에는 파일 형식(매직 넘버)과 구조, 커서 자리의 값을 보여 줍니다. 바이트를 고쳐 저장할 수 있습니다(덮어쓰기).',
-    pick: { label: '파일 고르기…', tip: '파일 고르기 (Ctrl+O)', action: () => pick() },
+    hint: '바이트를 16진수·텍스트로 보고 수정합니다. 파일 형식과 구조도 해석합니다.',
+    pick: { label: '파일 선택…', tip: 'Ctrl+O', action: () => pick() },
     path: { placeholder: '또는 파일 경로를 적고 Enter', action: (given) => takeFile(given) },
   });
   const $status = make('div', 'hex-status');
@@ -295,11 +295,11 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
 
   function drawStatus() {
     const sel = selection();
-    const parts = [`자리 ${addr(caret)}h (${count(caret)})`];
-    if (sel && sel.to > sel.from) parts.push(`고름 ${addr(sel.from)}–${addr(sel.to)} (${count(sel.to - sel.from + 1)}바이트)`);
+    const parts = [`오프셋 ${addr(caret)}h (${count(caret)})`];
+    if (sel && sel.to > sel.from) parts.push(`선택 ${addr(sel.from)}–${addr(sel.to)} (${count(sel.to - sel.from + 1)}바이트)`);
     parts.push(`크기 ${count(size())}바이트`);
-    if (dirty()) parts.push(`고친 바이트 ${count(edits.size)}개`);
-    parts.push(pane === 'hex' ? '16진수 칸에 입력' : '글자 칸에 입력 (Tab: 바꾸기)');
+    if (dirty()) parts.push(`수정한 바이트 ${count(edits.size)}개`);
+    parts.push(pane === 'hex' ? '16진수 칸에 입력' : '텍스트 칸에 입력 (Tab: 전환)');
     if (file?.readonly) parts.push('읽기 전용 파일');
     $status.textContent = parts.join(' · ');
   }
@@ -347,7 +347,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
       row.style.paddingLeft = `${6 + field.depth * 14}px`;
       const toggle = make('span', 'tw', field.children?.length ? (field.open ? '▾' : '▸') : '');
       row.append(toggle, make('span', 'n', field.name), make('span', 'v', field.value || ''), make('span', 'o', `${addr(field.offset)}h · ${count(field.len)}`));
-      row.title = `${field.name}${field.value ? ` = ${field.value}` : ''}\n자리 ${addr(field.offset)}h부터 ${count(field.len)}바이트\n누르면 그 바이트로 갑니다`;
+      row.title = `${field.name}${field.value ? ` = ${field.value}` : ''}`;
       row.onclick = (ev) => {
         if (ev.target === toggle && field.children?.length) { field.open = !field.open; drawTree(); return; }
         pickField(field);
@@ -442,13 +442,13 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     add('64비트', 8, () => `${view(8).getBigUint64(0, le).toLocaleString('ko-KR')} · 부호 ${view(8).getBigInt64(0, le).toLocaleString('ko-KR')}`);
     add('32비트 실수', 4, () => String(view(4).getFloat32(0, le)));
     add('64비트 실수', 8, () => String(view(8).getFloat64(0, le)));
-    add('UTF-8 글자', 1, () => utf8At(bytes));
-    add('유닉스 시각', 4, () => { const t = view(4).getUint32(0, le); return t ? new Date(t * 1000).toISOString().replace('T', ' ').replace('.000Z', ' UTC') : '0'; });
+    add('UTF-8 문자', 1, () => utf8At(bytes));
+    add('유닉스 시간', 4, () => { const t = view(4).getUint32(0, le); return t ? new Date(t * 1000).toISOString().replace('T', ' ').replace('.000Z', ' UTC') : '0'; });
     const head = make('div', 'hex-inspect-head');
     const order = make('button', '', little ? '리틀 엔디언' : '빅 엔디언');
-    order.title = '여러 바이트 값을 읽는 바이트 순서 (누르면 바꾸기)';
+    order.title = '바이트 순서 (누르면 전환)';
     order.onclick = () => { little = !little; onChange(); drawInspect(); };
-    head.append(make('b', '', `커서 자리(${addr(caret)}h)의 값`), order);
+    head.append(make('b', '', `커서 위치(${addr(caret)}h)의 값`), order);
     $inspect.replaceChildren(head, ...rowsOut);
   }
 
@@ -456,11 +456,11 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const b = bytes.filter((x) => x !== undefined);
     const lead = b[0];
     const n = lead < 0x80 ? 1 : lead >= 0xf0 && lead < 0xf8 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0;
-    if (!n || b.length < n) return '(글자의 시작이 아님)';
+    if (!n || b.length < n) return '(문자의 시작이 아님)';
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(b.slice(0, n)));
       const code = text.codePointAt(0);
-      return `${code < 0x20 ? '(제어 글자)' : `"${text}"`} U+${code.toString(16).toUpperCase().padStart(4, '0')} · ${n}바이트`;
+      return `${code < 0x20 ? '(제어 문자)' : `"${text}"`} U+${code.toString(16).toUpperCase().padStart(4, '0')} · ${n}바이트`;
     } catch { return '(올바른 UTF-8이 아님)'; }
   }
 
@@ -508,7 +508,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     else pushUndo({ at, before, after: value, group });
     return true;
   }
-  const busy = () => (saving ? (setStatus('저장하는 중입니다. 저장이 끝난 뒤에 고치세요.'), true) : false);
+  const busy = () => (saving ? (setStatus('저장하는 중입니다. 끝난 뒤에 수정하세요.'), true) : false);
 
   function changed() {
     $save.disabled = !dirty();
@@ -521,7 +521,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   function step(from, to) {
     if (busy()) return;
     const entry = from.pop();
-    if (!entry) return setStatus(from === undo ? '되돌릴 것이 없습니다.' : '다시 할 것이 없습니다.');
+    if (!entry) return setStatus(from === undo ? '되돌릴 것이 없습니다.' : '다시 실행할 것이 없습니다.');
     const back = from === undo;
     const list = entry.batch ? (back ? [...entry.batch].reverse() : entry.batch) : [entry];
     for (const one of list) {
@@ -539,10 +539,10 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
 
   let typingGroup = 0;
   function typeHex(digit) {
-    if (file?.readonly) return setStatus('읽기 전용 파일입니다. "다른 이름으로"로 저장하면 고칠 수 있습니다.');
+    if (file?.readonly) return setStatus('읽기 전용 파일입니다. [다른 이름으로] 저장한 뒤 수정하세요.');
     if (busy() || !size()) return;
     const current = byteAt(caret);
-    if (current === undefined) return setStatus('아직 읽지 못한 자리입니다. 잠시 뒤 다시 치세요.');
+    if (current === undefined) return setStatus('아직 읽지 못한 위치입니다. 잠시 뒤 다시 입력하세요.');
     if (nibble === 0) typingGroup += 1;
     const value = nibble === 0 ? (digit << 4) | (current & 0x0f) : (current & 0xf0) | digit;
     if (!setByte(caret, value, typingGroup)) return;
@@ -556,7 +556,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
 
   /** 바이트들을 덮어쓴다. 고른 것이 있으면 고른 처음부터 쓴다. 한 번에 쓴 것은 한 번에 되돌린다. */
   function typeBytes(bytes, label) {
-    if (file?.readonly) return setStatus('읽기 전용 파일입니다. "다른 이름으로"로 저장하면 고칠 수 있습니다.');
+    if (file?.readonly) return setStatus('읽기 전용 파일입니다. [다른 이름으로] 저장한 뒤 수정하세요.');
     if (busy() || !bytes.length || !size()) return;
     const start = selection()?.from ?? caret;
     const room = size() - start;
@@ -564,7 +564,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const batch = [];
     list.forEach((value, i) => setByte(start + i, value, null, batch));
     if (batch.length) pushUndo({ at: start, batch });
-    if (bytes.length > room) setStatus(`파일 끝을 넘는 ${count(bytes.length - room)}바이트는 넣지 않았습니다(덮어쓰기만 합니다).`);
+    if (bytes.length > room) setStatus(`파일 끝을 넘는 ${count(bytes.length - room)}바이트는 넣지 않았습니다.`);
     else if (label) setStatus(label);
     caret = Math.max(0, Math.min(size() - 1, start + list.length));
     nibble = 0;
@@ -586,7 +586,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     } catch (err) { return setStatus(`복사하지 못했습니다: ${err}`); }
     const text = pane === 'hex' ? [...bytes].map(hex2).join(' ') : new TextDecoder('utf-8').decode(bytes);
     invoke('clipboard_write', { text }).then(
-      () => setStatus(`${count(bytes.length)}바이트를 ${pane === 'hex' ? '16진수로' : '글자로'} 복사했습니다.`),
+      () => setStatus(`${count(bytes.length)}바이트를 ${pane === 'hex' ? '16진수로' : '텍스트로'} 복사했습니다.`),
       (err) => setStatus(String(err)),
     );
   }
@@ -595,9 +595,9 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const clip = await invoke('clipboard_read').catch(() => null);
     // 클립보드의 그림·파일은 경로 글자로 오므로 받지 않는다(그 경로가 바이트로 덮어써진다).
     const text = clip?.kind === 'text' ? clip.text : '';
-    if (!text) return setStatus(clip && clip.kind !== 'empty' && clip.kind !== 'text' ? '클립보드에 글자가 아닌 것(그림·파일)이 있어 붙여 넣지 않았습니다.' : '붙여 넣을 글자가 없습니다.');
+    if (!text) return setStatus(clip && clip.kind !== 'empty' && clip.kind !== 'text' ? '클립보드의 내용이 텍스트가 아닙니다.' : '붙여 넣을 텍스트가 없습니다.');
     const asHex = pane === 'hex' ? parseHex(text) : null;
-    if (pane === 'hex' && !asHex) return setStatus('16진수 칸에는 "4D 5A 90" 같은 16진수만 붙여 넣습니다. 글자를 넣으려면 Tab으로 글자 칸에 가세요.');
+    if (pane === 'hex' && !asHex) return setStatus('16진수 칸에는 16진수만 붙여 넣을 수 있습니다(텍스트 칸: Tab).');
     const bytes = asHex ? [...asHex] : [...new TextEncoder().encode(text)];
     typeBytes(bytes, `${count(bytes.length)}바이트를 덮어썼습니다.`);
   }
@@ -615,7 +615,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     draw();
     $scroll.focus({ preventScroll: true });
   }
-  $findMode.onclick = () => { findHex = !findHex; $findMode.textContent = findHex ? '16진수' : '글자'; $findMode.classList.toggle('on', !findHex); };
+  $findMode.onclick = () => { findHex = !findHex; $findMode.textContent = findHex ? '16진수' : '텍스트'; $findMode.classList.toggle('on', !findHex); };
   $findInput.addEventListener('keydown', (ev) => {
     ev.stopPropagation();
     if (ev.isComposing || ev.keyCode === 229) return;
@@ -629,7 +629,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     if (!pattern) {
       // 16진수로 읽지 못하면 글자로 찾는다(바꿔 두면 다음에도 글자로).
       findHex = false;
-      $findMode.textContent = '글자';
+      $findMode.textContent = '텍스트';
       $findMode.classList.add('on');
       pattern = new TextEncoder().encode(given);
     }
@@ -659,14 +659,14 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
 
   async function goPrompt() {
     if (!file) return;
-    const given = await api.ask?.('갈 자리 (16진수는 0x1F처럼, 10진수는 그냥 숫자. +100·-10은 지금 자리에서)', '0x1F', `0x${addr(caret)}`);
+    const given = await api.ask?.('이동할 오프셋 (예: 0x1F, 4096, +100)', '0x1F', `0x${addr(caret)}`);
     if (given == null) return;
     const text = String(given).trim();
     const relative = /^[+-]/.test(text);
     const value = parseOffset(text.replace(/^[+-]/, ''));
-    if (value == null) return setStatus(`자리를 읽지 못했습니다: ${text}`);
+    if (value == null) return setStatus(`오프셋을 읽지 못했습니다: ${text}`);
     const target = relative ? caret + (text.startsWith('-') ? -value : value) : value;
-    if (target < 0 || target >= size()) return setStatus(`파일 안의 자리가 아닙니다(0 ~ ${addr(Math.max(0, size() - 1))}h).`);
+    if (target < 0 || target >= size()) return setStatus(`파일 안의 오프셋이 아닙니다(0 ~ ${addr(Math.max(0, size() - 1))}h).`);
     moveTo(target);
     $scroll.focus({ preventScroll: true });
   }
@@ -686,7 +686,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     }
     if (disposed || seq !== statSeq || saving) return false;
     const moved = info.path !== path;
-    if (moved && dirty() && !confirm(`${api.baseName(path)}에 저장하지 않은 고침 ${count(edits.size)}바이트가 있습니다. 버리고 다른 파일을 열까요?`)) return false;
+    if (moved && dirty() && !confirm(`${api.baseName(path)}에 저장하지 않은 수정 내용(${count(edits.size)}바이트)이 있습니다. 버리고 다른 파일을 열까요?`)) return false;
     loadSeq += 1;
     pages = new Map();
     if (moved) { edits = new Map(); kept = null; }
@@ -722,14 +722,14 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const k = kept;
     kept = null;
     if (!k || k.path !== path) return;
-    if (k.lost) return note(`지난번에 저장하지 않은 고침 ${count(k.lost)}바이트는 너무 많아(${count(MAX_KEEP)}바이트까지) 되살리지 못했습니다.`, true);
-    if (k.size !== file.size || (k.modified ?? null) !== (file.modified ?? null)) return note('지난번에 저장하지 않은 고침이 있었지만, 그사이 파일이 바뀌어 되살리지 않았습니다.', true);
+    if (k.lost) return note(`지난번에 저장하지 않은 수정 내용은 너무 커서 복원하지 못했습니다.`, true);
+    if (k.size !== file.size || (k.modified ?? null) !== (file.modified ?? null)) return note('파일이 바뀌어 지난번에 저장하지 않은 수정 내용을 복원하지 않았습니다.', true);
     for (const piece of Array.isArray(k.patches) ? k.patches : []) {
       const [offset, text] = Array.isArray(piece) ? piece : [];
       const bytes = Number.isSafeInteger(offset) && offset >= 0 ? parseHex(text || '') : null;
       if (bytes) bytes.forEach((b, i) => { if (offset + i < size()) edits.set(offset + i, b); });
     }
-    if (dirty()) note(`지난번에 저장하지 않은 고침 ${count(edits.size)}바이트를 되살렸습니다(아직 파일에는 쓰지 않았습니다).`);
+    if (dirty()) note(`저장하지 않은 수정 내용(${count(edits.size)}바이트)을 복원했습니다.`);
   }
 
   async function pick() {
@@ -756,7 +756,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
       // 그사이 다른 파일을 열기 시작했거나 저장을 시작했으면 이 결과는 쓰지 않는다.
       if (disposed || info.path !== path || seq !== statSeq || saving) return;
       if (info.size === file.size && info.modified === file.modified) return;
-      if (dirty()) { note('파일이 밖에서 바뀌었습니다. 고친 것이 있어 다시 읽지 않았습니다(저장하면 덮어쓸지 묻습니다).', true); return; }
+      if (dirty()) { note('파일이 외부에서 바뀌었습니다(수정한 내용이 있어 다시 읽지 않음).', true); return; }
       await load(path, { keep: true });
       const d = new Date();
       const two = (n) => String(n).padStart(2, '0');
@@ -771,7 +771,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   async function saveFile(asNew) {
     if (!file) return;
     if (saving) return setStatus('저장하는 중입니다.');
-    if (!asNew && !dirty()) return setStatus('고친 것이 없습니다.');
+    if (!asNew && !dirty()) return setStatus('수정한 내용이 없습니다.');
     // 저장이 끝날 때까지 고치기·다른 파일 열기·다시 저장을 받지 않는다(그사이 친 것이 저장 뒤에 사라지거나 저장 둘이 겹치지 않게).
     saving = true;
     $save.disabled = true;
@@ -789,7 +789,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
         saved = await run(false);
       } catch (err) {
         if (String(err) !== 'changed-on-disk') { note(''); return setStatus(`저장하지 못했습니다: ${err}`); }
-        if (!confirm('파일이 연 뒤에 밖에서 바뀌었습니다. 고친 바이트를 그 위에 덮어쓸까요?\n(취소하면 저장하지 않습니다)')) { note(''); return; }
+        if (!confirm('파일이 외부에서 바뀌었습니다. 수정한 바이트를 그 위에 덮어쓸까요?')) { note(''); return; }
         try { saved = await run(true); } catch (again) { note(''); return setStatus(`저장하지 못했습니다: ${again}`); }
       }
       if (disposed) return;
@@ -801,7 +801,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
       file = saved;
       if (saved.path !== path) { path = saved.path; onChange(); }
       note('');
-      setStatus(`저장했습니다: ${saved.path} (${count(patches.reduce((n, p) => n + p.bytes.length, 0))}바이트 고침)`);
+      setStatus(`저장했습니다: ${saved.path}`);
     } finally {
       saving = false;
       if (!disposed) { changed(); draw(); }
@@ -978,7 +978,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     },
     refresh: check,
     reload: () => (path ? load(path, { keep: true }) : Promise.resolve(false)),
-    close: () => Promise.resolve(!dirty() || confirm(`${api.baseName(path)}에 저장하지 않은 고침 ${count(edits.size)}바이트가 있습니다. 저장하지 않고 닫을까요?`)),
+    close: () => Promise.resolve(!dirty() || confirm(`${api.baseName(path)}에 저장하지 않은 수정 내용(${count(edits.size)}바이트)이 있습니다. 저장하지 않고 닫을까요?`)),
     flush: () => Promise.resolve(),
     dispose() {
       disposed = true;

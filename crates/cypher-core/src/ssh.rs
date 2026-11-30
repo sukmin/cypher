@@ -27,7 +27,7 @@ pub fn ssh_args(spec: &SshTarget) -> Result<Vec<String>, String> {
     }
     // 대상 자리에 옵션이 끼어들지 못하게 한다(`-oProxyCommand=…` 같은 것이 대상으로 넘어가면 명령이 실행된다).
     if target.starts_with('-') || target.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(format!("접속할 주소가 올바르지 않습니다: {target} (빈칸 없이 주소만 적으세요)"));
+        return Err(format!("접속할 주소가 올바르지 않습니다: {target} (공백 없이 주소만 적으세요)"));
     }
     let mut args = Vec::new();
     if let Some(port) = spec.port.filter(|port| *port != 0) {

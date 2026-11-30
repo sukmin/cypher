@@ -62,13 +62,10 @@ const MAX_RECORD_BODY: usize = 20_000;
 
 /// 처음 만들어 주는 요청 파일.
 pub const TEMPLATE: &str = r#"# HTTP 요청 파일 (IntelliJ .http 형식)
-# - 요청은 '###'으로 구분하고, 그 뒤 글자가 요청 이름입니다. 커서가 있는 요청을 ▶ 또는 Ctrl+Enter로 보냅니다.
+# - 요청은 '###'으로 구분하고, 그 뒤에 적은 글이 요청 이름입니다. 커서가 있는 요청을 ▶ 또는 Ctrl+Enter로 보냅니다.
 # - '@이름 = 값'으로 변수를 정하고 '{{이름}}'으로 씁니다.
-# - 실행하면 요청과 응답이 같은 폴더의 history.http에 기록됩니다.
-# - Claude 세션은 http_list / http_run 도구로 이 파일의 요청을 바로 실행할 수 있습니다.
-# - 아래는 자주 쓰는 모양을 모은 예시입니다(조회, JSON·폼 전송, 고치기·지우기, 인증, 내장 값, 파일 올리기, 서명).
-#   모두 httpbin.org(받은 요청을 그대로 돌려주는 시험용 서버)로 보내므로 바로 눌러 볼 수 있습니다.
-#   필요 없는 예시는 지우고, 주소와 값을 바꿔 쓰세요.
+# - 요청과 응답은 같은 폴더의 history.http에 기록됩니다.
+# - 아래 예시는 테스트용 서버 httpbin.org로 보내므로 바로 실행해 볼 수 있습니다. 필요 없는 예시는 지우세요.
 # - 내장 값: {{$timestamp}}, {{$uuid}}, {{$method}}, {{$pathQuery}}, {{$body}}, {{$env 이름}}, {{$base64 …}}, {{$hash …}}, {{$hmac …}}
 #   (README의 "HTTP 요청 파일" 참고)
 
@@ -92,7 +89,7 @@ Content-Type: application/x-www-form-urlencoded
 
 name=kim&city=seoul&memo=hello%20world
 
-### 고치기 예시 (PUT · 일부만 고칠 때는 PATCH)
+### 수정 예시 (PUT · 일부만 수정할 때는 PATCH)
 PUT {{host}}/put
 Content-Type: application/json
 
@@ -101,7 +98,7 @@ Content-Type: application/json
   "name": "새 이름"
 }
 
-### 지우기 예시 (DELETE)
+### 삭제 예시 (DELETE)
 DELETE {{host}}/delete?id=1
 
 ### 인증 예시: Bearer 토큰
@@ -115,7 +112,7 @@ GET {{host}}/basic-auth/kim/pass1234
 Authorization: Basic {{$base64 "kim:pass1234"}}
 
 ### 내장 값 예시: 요청마다 달라지는 값
-# 같은 요청을 두 번 처리하지 않게 하는 키(멱등 키)나 요청 시각을 넣을 때 씁니다.
+# 멱등 키나 요청 시각을 넣을 때 씁니다.
 POST {{host}}/post
 Content-Type: application/json
 Idempotency-Key: {{$uuid}}
@@ -126,11 +123,9 @@ X-Request-Time: {{$isoTimestamp}}
   "createdAt": {{$timestamp}}
 }
 
-### 파일 올리기 예시 (multipart/form-data)
-# 본문에서 '< 경로'로 시작하는 줄은 그 파일의 내용으로 바뀌어 나갑니다.
-# 경로는 이 요청 파일이 있는 폴더나 이 항목의 폴더(프로젝트 폴더) 기준으로 적고, 전체 경로도 됩니다.
-# 아래 "file" 부분의 글 한 줄을 '< ./보낼파일.png'처럼 바꾸면 그 파일이 올라갑니다(그림 같은 이진 파일도 됩니다).
-# multipart가 아닌 요청에서 본문에 '< 경로' 한 줄만 두면 그 파일이 통째로 본문이 됩니다.
+### 파일 업로드 예시 (multipart/form-data)
+# 본문에서 '< 경로'로 시작하는 줄은 그 파일의 내용으로 바뀌어 전송됩니다(경로는 이 파일의 폴더나 프로젝트 폴더 기준).
+# 아래 "file" 부분의 한 줄을 '< ./보낼파일.png'처럼 바꾸면 그 파일이 업로드됩니다.
 POST {{host}}/post
 Content-Type: multipart/form-data; boundary=cypher-boundary
 
@@ -142,13 +137,12 @@ Content-Disposition: form-data; name="title"
 Content-Disposition: form-data; name="file"; filename="hello.txt"
 Content-Type: text/plain
 
-이 줄을 '< ./hello.txt'처럼 바꾸면 그 파일의 내용이 올라갑니다.
+이 줄을 '< ./hello.txt'처럼 바꾸면 그 파일의 내용이 업로드됩니다.
 --cypher-boundary--
 
 ### 서명(HMAC) 예시
-# 서명할 글(message)을 "시각.메서드.경로와 쿼리.본문"으로 만들고, 비밀키(secret)로 HMAC-SHA256 서명을 붙입니다.
+# "시각.메서드.경로와 쿼리.본문"을 비밀키(secret)로 HMAC-SHA256 서명합니다.
 # 실제 비밀키는 파일에 적지 말고 환경 변수에서 읽으세요:  @secret = {{$env MY_API_SECRET}}
-# 응답(httpbin이 받은 헤더를 그대로 돌려줌)에서 X-Signature 값을 확인할 수 있습니다.
 @secret = sample-secret-key
 @message = {{$timestamp}}.{{$method}}.{{$pathQuery}}.{{$body}}
 POST {{host}}/post?demo=hmac
@@ -417,7 +411,7 @@ fn render(bytes: &[u8], format: &str) -> Result<String, String> {
         "hexupper" => Ok(hex(bytes).to_ascii_uppercase()),
         "base64" => Ok(base64::engine::general_purpose::STANDARD.encode(bytes)),
         "base64url" => Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)),
-        other => Err(format!("모르는 표기입니다: {other} (hex, hexupper, base64, base64url 중 하나)")),
+        other => Err(format!("지원하지 않는 표기입니다: {other} (hex, hexupper, base64, base64url 중 하나)")),
     }
 }
 
@@ -431,7 +425,7 @@ fn digest(algorithm: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         "sha512" => sha2::Sha512::digest(data).to_vec(),
         "sha1" => sha1::Sha1::digest(data).to_vec(),
         "md5" => md5::Md5::digest(data).to_vec(),
-        other => return Err(format!("모르는 알고리즘입니다: {other} ({ALGORITHMS})")),
+        other => return Err(format!("지원하지 않는 알고리즘입니다: {other} ({ALGORITHMS})")),
     })
 }
 
@@ -450,7 +444,7 @@ fn hmac(algorithm: &str, key: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
         "sha512" => sign!(sha2::Sha512),
         "sha1" => sign!(sha1::Sha1),
         "md5" => sign!(md5::Md5),
-        other => return Err(format!("모르는 알고리즘입니다: {other} ({ALGORITHMS})")),
+        other => return Err(format!("지원하지 않는 알고리즘입니다: {other} ({ALGORITHMS})")),
     })
 }
 
@@ -491,7 +485,7 @@ fn tokens(text: &str) -> Result<Vec<&str>, String> {
             Some(quoted) => {
                 let end = quoted.find('"').ok_or("닫는 따옴표가 없습니다")? + 2;
                 if rest[end..].chars().next().is_some_and(|c| !c.is_whitespace()) {
-                    return Err("따옴표 글 뒤에 다른 글자가 붙어 있습니다(인자는 공백으로 나눕니다)".into());
+                    return Err("따옴표로 감싼 값 뒤에 다른 글자가 붙어 있습니다(인자는 공백으로 구분합니다)".into());
                 }
                 end
             }
@@ -584,7 +578,7 @@ impl<'a> Scope<'a> {
                     // 변수가 서로를 여러 번 부르면 단계마다 곱으로 불어난다(10번씩 10단이면 10^10배).
                     // 깊이만으로는 막지 못하므로 채운 글의 길이에 한도를 두고, 넘으면 남은 것은 채우지 않는다.
                     if out.len() > MAX_EXPANDED {
-                        let problem = format!("값을 채운 글이 너무 깁니다({}MB까지). 변수가 서로를 여러 번 불러 불어나지 않는지 확인하세요", MAX_EXPANDED >> 20);
+                        let problem = format!("값을 채운 결과가 너무 깁니다({}MB까지). 변수가 서로를 여러 번 불러 길어지지 않았는지 확인하세요", MAX_EXPANDED >> 20);
                         if !self.problems.contains(&problem) {
                             self.problems.push(problem);
                         }
@@ -616,7 +610,7 @@ impl<'a> Scope<'a> {
             if name.is_empty() || name.contains(['.', '(', '[']) {
                 return Filled::NotOurs;
             }
-            self.problems.push(format!("{{{{{expression}}}}}: 모르는 내장 값입니다: ${name}"));
+            self.problems.push(format!("{{{{{expression}}}}}: 알 수 없는 내장 값입니다: ${name}"));
             return Filled::Failed;
         }
         match self.builtin(name, &call[name.len()..], depth) {
@@ -652,7 +646,7 @@ impl<'a> Scope<'a> {
         }
         if let Some(call) = token.strip_prefix('$') {
             if !is_builtin(call) {
-                return Err(format!("모르는 내장 값입니다: ${call}"));
+                return Err(format!("알 수 없는 내장 값입니다: ${call}"));
             }
             return self.builtin(call, "", depth + 1);
         }
@@ -665,7 +659,7 @@ impl<'a> Scope<'a> {
         let count = |min: usize, max: usize, usage: &str| {
             if (min..=max).contains(&args.len()) { Ok(()) } else { Err(format!("쓰는 법: {{{{${usage}}}}}")) }
         };
-        let url = |scope: &Self| scope.url.clone().ok_or_else(|| "이 자리에서는 아직 쓸 수 없는 값입니다".to_string());
+        let url = |scope: &Self| scope.url.clone().ok_or_else(|| "이 위치에서는 아직 쓸 수 없는 값입니다".to_string());
         match name {
             "env" => {
                 count(1, 1, "env 이름")?;
@@ -689,12 +683,12 @@ impl<'a> Scope<'a> {
                 let message = self.argument(args[3], depth)?;
                 let key = match args.get(4).copied() {
                     None | Some("key=text") => key.into_bytes(),
-                    Some("key=hex") => unhex(&key).ok_or("키가 16진수 글이 아닙니다")?,
+                    Some("key=hex") => unhex(&key).ok_or("키가 16진수 문자열이 아닙니다")?,
                     Some("key=base64") => {
                         use base64::Engine;
-                        base64::engine::general_purpose::STANDARD.decode(key.trim()).map_err(|_| "키가 Base64 글이 아닙니다")?
+                        base64::engine::general_purpose::STANDARD.decode(key.trim()).map_err(|_| "키가 Base64 문자열이 아닙니다")?
                     }
-                    Some(other) => return Err(format!("모르는 옵션입니다: {other} (key=text, key=hex, key=base64 중 하나)")),
+                    Some(other) => return Err(format!("지원하지 않는 옵션입니다: {other} (key=text, key=hex, key=base64 중 하나)")),
                 };
                 return render(&hmac(args[0], &key, message.as_bytes())?, args[1]);
             }
@@ -720,8 +714,8 @@ impl<'a> Scope<'a> {
                 Some(query) => format!("{}?{query}", url.path()),
                 None => url.path().to_string(),
             }),
-            "body" => self.body.clone().ok_or_else(|| "이 자리에서는 아직 쓸 수 없는 값입니다".to_string()),
-            other => Err(format!("모르는 내장 값입니다: ${other}")),
+            "body" => self.body.clone().ok_or_else(|| "이 위치에서는 아직 쓸 수 없는 값입니다".to_string()),
+            other => Err(format!("알 수 없는 내장 값입니다: ${other}")),
         }
     }
 }
@@ -790,13 +784,13 @@ mod tests {
     fn 기본_요청_파일을_읽는다() {
         let requests = parse_at(TEMPLATE, Now(1_794_470_400_000));
         let names: Vec<&str> = requests.iter().map(|r| r.name.split(' ').next().unwrap()).collect();
-        assert_eq!(names, ["조회", "전송", "폼", "고치기", "지우기", "인증", "인증", "내장", "파일", "서명(HMAC)"]);
+        assert_eq!(names, ["조회", "전송", "폼", "수정", "삭제", "인증", "인증", "내장", "파일", "서명(HMAC)"]);
         assert!(requests.iter().all(|r| r.problems.is_empty()), "{requests:?}");
         // 예시는 모두 바로 보낼 수 있어야 한다: 없는 환경 변수나 없는 파일에 기대지 않는다.
         assert!(!TEMPLATE.lines().any(|line| !is_comment(line) && (line.contains("{{$env") || line.starts_with("< "))));
         let by = |start: &str| requests.iter().find(|r| r.name.starts_with(start)).unwrap();
         assert_eq!(by("폼").body, "name=kim&city=seoul&memo=hello%20world");
-        assert_eq!((by("고치기").method.as_str(), by("지우기").method.as_str()), ("PUT", "DELETE"));
+        assert_eq!((by("수정").method.as_str(), by("삭제").method.as_str()), ("PUT", "DELETE"));
         assert_eq!(by("인증 예시: Bearer").headers[0], ("Authorization".to_string(), "Bearer sample-token".to_string()));
         assert_eq!(by("인증 예시: Basic").headers[0].1, "Basic a2ltOnBhc3MxMjM0");
         // 내장 값: 헤더와 본문의 UUID는 서로 다른 값이고, 시각은 정해 준 시각이다.
@@ -804,7 +798,7 @@ mod tests {
         assert!(stamped.body.contains("\"createdAt\": 1794470400"), "{}", stamped.body);
         assert!(!stamped.body.contains("{{") && stamped.headers.iter().all(|(_, value)| !value.contains("{{")), "{stamped:?}");
         // 파일 올리기: 경계 줄로 시작하고 끝나는 multipart 본문.
-        let upload = by("파일 올리기");
+        let upload = by("파일 업로드");
         assert!(upload.body.starts_with("--cypher-boundary\n") && upload.body.ends_with("\n--cypher-boundary--"), "{}", upload.body);
         // 서명 예시: 시각.메서드.경로와 쿼리.본문을 비밀키로 서명한다.
         let signed = requests.last().unwrap();
@@ -1096,7 +1090,7 @@ X-Unknown: {{없는변수}}
         let text = "GET https://a.example/x\nA: {{$hmac sha3 hex \"k\" \"m\"}}\nB: {{$env CYPHER_없는_환경_변수}}\nC: {{$모름}}\nD: {{$hmac sha256 hex \"k\"}}\n";
         let request = &parse(text)[0];
         assert_eq!(request.problems.len(), 4, "{:?}", request.problems);
-        assert!(request.problems[0].contains("모르는 알고리즘"));
+        assert!(request.problems[0].contains("지원하지 않는 알고리즘"));
         assert_eq!(request.headers[0].1, "{{$hmac sha3 hex \"k\" \"m\"}}");
         // 주소 안에서 본문을 쓰는 것처럼 아직 없는 값도 문제다. 자기 자신을 쓰는 변수는 끝없이 돌지 않는다.
         assert!(!parse("GET https://a.example/{{$body}}\n")[0].problems.is_empty());

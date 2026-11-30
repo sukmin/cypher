@@ -350,7 +350,7 @@ fn body_text(mut bytes: Vec<u8>, truncated: bool) -> String {
     decode(&other)
         // 두 바이트 글자(CP949)의 가운데에서 잘렸을 수 있다. 마지막 한 바이트를 빼고 다시 읽어 본다.
         .or_else(|| truncated.then(|| decode(&other[..other.len().saturating_sub(1)])).flatten())
-        .unwrap_or_else(|| format!("(글자가 아닌 데이터 {}바이트)", other.len()))
+        .unwrap_or_else(|| format!("(텍스트가 아닌 데이터 {}바이트)", other.len()))
 }
 
 /// 본문이 없어도 `Content-Length: 0`을 보내야 하는 메서드인지. 본문을 받는 메서드에 길이가 없으면
@@ -558,7 +558,7 @@ pub fn run_at(file: &Path, line: usize) -> Result<HttpResponse, String> {
     let text = read_text(file).map_err(|e| format!("요청 파일을 읽지 못했습니다: {e}"))?;
     let requests = http::parse(&text);
     let index = http::index_at(&text, &requests, line)
-        .ok_or("이 줄에는 보낼 수 있는 요청이 없습니다. '### 이름' 아래에 'GET https://…'처럼 http:// 또는 https://로 시작하는 주소(또는 그런 주소가 되는 변수)를 적어 주세요.")?;
+        .ok_or("이 줄에는 보낼 요청이 없습니다. '### 이름' 아래에 'GET https://…'처럼 요청을 적어 주세요.")?;
     execute(file, &requests[index])
 }
 
@@ -630,7 +630,7 @@ fn save_target(cwd: &Path, file: Option<&str>, name: Option<&str>) -> Result<Pat
     let target = home_dir(cwd).join(format!("{stem}.http"));
     // 새 이름을 정해 만드는 경우, 이미 있는 파일을 예시 내용으로 덮어쓰지 않는다.
     if name.is_some() && target.exists() {
-        return Err(format!("같은 이름의 요청 파일이 이미 있습니다: {stem}.http (위쪽 목록에서 그 파일을 고르세요)"));
+        return Err(format!("같은 이름의 요청 파일이 이미 있습니다: {stem}.http"));
     }
     Ok(target)
 }
@@ -904,7 +904,7 @@ mod tests {
         assert_eq!(body_text(cp949.clone(), false), "한글 응답");
         assert_eq!(body_text(cp949[..cp949.len() - 1].to_vec(), true), "한글 응");
         // 글자가 아닌 데이터는 잘렸든 아니든 그렇게 알린다.
-        assert_eq!(body_text(vec![0, 159, 146, 150, 0, 1], true), "(글자가 아닌 데이터 6바이트)");
+        assert_eq!(body_text(vec![0, 159, 146, 150, 0, 1], true), "(텍스트가 아닌 데이터 6바이트)");
     }
 
     #[test]

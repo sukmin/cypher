@@ -100,12 +100,11 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
   const act = (action) => invoke('site_action', { id, action }).catch((err) => setStatus(String(err)));
   const $address = make('input', 'site-address');
   Object.assign($address, { spellcheck: false, autocomplete: 'off', value: url, placeholder: '주소나 검색어를 입력하고 Enter' });
-  $address.title = '주소나 검색어 입력 후 Enter';
-  const $home = button('⌂', '처음 간 주소로', () => (home ? go(home) : $address.focus()));
-  const $star = button('☆', '즐겨찾기 넣기·빼기·가기', (ev) => bookmarkMenu(ev));
+  const $home = button('⌂', '홈으로', () => (home ? go(home) : $address.focus()));
+  const $star = button('☆', '즐겨찾기', (ev) => bookmarkMenu(ev));
   const $claude = button('Claude에게', '', (ev) => handoff(ev, false));
   $claude.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); handoff(ev, true); };
-  const $external = button('외부 브라우저', 'Windows 기본 브라우저로 열기', () => {
+  const $external = button('외부 브라우저', '기본 브라우저로 열기', () => {
     if (!url) return setStatus('아직 연 페이지가 없습니다.');
     invoke('link_open', { target: url, cwd: item.startCwd, openFile: false, line: null, col: null }).catch((err) => setStatus(String(err)));
   });
@@ -116,7 +115,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     button('⟳', '새로 고침', () => act('reload')),
     $home,
     $address,
-    button('캡처', '화면을 찍어 이미지 항목으로 넣기 · Shift+클릭: 페이지 전체', (ev) => capture(ev.shiftKey)),
+    button('캡처', '이미지 항목으로 캡처 (Shift+클릭: 페이지 전체)', (ev) => capture(ev.shiftKey)),
     $star, $claude, $external,
   );
   const $view = make('div', 'site-view');
@@ -133,9 +132,8 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     const by = api.controller(item);
     $claude.textContent = by ? `Claude: ${by}` : 'Claude에게';
     $claude.classList.toggle('on', !!by);
-    $claude.title = `${by ? `"${by}" 세션이 조작 중 · ` : ''}같은 워크스페이스의 Claude 세션에 넘기기`
-      + ' · 오른쪽 클릭: 세션 고르기·새 세션';
-    $home.title = home ? `처음 간 주소로: ${home}` : '처음 간 주소로';
+    $claude.title = 'Claude 세션에 넘기기 (오른쪽 클릭: 세션 선택)';
+    $home.title = home ? `홈으로: ${home}` : '홈으로';
   }
 
   /** 이 브라우저를 Claude 세션에 넘긴다. 같은 워크스페이스에 세션이 하나면 바로, 여러 개면(또는 `choose`) 골라서 넘긴다. */
@@ -164,11 +162,11 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     const items = [];
     if (url) {
       items.push(here
-        ? { label: '☆ 지금 페이지를 즐겨찾기에서 빼기', action: () => save(list.filter((b) => b !== here)) }
-        : { label: '★ 지금 페이지를 즐겨찾기에 넣기', action: () => save([...list, { title: title || hostOf(url), url }]) });
+        ? { label: '☆ 지금 페이지를 즐겨찾기에서 삭제', action: () => save(list.filter((b) => b !== here)) }
+        : { label: '★ 지금 페이지를 즐겨찾기에 추가', action: () => save([...list, { title: title || hostOf(url), url }]) });
     }
     items.push(...list.map((b) => ({ label: b.title || b.url, action: () => go(b.url) })));
-    if (!items.length) return setStatus('즐겨찾기가 없습니다. 페이지를 연 뒤 ☆를 눌러 넣으세요.');
+    if (!items.length) return setStatus('즐겨찾기가 없습니다. 페이지를 연 뒤 ☆를 눌러 추가하세요.');
     showMenu(ev, items);
   }
 
@@ -178,7 +176,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     if (!opened) return setStatus('페이지가 아직 열리지 않았습니다.');
     if (capturing) return;
     capturing = true;
-    setStatus(full ? '페이지 전체를 찍는 중…' : '화면을 찍는 중…');
+    setStatus(full ? '페이지 전체를 캡처하는 중…' : '화면을 캡처하는 중…');
     try {
       const captured = await invoke('site_capture', { id, full });
       setStatus('');
@@ -276,7 +274,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
       } catch (err) {
         // 여는 사이에 다른 프로필을 알렸다면 그 때문에 거절된 것일 수 있다(워크스페이스가 옮겨졌다). 기억하지 않고 지금의 프로필로 다시 연다.
         if (!retold) {
-          failed = { attempt, note: `페이지를 열지 못했습니다: ${err} (주소 칸에서 Enter를 누르면 다시 시도합니다)` };
+          failed = { attempt, note: `페이지를 열지 못했습니다: ${err} (주소 칸에서 Enter: 다시 시도)` };
           $note.textContent = failed.note;
         }
       } finally {

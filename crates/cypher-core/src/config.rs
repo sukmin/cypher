@@ -164,7 +164,7 @@ impl Default for Browser {
 }
 
 /// 처음 실행할 때 만들어 두는 설정 파일. 모든 항목이 주석이라 기본값 그대로 동작한다.
-pub const DEFAULT_TEXT: &str = r#"# Cypher 설정. 고친 뒤 Cypher를 다시 시작하면 적용됩니다.
+pub const DEFAULT_TEXT: &str = r#"# Cypher 설정. 수정한 뒤 Cypher를 다시 시작하면 적용됩니다.
 # 줄 앞의 '#'을 지우면 그 항목이 켜집니다.
 
 # 테마·글꼴·글자 크기는 창 상단 메뉴 "설정 → 모양"에서 바꿉니다. 아래 [font]는 터미널 글꼴의 기본값입니다.
@@ -183,19 +183,19 @@ pub const DEFAULT_TEXT: &str = r#"# Cypher 설정. 고친 뒤 Cypher를 다시 �
 # system = true    # Windows 알림(창이 뒤에 있을 때)
 
 [session]
-# restore = true       # 다시 시작할 때 이전 세션과 배치를 되살림
-# restore_on_click = true   # 되살린 세션을 바로 띄우지 않고, 사이드바에서 누른 세션(이나 워크스페이스 머리의 ▶)만 재개. false면 모두 바로 띄움(SSH는 늘 눌러야 접속)
+# restore = true       # 다시 시작할 때 이전 세션과 배치를 복원
+# restore_on_click = true   # 복원한 세션은 누를 때 재개. false면 모두 바로 시작(SSH는 항상 눌러야 접속)
 # scrollback = 10000   # 세션마다 기억할 지난 출력 줄 수
-# utf8 = true          # PowerShell·cmd 세션의 글자 인코딩을 UTF-8로 (Claude 세션은 해당 없음)
-# Claude 세션이 새로 만든 파일을 그 세션의 워크스페이스에 항목으로 놓기.
-#   "known": 문서(.md, .txt)·이미지·HTTP 요청(.http)·표(.csv, .tsv)·HTML(.html)만 / "all": 그 밖의 글자 파일도 문서로 / "off": 놓지 않음
-#   git이 무시하는 파일(.gitignore)과 Cargo·Maven·Gradle의 소스 폴더(src, tests 등)에 든 파일은 놓지 않습니다("all"이면 소스 폴더의 파일도 놓음).
+# utf8 = true          # PowerShell·cmd 세션의 문자 인코딩을 UTF-8로 (Claude 세션은 해당 없음)
+# Claude 세션이 새로 만든 파일을 그 세션의 워크스페이스에 항목으로 추가.
+#   "known": 문서(.md, .txt)·이미지·HTTP 요청(.http)·표(.csv, .tsv)·HTML(.html)만 / "all": 그 밖의 텍스트 파일도 문서로 / "off": 추가하지 않음
+#   git이 무시하는 파일과 Cargo·Maven·Gradle의 소스 폴더(src, tests 등)에 든 파일은 추가하지 않음("all"이면 소스 폴더의 파일도 추가).
 # show_created = "known"
 # Claude 세션이 지금 쓰는 도구(Edit · main.js, Bash · cargo build)를 사이드바의 그 줄에 표시.
-#   도구를 쓸 때마다 전달 프로그램이 한 번씩 떠서 도구마다 수십 ms가 더 듭니다. 새로 여는 세션부터 적용됩니다.
+#   도구마다 수십 ms가 더 듭니다. 새로 여는 세션부터 적용됩니다.
 # activity = true
-# 셸 세션(PowerShell 등)에서 직접 친 claude에도 Cypher를 붙이기(모델·완료 알림·지금 하는 일·만든 파일 놓기·Cypher 도구).
-#   끄면 "+ Claude"로 연 세션에만 붙습니다. 새로 여는 셸 세션부터 적용됩니다.
+# 셸 세션(PowerShell 등)에서 직접 실행한 claude에도 Cypher 기능(완료 알림·Cypher 도구 등)을 연결.
+#   새로 여는 셸 세션부터 적용됩니다.
 # claude_in_shell = true
 
 [window]
@@ -203,16 +203,16 @@ pub const DEFAULT_TEXT: &str = r#"# Cypher 설정. 고친 뒤 Cypher를 다시 �
 # magnet_distance = 14     # 달라붙는 거리(픽셀). 작을수록 잘 떨어집니다
 
 [ssh]
-# engine = "builtin"   # "builtin": Cypher에 든 SSH로 접속(연결 복제가 다시 인증하지 않음) / "openssh": Windows의 ssh.exe를 띄워 접속
-# keepalive = 30       # 서버에서 이만큼(초) 아무것도 오지 않으면 연결이 살아 있는지 물어봄. 0이면 묻지 않음(내장 SSH만)
+# engine = "builtin"   # "builtin": 내장 SSH / "openssh": Windows의 ssh.exe
+# keepalive = 30       # 연결 확인 간격(초). 0이면 끔(내장 SSH만)
 
 [browser]
-# enabled = true                      # Claude 세션에 Cypher 도구(같은 워크스페이스의 브라우저 조작, 항목 보기 등)를 연결
-# home = "about:blank"                # "chrome" 엔진의 브라우저를 처음 띄울 때 여는 주소(기본은 빈 페이지)
-# engine = "webview"                  # "webview": 사이드바의 사이트 항목을 조작 / "chrome": 설치된 Chrome·Edge를 전용 프로필로 띄워 조작
+# enabled = true                      # Claude 세션에 Cypher 도구(브라우저 조작 등)를 연결
+# home = "about:blank"                # "chrome" 엔진의 브라우저를 처음 실행할 때 여는 주소(기본은 빈 페이지)
+# engine = "webview"                  # "webview": 사이드바의 사이트 항목 / "chrome": 설치된 Chrome·Edge(전용 프로필)
 # chrome_path = ""                    # "chrome" 엔진이 쓸 실행 파일. 비우면 Chrome, Edge, Chromium, Brave 순으로 찾음
 
-# 프로필 추가 예시. 기본 프로필(claude, powershell)과 id가 같으면 바꿔 씁니다.
+# 프로필 추가 예시. 기본 프로필(claude, powershell)과 id가 같으면 기본 프로필을 대신합니다.
 # [[profile]]
 # id = "gitbash"
 # label = "Git Bash"

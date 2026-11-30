@@ -141,14 +141,14 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
     button('1:1', '실제 크기 (1)', () => { vp.setActual(); layout(); }),
     button('−', '축소 (-)', () => zoom(1 / ZOOM_STEP)),
     $zoom,
-    button('+', '확대 (+) · Alt·Ctrl+휠: 커서 기준 확대·축소', () => zoom(ZOOM_STEP)),
+    button('+', '확대 (+, Alt·Ctrl+휠)', () => zoom(ZOOM_STEP)),
     $info,
-    button('복사', '복사 (Ctrl+C)', copy),
+    button('복사', 'Ctrl+C', copy),
     button('저장', '다른 곳에 저장 (Ctrl+S)', save),
-    button('Claude에 넣기', '그림 경로를 Claude 세션 입력창에 넣기', (ev) => api.toClaude(item, path, ev)),
+    button('Claude에 넣기', '이미지 경로를 Claude 세션 입력창에 넣기', (ev) => api.toClaude(item, path, ev)),
   ];
   const $open = button('파일 열기', '이미지 파일 열기 (Ctrl+O)', pick);
-  const $paste = button('붙여넣기', '클립보드의 그림 붙여넣기 (Ctrl+V)', paste);
+  const $paste = button('붙여넣기', '이미지 붙여넣기 (Ctrl+V)', paste);
   const bar = make('div', 'doc-bar');
   bar.append($title, $open, $paste, ...tools);
 
@@ -207,7 +207,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
       [`${sizeText(bytes)} · ${image.ext.toUpperCase()}`],
       [`${Math.round(vp.percent(dpr()))}%  (${mode})`],
       list.length > 1 ? [`${index + 1} / ${list.length}`, 'dim'] : null,
-      at ? [`${full ? '페이지 전체 캡처' : shot ? '화면 캡처' : '넣은 때'} ${timeText(at)}`, 'dim'] : null,
+      at ? [`${full ? '페이지 전체 캡처' : shot ? '화면 캡처' : '추가한 시각'} ${timeText(at)}`, 'dim'] : null,
       source && !source.startsWith('data:') ? [source, 'dim'] : null,
     ].filter(Boolean);
     $panel.replaceChildren(...lines.map(([text, className]) => make('div', className || '', text)));
@@ -221,16 +221,16 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
   /** 저장소의 그림을 읽어 화면에 올린다. */
   async function load() {
     if (!image) {
-      showNote('이미지 파일을 여기에 끌어다 놓거나, 파일을 고르거나, 클립보드의 그림을 붙여넣으세요.', [
+      showNote('이미지 파일을 끌어다 놓거나 붙여넣으세요.', [
         button('파일 열기', '이미지 파일 열기 (Ctrl+O)', pick),
-        button('붙여넣기', '클립보드의 그림 붙여넣기 (Ctrl+V)', paste),
+        button('붙여넣기', '이미지 붙여넣기 (Ctrl+V)', paste),
       ]);
       layout();
       return;
     }
     try {
       const info = await invoke('image_info', { id: image.id, ext: image.ext });
-      if (!info) throw new Error('이미지 파일이 없습니다(저장소에서 지워졌습니다).');
+      if (!info) throw new Error('이미지 파일이 지워졌습니다.');
       path = info.path;
       bytes = info.bytes;
       const data = await invoke('image_read', { id: image.id, ext: image.ext });
@@ -240,7 +240,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
       blobUrl = URL.createObjectURL(blob);
       await new Promise((resolve, reject) => {
         $img.onload = resolve;
-        $img.onerror = () => reject(new Error('그림을 그리지 못했습니다(깨졌거나 지원하지 않는 형식).'));
+        $img.onerror = () => reject(new Error('이미지를 표시하지 못했습니다(깨졌거나 지원하지 않는 형식).'));
         $img.src = blobUrl;
       });
       // 크기 정보가 없는 SVG는 0으로 나온다. 그때는 기본 크기로 본다.
@@ -308,7 +308,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
   async function paste() {
     try {
       const list = await invoke('image_paste');
-      if (!list.length) return setStatus('클립보드에 그림이 없습니다.');
+      if (!list.length) return setStatus('클립보드에 이미지가 없습니다.');
       await take(list);
     } catch (err) {
       setStatus(`붙여넣기 실패: ${err}`);
@@ -352,7 +352,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
     canvas.height = Math.max(1, Math.round(natural.h * ratio));
     canvas.getContext('2d').drawImage($img, 0, 0, canvas.width, canvas.height);
     const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!png) throw new Error('그림을 바꾸지 못했습니다');
+    if (!png) throw new Error('이미지를 PNG로 변환하지 못했습니다');
     return new Uint8Array(await png.arrayBuffer());
   }
 
@@ -360,7 +360,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
     if (!blobUrl) return;
     try {
       await invoke('image_copy', await pngBytes());
-      setStatus(`그림을 복사했습니다: ${title()}`);
+      setStatus(`이미지를 복사했습니다: ${title()}`);
     } catch (err) {
       setStatus(`복사 실패: ${err}`);
     }

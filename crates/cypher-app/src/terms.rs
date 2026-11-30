@@ -145,7 +145,7 @@ impl Log {
             // 쓰는 쪽이 멈춰 쌓아 둘 자리가 찼다(또는 이미 끝났다): 기록을 멈춘다.
             if matches!(err, std_mpsc::TrySendError::Full(_)) && !log.failed.swap(true, Ordering::SeqCst) {
                 crate::log(&format!("출력 기록이 밀려 멈춥니다: {}", log.path.display()));
-                (log.notify)(&log.path, "파일에 쓰는 것이 출력을 따라가지 못합니다(드라이브가 느리거나 멈췄습니다)");
+                (log.notify)(&log.path, "파일 쓰기가 출력 속도를 따라가지 못합니다(드라이브가 느리거나 응답하지 않습니다)");
             }
             log.failed.store(true, Ordering::SeqCst);
             state.file = None;
@@ -156,7 +156,7 @@ impl Log {
     /// 적다가 실패하면 `failed`를 한 번 부르고 기록을 멈춘다.
     pub fn start(&self, path: &Path, label: &str, failed: LogFailed) -> std::io::Result<()> {
         if self.0.lock().unwrap().closed {
-            return Err(std::io::Error::other("세션이 끝났습니다"));
+            return Err(std::io::Error::other("세션이 종료되었습니다"));
         }
         self.stop();
         if let Some(dir) = path.parent() {
@@ -191,7 +191,7 @@ impl Log {
         if state.closed {
             // 여는 사이에 세션이 끝났다.
             let _ = writer.try_send(Chunk::End(format!("### 기록 끝 {}\r\n", crate::http::now_text()), std_mpsc::channel().0));
-            return Err(std::io::Error::other("세션이 끝났습니다"));
+            return Err(std::io::Error::other("세션이 종료되었습니다"));
         }
         state.file = Some(LogFile { text: PlainText::new(), path: path.to_path_buf(), writer, failed: flag, notify });
         Ok(())

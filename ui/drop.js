@@ -128,7 +128,7 @@ async function onDrop(ev) {
       const where = place.item.view.dropPlace?.(place.target);
       const paths = (await pathsOf(data.files)).filter(Boolean);
       if (paths.length) place.item.view.dropFiles(paths, place.target, where);
-      else api.setStatus('경로가 없는 파일이라 올릴 수 없습니다. 탐색기에서 끌어다 놓아 주세요.');
+      else api.setStatus('경로가 없는 파일이라 업로드할 수 없습니다. 탐색기에서 끌어다 놓아 주세요.');
     }
     else await intoItems(data, contextOf(place));
   } catch (err) {
@@ -281,7 +281,7 @@ async function intoItems(data, context) {
         } else if ((file.type.startsWith('text/') || /json|xml/.test(file.type) || TEXT_NAME.test(file.name)) && file.size <= MAX_TEXT) {
           made.push(await newItem('memo', place({ saved: { text: await file.text() }, show: show() })));
         } else {
-          skipped.push(`${file.name}: 글자나 이미지가 아닌 파일입니다`);
+          skipped.push(`${file.name}: 텍스트나 이미지가 아닌 파일입니다`);
         }
       } catch (err) {
         skipped.push(`${file.name}: ${err}`);
@@ -297,7 +297,7 @@ async function intoItems(data, context) {
       // 받지 못하면(로그인이 필요한 그림 등) 링크라도 사이트 항목으로 남긴다.
       const url = isUrl(data.uri) ? data.uri : picture.src.startsWith('http') ? picture.src : '';
       if (url) made.push(await newItem('site', place({ saved: { url }, show: show() })));
-      skipped.push(`그림을 받지 못했습니다(${err})${url ? ' — 사이트 항목으로 넣었습니다' : ''}`);
+      skipped.push(`이미지를 다운로드하지 못했습니다(${err})${url ? ' — 사이트 항목으로 넣었습니다' : ''}`);
     }
   } else if (isUrl(data.uri) || isUrl(data.text)) {
     const url = (isUrl(data.uri) ? data.uri : data.text).trim();

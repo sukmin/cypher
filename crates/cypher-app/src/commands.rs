@@ -261,7 +261,7 @@ pub fn session_create(
     // 화면은 주소와 포트만 넘긴다: 사용자 이름·비밀번호는 어느 쪽이든 세션 화면에서 묻는다.
     let ssh_env = is_ssh.then(|| crate::sshc::SshEnv::system(state.config.ssh.keepalive));
     if let Some(env) = ssh_env.clone() {
-        let target = ssh.as_ref().ok_or("접속할 곳을 정하지 않았습니다. 워크스페이스 머리의 + → \"+ SSH 세션\"으로 접속할 주소를 적어 주세요.")?;
+        let target = ssh.as_ref().ok_or("접속할 주소가 없습니다. 워크스페이스 이름 줄의 + → \"+ SSH 세션\"으로 접속하세요.")?;
         cypher_core::ssh::ssh_args(target)?; // 접속할 곳이 올바른지(빈칸·옵션이 끼어들지 않았는지)
         let why = crate::sshc::unsupported(target, &env);
         if state.config.ssh.builtin() && why.is_none() {
@@ -298,7 +298,7 @@ pub fn session_create(
             return Ok(id);
         }
         if let (true, Some(why)) = (state.config.ssh.builtin(), why) {
-            let note = format!("\x1b[90m[{why}이라 Windows의 OpenSSH(ssh.exe)로 접속합니다 · 이 세션을 복제하면 다시 인증합니다]\x1b[0m\r\n");
+            let note = format!("\x1b[90m[내장 SSH가 지원하지 않는 설정({why})이 있어 OpenSSH(ssh.exe)로 접속합니다]\x1b[0m\r\n");
             let _ = on_output.send(InvokeResponseBody::Raw(note.into_bytes()));
         }
     }
@@ -308,7 +308,7 @@ pub fn session_create(
     let (mut program, mut args) = match custom {
         Some(text) => {
             let (program, args) = cypher_core::profile::split_command(text)
-                .ok_or("Claude 실행 명령을 읽지 못했습니다(따옴표가 닫히지 않았거나 비어 있습니다). 설정 → Claude 실행 명령에서 고치세요.")?;
+                .ok_or("Claude 실행 명령을 읽지 못했습니다(따옴표가 닫히지 않았거나 비어 있습니다). 설정 → Claude 실행 명령에서 수정하세요.")?;
             // 프로그램 자리의 `%USERPROFILE%`·`~`를 풀고, 빈칸이 든 경로를 따옴표 없이 적었으면 실제로 있는 파일까지 이어 붙인다.
             // (확장자를 빼고 적은 경로는 실행할 때 확장자를 붙여 찾으므로, 여기서도 그렇게 있는지 본다.)
             let exists = |path: &str| {
@@ -326,7 +326,7 @@ pub fn session_create(
     // SSH 세션(ssh.exe로 접속): 접속할 곳을 ssh의 인자로 붙인다(프로필에 적어 둔 인자 뒤에).
     // 사용자 이름을 모르면(~/.ssh/config에 User가 없으면) ssh를 띄우기 전에 세션 화면에서 묻는다(PowerShell의 Read-Host).
     if let Some(env) = &ssh_env {
-        let target = ssh.as_ref().ok_or("접속할 곳을 정하지 않았습니다. 워크스페이스 머리의 + → \"+ SSH 세션\"으로 접속할 주소를 적어 주세요.")?;
+        let target = ssh.as_ref().ok_or("접속할 주소가 없습니다. 워크스페이스 이름 줄의 + → \"+ SSH 세션\"으로 접속하세요.")?;
         args.extend(cypher_core::ssh::ssh_args(target)?);
         if crate::sshc::login_user(target, env).is_none() {
             let script = cypher_core::ssh::login_script(&program, &args);
@@ -363,7 +363,7 @@ pub fn session_create(
     if profile.claude {
         if let Some(session) = resume {
             if !is_session_id(&session) {
-                return Err("이어갈 세션 번호가 올바르지 않습니다".into());
+                return Err("이어 갈 세션 번호가 올바르지 않습니다".into());
             }
             // 이전 대화를 그대로 잇는다. `--continue`와 겹치지 않게 한다.
             args.retain(|a| a != "--continue" && a != "-c");
@@ -538,7 +538,7 @@ pub fn run_start(
 }
 
 fn session(state: &State<'_, AppState>, id: u32) -> Result<Arc<Term>, String> {
-    state.sessions.lock().unwrap().get(&id).cloned().ok_or_else(|| "끝난 세션입니다".to_string())
+    state.sessions.lock().unwrap().get(&id).cloned().ok_or_else(|| "종료된 세션입니다".to_string())
 }
 
 /// 창 스레드에서 하지 않는다: 세션이 입력을 받지 못하는 동안(출력이 밀려 읽기를 멈춰 둔 사이의 큰 붙여넣기)에는

@@ -258,9 +258,9 @@ pub async fn text_open(path: Option<String>, start: Option<String>, kind: Option
             None => {
                 let mut dialog = rfd::FileDialog::new().set_title(if mindmap { "마인드맵으로 열 개요 파일" } else { "메모로 열 파일" });
                 dialog = if mindmap {
-                    dialog.add_filter("개요 글(Markdown·글자 파일)", &["md", "markdown", "txt"])
+                    dialog.add_filter("개요 텍스트(Markdown·텍스트 파일)", &["md", "markdown", "txt"])
                 } else {
-                    dialog.add_filter("글자 파일", &["txt", "md", "json", "log", "http", "toml", "yaml", "yml", "csv", "sql"])
+                    dialog.add_filter("텍스트 파일", &["txt", "md", "json", "log", "http", "toml", "yaml", "yml", "csv", "sql"])
                 };
                 dialog = dialog.add_filter("모든 파일", &["*"]);
                 if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {
@@ -302,9 +302,9 @@ pub async fn text_save(
             None => {
                 let mut dialog = rfd::FileDialog::new().set_title(if mindmap { "마인드맵 저장" } else { "메모 저장" }).set_file_name(name);
                 dialog = if mindmap {
-                    dialog.add_filter("Markdown 개요", &["md"]).add_filter("글자 파일", &["txt"])
+                    dialog.add_filter("Markdown 개요", &["md"]).add_filter("텍스트 파일", &["txt"])
                 } else {
-                    dialog.add_filter("글자 파일", &["txt"]).add_filter("Markdown", &["md"])
+                    dialog.add_filter("텍스트 파일", &["txt"]).add_filter("Markdown", &["md"])
                 };
                 dialog = dialog.add_filter("모든 파일", &["*"]);
                 if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {

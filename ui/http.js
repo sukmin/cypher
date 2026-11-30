@@ -64,13 +64,13 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
   let disposed = false;
 
   const $title = make('span', 'doc-title', `HTTP — ${baseName(cwd)}`);
-  $title.title = `요청 파일을 찾는 폴더: ${cwd}`;
+  $title.title = `폴더: ${cwd}`;
   const $file = make('select', 'http-file');
-  $file.title = '요청 파일 고르기 / 새 파일 만들기';
+  $file.title = '요청 파일 선택';
   const $save = make('button', 'http-save', '저장');
-  $save.title = '저장 (Ctrl+S) · 자동 저장됨';
+  $save.title = 'Ctrl+S';
   const $history = make('button', '', '기록');
-  $history.title = '요청·응답 기록 보기';
+  $history.title = '요청·응답 기록';
   const bar = make('div', 'doc-bar');
   bar.append($title, $file, $save, $history);
 
@@ -110,8 +110,8 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     $save.disabled = !!reason;
   }
 
-  const showUnreadable = () => hint(`"${current?.name}" 파일을 읽지 못해 열지 않았습니다: ${unreadable}\n`
-    + '파일은 그대로 두었습니다. 이 상태에서는 고치거나 저장할 수 없습니다. 다른 파일을 고르거나, 문제가 풀린 뒤 편집기를 누르면 다시 읽습니다.');
+  const showUnreadable = () => hint(`"${current?.name}" 파일을 읽지 못했습니다: ${unreadable}\n`
+    + '이 파일은 편집할 수 없습니다. 문제가 해결된 뒤 편집기를 누르면 다시 읽습니다.');
 
   /** 폴더의 요청 파일 목록을 읽는다. `reset`이면 지난번 파일(없으면 첫 파일, 그것도 없으면 새 파일)을 연다. */
   async function load(reset) {
@@ -133,7 +133,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     stopAutosave();
     setUnreadable('');
     if (!current.path) {
-      hint('요청 파일이 아직 없어 예시로 시작합니다. 고친 뒤 ▶(Ctrl+Enter)로 보내거나 Ctrl+S로 저장하면 파일이 만들어집니다.');
+      hint('요청 파일이 없어 예시로 시작합니다. 저장(Ctrl+S)하면 파일이 만들어집니다.');
       return fill(template);
     }
     try {
@@ -200,7 +200,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
       if (y < -lineHeight || y > height) continue; // 화면 밖
       const button = make('button', 'run', '▶');
       button.style.top = `${y}px`;
-      button.title = '이 요청 보내기 (Ctrl+Enter)';
+      button.title = '보내기 (Ctrl+Enter)';
       button.onclick = () => runLine(line);
       buttons.push(button);
     }
@@ -217,7 +217,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     const options = files.map((file) => option(file.path, file.name));
     if (!current.path) options.push(option('', `${current.name} (저장 전)`));
     // 열어 둔 파일이 바깥에서 지워졌거나 이름이 바뀌면 목록에 없다. 편집기 내용은 남아 있고, 저장하면 다시 만들어진다.
-    else if (!files.some((f) => f.path === current.path)) options.push(option(current.path, `${current.name} (없어짐 · 저장하면 다시 만듦)`));
+    else if (!files.some((f) => f.path === current.path)) options.push(option(current.path, `${current.name} (없어짐)`));
     options.push(option(NEW_FILE, '+ 새 파일…'));
     $file.replaceChildren(...options);
     $file.value = current.path || '';
@@ -235,7 +235,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
       const stem = fileName.slice(0, -'.http'.length).trim();
       if (!/^[\p{L}\p{N} ._-]+$/u.test(stem) || stem.startsWith('.') || stem.toLowerCase() === 'history') {
         setStatus(stem.toLowerCase() === 'history'
-          ? '"history"는 보낸 기록 파일의 이름이라 쓸 수 없습니다.'
+          ? '"history"는 쓸 수 없는 이름입니다.'
           : '파일 이름에는 글자·숫자·공백·`-`·`_`·`.`만 쓸 수 있습니다.');
         return renderPicker();
       }
@@ -262,7 +262,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
         $editor.focus();
         return;
       }
-      if (!confirm(`"${current.name}"의 내용을 저장하지 못했습니다. 이 내용을 버리고 옮길까요?\n(버리지 않으려면 "취소"를 누른 뒤 내용을 복사해 두세요)`)) return renderPicker();
+      if (!confirm(`"${current.name}"의 내용을 저장하지 못했습니다. 이 내용을 버리고 다른 파일로 이동할까요?`)) return renderPicker();
     }
     current = next;
     await openCurrent();
@@ -279,7 +279,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     const rows = requests.map((request, index) => {
       const row = make('li');
       row.append(make('span', 'run', '▶'), make('span', 'method', request.method), make('span', 'path', request.name));
-      row.title = `${request.method} ${request.url}\n클릭: 이 요청 보내기`;
+      row.title = `${request.method} ${request.url} · 클릭: 보내기`;
       row.onclick = () => runListed(request, index);
       return row;
     });
@@ -298,7 +298,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     const now = files.find((f) => f.path === current.path)?.requests ?? [];
     const same = (r) => r.name === request.name && r.method === request.method;
     const found = (now[index] && same(now[index])) ? now[index] : now.find(same);
-    if (!found) return hint(`"${request.name}" 요청을 찾지 못했습니다. 편집기에서 요청 줄 왼쪽의 ▶로 보내 주세요.`);
+    if (!found) return hint(`"${request.name}" 요청을 찾지 못했습니다. 편집기의 ▶로 보내세요.`);
     const offset = $editor.value.split('\n').slice(0, found.line).join('\n').length + (found.line ? 1 : 0);
     $editor.focus();
     $editor.setSelectionRange(offset, offset);
@@ -353,7 +353,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
 
   /** 파일이 다른 곳에서 바뀌어 저장하지 못했을 때: 디스크 내용을 다시 읽을지, 편집기 내용으로 덮어쓸지 고르게 한다. */
   function askConflict() {
-    const note = make('p', 'note', '파일이 다른 곳에서 바뀌었습니다(Claude 세션이나 다른 편집기). 편집기의 내용은 저장하지 않았고, 고를 때까지 자동 저장을 멈춥니다. ');
+    const note = make('p', 'note', '파일이 다른 곳에서 바뀌었습니다. 편집기의 내용은 저장하지 않았습니다. ');
     const $reload = make('button', '', '다시 읽기(내 변경 버림)');
     const $overwrite = make('button', '', '덮어쓰기');
     $reload.onclick = reloadFromDisk;
@@ -373,7 +373,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
       await load(false);
       hint('디스크의 내용을 다시 읽었습니다.');
     } catch (err) {
-      hint(`다시 읽지 못했습니다: ${err}\n편집기의 내용은 그대로입니다. 저장(Ctrl+S)하면 다시 고를 수 있습니다.`);
+      hint(`다시 읽지 못했습니다: ${err}\n편집기의 내용은 그대로입니다.`);
     }
   }
 
@@ -383,7 +383,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
   }
 
   /** 줄이 `max`보다 많아 잘랐으면, 몇 줄을 줄였는지 알리는 줄. */
-  const cutNote = (lines, max, where) => (lines.length > max ? [make('div', 'meta', `… (이하 ${lines.length - max}줄 생략. ${where})`)] : []);
+  const cutNote = (lines, max, where) => (lines.length > max ? [make('div', 'meta', `… (이하 ${lines.length - max}줄 생략${where ? `. ${where}` : ''})`)] : []);
 
   /** 그 줄(0부터)이 속한 요청을 보낸다. 보내기 전에 저장한다. */
   async function runLine(line, row) {
@@ -414,17 +414,17 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
       $view.replaceChildren(
         make('div', 'hunk', '── 보낸 요청 ──'),
         ...sent.slice(0, MAX_SENT_LINES).map((text, index) => make('div', index === 0 ? '' : index < split ? 'meta' : '', text || ' ')),
-        ...cutNote(sent, MAX_SENT_LINES, '요청 본문 전체는 기록 파일 history.http 참고'),
+        ...cutNote(sent, MAX_SENT_LINES, '전체는 history.http 참고'),
         make('div', '', ' '),
         make('div', 'hunk', '── 응답 ──'),
         make('div', r.code < 400 ? 'ok' : 'fail', `${r.status} · ${r.elapsed_ms}ms`),
         // 리다이렉트를 따라갔으면 응답을 준 최종 주소
-        ...(r.final_url ? [make('div', 'meta', `→ ${r.final_url} (리다이렉트를 따라감)`)] : []),
+        ...(r.final_url ? [make('div', 'meta', `→ ${r.final_url} (리다이렉트)`)] : []),
         ...r.headers.map(([key, value]) => make('div', 'meta', `${key}: ${value}`)),
         make('div', '', ' '),
         ...received.slice(0, MAX_BODY_LINES).map((text) => make('div', '', text || ' ')),
         // 기록 파일도 긴 응답은 앞부분만 남긴다. 전체가 거기 있다고 말하지 않는다.
-        ...cutNote(received, MAX_BODY_LINES, '기록 파일 history.http에도 긴 응답은 앞부분만 남습니다'),
+        ...cutNote(received, MAX_BODY_LINES, ''),
         ...(r.truncated ? [make('div', 'meta', '… (응답이 5MB를 넘어 앞부분만 받았습니다)')] : []),
       );
       $view.scrollTop = 0;
@@ -447,7 +447,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
       }));
       $view.scrollTop = $view.scrollHeight; // 최근 것이 아래에 있다.
     } catch {
-      hint('아직 실행 기록이 없습니다. 요청을 보내면 여기에 쌓입니다.');
+      hint('아직 실행 기록이 없습니다.');
     }
   }
 
@@ -505,7 +505,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     flush: () => (dirty() ? save(true) : undefined),
     /** 닫기 전에: 손댄 내용을 저장한다. 저장하지 못했으면 버리고 닫을지 묻는다. 거짓이면 닫지 않는다. */
     close: async () => (await saveIfDirty())
-      || confirm('고친 내용을 저장하지 못했습니다. 저장하지 않고 닫을까요?\n(닫지 않으려면 "취소"를 누른 뒤 내용을 복사해 두세요)'),
+      || confirm('수정한 내용을 저장하지 못했습니다. 저장하지 않고 닫을까요?'),
     dispose: () => { disposed = true; stopAutosave(); observer.disconnect(); },
   };
 }

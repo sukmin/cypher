@@ -261,10 +261,10 @@ fn fetch(url: &str) -> Result<Stored, String> {
     }
     let parsed = tauri::Url::parse(url).map_err(|_| "올바르지 않은 주소입니다".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("웹 주소(http, https)의 그림만 받을 수 있습니다".into());
+        return Err("웹 주소(http, https)의 이미지만 다운로드할 수 있습니다".into());
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).redirects(5).build();
-    let response = agent.get(url).call().map_err(|e| format!("그림을 받지 못했습니다: {e}"))?;
+    let response = agent.get(url).call().map_err(|e| format!("이미지를 다운로드하지 못했습니다: {e}"))?;
     let mut bytes = Vec::new();
     response.into_reader().take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(err)?;
     // 주소의 마지막 부분을 이름과 형식의 실마리로 쓴다.
@@ -392,7 +392,7 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     // 메모리를 잡지 못하면 앱이 통째로 끝난다. 화면이 줄여 보내는 한도(한 변 8192)를 넘는 것은 받지 않는다.
     let (width, height) = (reader.info().width as u64, reader.info().height as u64);
     if width * height > MAX_COPY_PIXELS {
-        return Err(format!("그림이 너무 커서 복사할 수 없습니다({width}×{height})"));
+        return Err(format!("이미지가 너무 커서 복사할 수 없습니다({width}×{height})"));
     }
     let mut buffer = vec![0; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut buffer).map_err(err)?;

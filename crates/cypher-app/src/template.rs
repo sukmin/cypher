@@ -65,7 +65,7 @@ fn stored_path(file: &str) -> Result<PathBuf, String> {
         && file != ".json"
         && Path::new(file).file_name().is_some_and(|name| name == file);
     if !plain {
-        return Err("틀 파일 이름이 올바르지 않습니다".into());
+        return Err("템플릿 파일 이름이 올바르지 않습니다".into());
     }
     Ok(template_dir()?.join(file))
 }
@@ -80,13 +80,13 @@ fn modified_ms(path: &Path) -> f64 {
 }
 
 fn read_template(path: &Path) -> Result<Value, String> {
-    let size = fs::metadata(path).map_err(|_| "틀 파일이 없습니다".to_string())?.len();
+    let size = fs::metadata(path).map_err(|_| "템플릿 파일이 없습니다".to_string())?.len();
     if size > MAX_BYTES {
-        return Err("틀 파일이 너무 큽니다".into());
+        return Err("템플릿 파일이 너무 큽니다".into());
     }
-    let value: Value = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(|e| format!("틀 파일을 읽지 못했습니다: {e}"))?;
+    let value: Value = serde_json::from_slice(&fs::read(path).map_err(err)?).map_err(|e| format!("템플릿 파일을 읽지 못했습니다: {e}"))?;
     if !value["items"].is_array() {
-        return Err("틀 파일의 형식이 올바르지 않습니다(items가 없습니다)".into());
+        return Err("템플릿 파일의 형식이 올바르지 않습니다(items가 없습니다)".into());
     }
     Ok(value)
 }
@@ -120,18 +120,18 @@ fn list_in(dir: &Path) -> Vec<TemplateInfo> {
 
 fn save_in(dir: &Path, name: &str, body: &Value) -> Result<PathBuf, String> {
     if !body["items"].is_array() {
-        return Err("틀에 담을 항목이 없습니다".into());
+        return Err("템플릿에 담을 항목이 없습니다".into());
     }
-    let file = file_name(name).ok_or("틀 이름에 쓸 수 있는 글자가 없습니다")?;
+    let file = file_name(name).ok_or("템플릿 이름에 쓸 수 있는 글자가 없습니다")?;
     let text = serde_json::to_string_pretty(body).map_err(err)?;
     if text.len() as u64 > MAX_BYTES {
-        return Err(format!("틀이 너무 큽니다({}MB). 메모에 든 글을 줄이거나 파일로 저장한 뒤 다시 해 보세요.", text.len() >> 20));
+        return Err(format!("템플릿이 너무 큽니다({}MB). 메모에 든 글을 줄이거나 파일로 저장한 뒤 다시 해 보세요.", text.len() >> 20));
     }
     let path = dir.join(file);
     // 이름은 다른데 파일 이름이 같아지는 틀(`결제/개편`과 `결제_개편`, 앞 80자가 같은 이름)을 말없이 덮어쓰지 않는다.
     // 화면은 틀 이름으로 겹치는지 묻기 때문에, 이 경우는 묻지 않고 여기까지 온다.
     if let Some(other) = info_of(&path).filter(|other| other.name.to_lowercase() != name.to_lowercase()) {
-        return Err(format!("다른 틀 \"{}\"과(와) 파일 이름이 같아집니다. 틀 이름을 다르게 지어 주세요.", other.name));
+        return Err(format!("다른 템플릿 \"{}\"과(와) 파일 이름이 같아집니다. 템플릿 이름을 다르게 지어 주세요.", other.name));
     }
     crate::memo::write_safely(&path, text.as_bytes())?;
     Ok(path)

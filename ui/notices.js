@@ -82,7 +82,7 @@ export function showNotices() {
       make('b', '', entry.title),
       make('span', 'notice-body', entry.body),
     );
-    use.title = `${KIND_TEXT[entry.kind] || KIND_TEXT.info}${entry.group ? ` · ${entry.group}` : ''}\n${entry.title}\n${entry.body}${entry.key != null ? '\n클릭: 그 항목으로 가기' : ''}`;
+    use.title = `${KIND_TEXT[entry.kind] || KIND_TEXT.info}${entry.group ? ` · ${entry.group}` : ''}\n${entry.title}\n${entry.body}`;
     use.onclick = () => {
       close();
       if (entry.key == null) return;
@@ -99,8 +99,8 @@ export function showNotices() {
   const close = openPopup(`알림 기록${unread ? ` — 새 알림 ${unread}개` : ''}`, [
     ...rows,
     make('p', 'note', entries.length
-      ? `완료·승인 대기·컨텍스트 경고와 Claude가 보낸 알림 가운데 최근 ${MAX}개가 남습니다(7일까지). 왼쪽에 색 줄이 있는 것은 이 창을 열기 전까지 보지 않은 알림입니다.`
-      : '아직 알림이 없습니다. Claude 세션의 응답이 끝나거나 승인을 기다리면 여기에 쌓입니다.'),
+      ? `최근 알림 ${MAX}개를 7일 동안 보관합니다. 왼쪽에 색 줄이 있는 것은 읽지 않은 알림입니다.`
+      : '아직 알림이 없습니다.'),
     clear,
   ]);
   // 창을 열었으니 모두 읽은 것으로 한다(표시는 이 창이 닫힐 때까지 남는다).

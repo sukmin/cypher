@@ -58,7 +58,7 @@ function pumpAsks() {
   const stop = make('button', '', '취소');
   buttons.append(over, skip, stop);
   const close = openPopup(`${event.title}: 이미 있는 것이 ${count(event.conflict_count)}개 있습니다`, [
-    make('p', 'note', `${ask.where ? `${ask.where}\n` : ''}아래 이름은 이미 있습니다. 덮어쓰면 있던 내용은 사라집니다.`),
+    make('p', 'note', `${ask.where ? `${ask.where}\n` : ''}덮어쓰면 있던 내용은 사라집니다.`),
     list,
     buttons,
   ]);
@@ -114,7 +114,7 @@ function dateText(given) {
 const count = (n) => Number(n || 0).toLocaleString('ko-KR');
 
 /** 접속 정보의 주소와, 서명에 넣는 지역(예전 서명 방식은 지역을 쓰지 않는다), 접속하면 들어갈 버킷(적어 두었으면). */
-const placeText = (conn) => `${conn.endpoint || ''}${conn.region_used && conn.signature !== 'v2' ? ` · 지역 ${conn.region_used}` : ''}${conn.bucket ? ` · 버킷 ${conn.bucket}` : ''}`;
+const placeText = (conn) => `${conn.endpoint || ''}${conn.region_used && conn.signature !== 'v2' ? ` · 리전 ${conn.region_used}` : ''}${conn.bucket ? ` · 버킷 ${conn.bucket}` : ''}`;
 
 /** 지금 있는 곳의 주소(`s3://버킷/폴더/`). 버킷 목록은 `s3://`. "그 글로 시작하는 것"만 보는 중이면 끝에 `*`를 붙인다. */
 export const addressOf = (at) => `s3://${at.bucket ? `${at.bucket}/${at.prefix || ''}${at.starts ? `${at.starts}*` : ''}` : ''}`;
@@ -159,7 +159,7 @@ export function exchangeText(e) {
     `${e.method} ${e.url}`,
   ];
   for (const [name, value] of e.request_headers) lines.push(`${name}: ${value}`);
-  if (e.sent) lines.push(`(본문 ${count(e.sent)}바이트${e.request_body ? '' : ' · 내용은 적어 두지 않습니다'})`);
+  if (e.sent) lines.push(`(본문 ${count(e.sent)}바이트${e.request_body ? '' : ' · 내용 생략'})`);
   if (e.request_body) lines.push('', e.request_body);
   lines.push('');
   if (e.status) {
@@ -167,7 +167,7 @@ export function exchangeText(e) {
     for (const [name, value] of e.response_headers) lines.push(`${name}: ${value}`);
     if (e.response_body) lines.push('', e.response_body);
   } else {
-    lines.push(`(답을 받지 못했습니다) ${e.problem}`);
+    lines.push(`(응답을 받지 못했습니다) ${e.problem}`);
   }
   return lines.join('\n');
 }
@@ -217,21 +217,21 @@ export function showConnForm(fill, done) {
     return { row, input };
   };
   const editing = !!fill?.id;
-  const name = field('이름', '(선택) 사이드바에 보일 이름 · 예: 사내 저장소', fill?.name);
-  const endpoint = field('주소', '전체 주소를 적습니다 · 예: https://kr.ncloudstorage.com', fill?.endpoint, '저장소의 주소(엔드포인트). http://나 https://를 적지 않으면 https로 봅니다.\nNcloud Storage: https://kr.ncloudstorage.com · VPC의 사설망에서는 https://kr-private.ncloudstorage.com\n버킷 이름은 적지 않습니다.');
+  const name = field('이름', '(선택) 예: 사내 저장소', fill?.name);
+  const endpoint = field('주소', '전체 주소 · 예: https://kr.ncloudstorage.com', fill?.endpoint, '저장소 주소(엔드포인트). 버킷 이름은 넣지 않습니다.');
   // 지역은 주소와 따로 적을 수 있다(주소만으로는 지역을 알 수 없는 저장소). 비워 두면 앱이 주소를 보고 정한다.
-  const region = field('지역', '(선택) 비우면 주소를 보고 정합니다 · 예: kr-standard', fill?.region, '요청의 서명에 넣는 지역(region) 이름. 주소와 지역이 따로인 저장소에서 적습니다.\n비워 두면 주소를 보고 정합니다: Ncloud Storage는 주소의 지역 코드(kr), 예전 Object Storage는 kr-standard 같은 이름, 그 밖의 저장소는 us-east-1.\n예전 서명 방식(V2)은 지역을 쓰지 않습니다.');
+  const region = field('리전', '(선택) 비우면 자동 · 예: kr-standard', fill?.region, '요청 서명에 쓰는 리전. 비우면 주소를 보고 정합니다.');
   // 들어갈 버킷도 미리 적어 둘 수 있다(버킷 목록을 볼 권한이 없는 키). 비워 두면 접속했을 때 버킷 목록을 연다.
-  const bucket = field('버킷', '(선택) 접속하면 바로 들어갈 버킷 이름 · 비우면 버킷 목록', fill?.bucket, '접속하면 버킷 목록 대신 이 버킷으로 바로 들어갑니다. 버킷 이름만 적습니다.\n버킷 목록을 볼 권한이 없는 키(정해진 버킷만 쓰는 키)로 접속할 때 적어 둡니다. [접속 테스트]도 이 버킷을 물어봅니다.\n같은 항목으로 다시 접속하면 지난번에 보던 곳을 엽니다. 들어간 뒤에는 주소 줄로 다른 곳에도 갈 수 있습니다.');
+  const bucket = field('버킷', '(선택) 비우면 버킷 목록', fill?.bucket, '접속하면 이 버킷으로 바로 들어갑니다. 버킷 목록을 볼 권한이 없는 키에 씁니다.');
   // 저장해 둔 키가 있을 때만 "비우면 그대로"다(설정 JSON으로 더한 접속 정보는 키를 적기 전까지 없다).
   const keeps = editing && fill.has_keys !== false;
-  const access = field('Access key', keeps ? '(그대로 두려면 비움)' : '접근 키', '', '접근 키(Access key). 저장할 때 암호화합니다.', 'password');
-  const secret = field('Secret key', keeps ? '(그대로 두려면 비움)' : '비밀 키', '', '비밀 키(Secret key). 저장할 때 암호화합니다.', 'password');
-  const lock = field('잠금 암호', editing ? '(선택) 8자 이상 · 키를 다시 적을 때만 정할 수 있음' : '(선택) 8자 이상 · 정하면 접속할 때마다 묻습니다', '', '키를 한 번 더 잠그는 암호. 어디에도 저장하지 않고 접속할 때마다 묻습니다.\n정해 두면 이 PC와 Windows 계정이 통째로 넘어가도 이 암호 없이는 키를 풀 수 없습니다.', 'password');
-  const lockAgain = field('암호 확인', '잠금 암호를 한 번 더', '', '', 'password');
-  const pathStyle = check('경로 방식 주소 (서버/버킷/키)', fill ? fill.path_style !== false : true, '켜면 https://서버/버킷/키, 끄면 https://버킷.서버/키로 부릅니다.\nNcloud Storage는 둘 다 됩니다(이름에 점이 든 버킷은 경로 방식만 됩니다). 켜 두면 됩니다.');
-  const v2 = check('예전 서명 방식 (V2)', fill?.signature === 'v2', '오래된 저장소만 켭니다. 기본은 AWS Signature V4입니다.');
-  const insecure = check('인증서 확인 안 함 (위험)', fill?.insecure, '스스로 서명한 인증서를 쓰는 저장소에만 켭니다. 켜면 중간에서 가로채는 서버를 알아채지 못합니다.\n사내 인증 기관의 인증서가 Windows에 설치돼 있으면 켜지 않아도 됩니다.');
+  const access = field('액세스 키', keeps ? '(그대로 두려면 비움)' : '', '', '', 'password');
+  const secret = field('시크릿 키', keeps ? '(그대로 두려면 비움)' : '', '', '', 'password');
+  const lock = field('잠금 비밀번호', editing ? '(선택) 8자 이상 · 키를 다시 입력할 때만' : '(선택) 8자 이상', '', '키를 한 번 더 잠급니다. 비밀번호는 저장하지 않고 접속할 때마다 묻습니다.', 'password');
+  const lockAgain = field('비밀번호 확인', '잠금 비밀번호를 한 번 더', '', '', 'password');
+  const pathStyle = check('경로 방식(path-style) 주소', fill ? fill.path_style !== false : true, '켜면 https://서버/버킷/키, 끄면 https://버킷.서버/키');
+  const v2 = check('예전 서명 방식 (V2)', fill?.signature === 'v2', '오래된 저장소에만 켭니다.');
+  const insecure = check('인증서 확인 안 함 (위험)', fill?.insecure, '자체 서명 인증서를 쓰는 저장소에만 켭니다. 켜면 중간에서 가로채는 서버를 알아채지 못합니다.');
   for (const input of [access.input, secret.input]) {
     // 키를 볼 수 있게: 칸에 들어가 있는 동안에만 글자로 보인다.
     input.addEventListener('focus', () => { input.type = 'text'; });
@@ -242,7 +242,7 @@ export function showConnForm(fill, done) {
   const read = (forSave = true) => {
     problem.textContent = '';
     if (!endpoint.input.value.trim()) { problem.textContent = '저장소 주소를 적어 주세요.'; endpoint.input.focus(); return null; }
-    if (forSave && lock.input.value !== lockAgain.input.value) { problem.textContent = '잠금 암호와 암호 확인이 다릅니다.'; lockAgain.input.focus(); return null; }
+    if (forSave && lock.input.value !== lockAgain.input.value) { problem.textContent = '잠금 비밀번호와 비밀번호 확인이 다릅니다.'; lockAgain.input.focus(); return null; }
     return {
       id: fill?.id || null,
       name: name.input.value, endpoint: endpoint.input.value, region: region.input.value, bucket: bucket.input.value,
@@ -254,12 +254,12 @@ export function showConnForm(fill, done) {
   // ── 접속 테스트 ──
   // 적은 그대로(저장하지 않고) 저장소에 한 번 물어본다: 접속한 뒤 처음 보내는 요청과 같은 것(버킷 목록, 버킷을 적었으면 그 버킷의 목록)이다.
   // 사용자가 눌렀을 때만, 누를 때마다 한 번만 보낸다. 고치는 중에 키를 비워 두었으면 저장해 둔 키로 물어본다.
-  const unlock = field('지금 암호', '저장해 둔 키를 풀 잠금 암호 · 테스트에만 씁니다', '', '저장해 둔 키가 잠금 암호로 잠겨 있어, 그 키로 테스트하려면 지금의 잠금 암호가 필요합니다.\n테스트에만 쓰고 저장하지 않습니다.', 'password');
+  const unlock = field('현재 비밀번호', '저장해 둔 키의 잠금 비밀번호', '', '', 'password');
   unlock.row.hidden = true;
   const $result = make('div', 's3-test-result');
   $result.hidden = true;
   const $test = make('button', 's3-test', '접속 테스트');
-  $test.title = '적은 그대로(저장하지 않고) 저장소에 한 번 물어봅니다: 버킷 칸을 비웠으면 버킷 목록을, 적었으면 그 버킷의 목록 한 줄을.\n누를 때만 요청을 보냅니다.';
+  $test.title = '저장하지 않고 이 설정으로 접속해 봅니다';
   let testing = false;
   let edits = 0; // 칸을 고친 횟수(테스트하는 사이 칸이 바뀌었는지 본다)
   const test = async () => {
@@ -270,7 +270,7 @@ export function showConnForm(fill, done) {
     const stored = editing && !conn.access && !conn.secret;
     if (stored && fill.locked && !unlock.input.value) {
       unlock.row.hidden = false;
-      problem.textContent = '저장해 둔 키가 잠금 암호로 잠겨 있습니다. "지금 암호" 칸에 잠금 암호를 적고 다시 눌러 주세요(테스트에만 씁니다).';
+      problem.textContent = '"현재 비밀번호" 칸에 잠금 비밀번호를 입력하고 다시 눌러 주세요.';
       unlock.input.focus();
       return;
     }
@@ -282,12 +282,11 @@ export function showConnForm(fill, done) {
       const result = await invoke('s3_conn_test', { conn, unlock: stored && fill.locked ? unlock.input.value : null });
       if (!form.isConnected) return;
       // 테스트하는 사이 칸을 고쳤으면 이 결과는 지금 적힌 것의 결과가 아니다: 보여 주지 않는다.
-      if (edits !== asked) { problem.textContent = '테스트하는 사이 칸이 바뀌어 결과를 버렸습니다. 다시 눌러 주세요.'; return; }
+      if (edits !== asked) { problem.textContent = '테스트 중에 내용이 바뀌었습니다. 다시 눌러 주세요.'; return; }
       const meta = [];
-      if (result.region) meta.push(`서명에 넣은 지역: ${result.region}${conn.region.trim() ? '' : ' (주소를 보고 정함)'}`);
+      if (result.region) meta.push(`리전: ${result.region}${conn.region.trim() ? '' : ' (자동)'}`);
       if (result.exchange) meta.push(`${count(result.exchange.millis)}ms`);
-      if (result.ok) meta.push('저장하지는 않았습니다');
-      if (result.exchange) meta.push('아래 줄을 누르면 보낸 요청과 받은 답이 펴집니다(키와 서명은 가림)');
+      if (result.ok) meta.push('저장하지 않음');
       $result.className = `s3-test-result ${result.ok ? 'ok' : 'bad'}`;
       $result.replaceChildren(make('div', 's3-test-line', `${result.ok ? '✔' : '✖'} ${result.text}`), make('div', 's3-test-meta', meta.join(' · ')));
       if (result.exchange) {
@@ -314,7 +313,7 @@ export function showConnForm(fill, done) {
     if (!conn || saving) return;
     // 잠금 암호로 잠근 것을 고치며 키를 다시 적고 잠금 암호 칸을 비워 두면, 잠금 암호 없이 저장된다: 한 번 묻는다.
     if (editing && fill.locked && (conn.access || conn.secret) && !conn.password
-      && !confirm('잠금 암호 칸이 비어 있어, 잠금 암호 없이(Windows 계정으로만 잠가) 저장됩니다. 그렇게 할까요?\n\n계속 잠금 암호로 잠가 두려면 [취소]를 누르고 잠금 암호를 다시 적어 주세요.')) return;
+      && !confirm('잠금 비밀번호 칸이 비어 있어 기존 잠금이 해제됩니다(Windows 계정으로만 잠금). 계속할까요?\n\n잠금을 유지하려면 [취소]를 누르고 잠금 비밀번호를 입력하세요.')) return;
     saving = true;
     try {
       const info = await invoke('s3_conn_save', { conn });
@@ -322,7 +321,7 @@ export function showConnForm(fill, done) {
       for (const input of [access.input, secret.input, lock.input, lockAgain.input, unlock.input]) input.value = '';
       // 저장하는 사이(잠금 암호를 쓰면 시간이 걸린다) 이 창을 닫았으면, 그 자리에 뜬 다른 창(겹침 물음 등)을 닫지 않는다.
       if (form.isConnected) close();
-      setStatus(`S3 접속 정보를 저장했습니다: ${info.name} (키는 암호화해 저장${info.locked ? ' · 잠금 암호로도 잠금' : ''})`);
+      setStatus(`S3 접속 정보를 저장했습니다: ${info.name}`);
       done?.(info, thenConnect);
     } catch (err) {
       problem.textContent = String(err);
@@ -347,13 +346,11 @@ export function showConnForm(fill, done) {
   const stale = (ev) => { if (ev.target !== unlock.input) { edits += 1; $result.hidden = true; } };
   form.addEventListener('input', stale);
   form.addEventListener('change', stale);
-  const close = openPopup(editing ? `S3 접속 정보 고치기 — ${fill.name}` : 'S3 접속 정보 더하기', [
+  const close = openPopup(editing ? `S3 접속 정보 편집 — ${fill.name}` : 'S3 접속 정보 추가', [
     form,
-    make('p', 'note', 'Access key와 Secret key는 암호화해서 이 PC에 저장합니다(%APPDATA%\\cypher\\s3). 파일에는 원문이 적히지 않고, 저장한 뒤에는 이 창에도 다시 보이지 않습니다. '
-      + '기본은 Windows 계정으로 잠급니다: 파일만 가져가서는(다른 PC, 다른 계정) 풀 수 없습니다. '
-      + '잠금 암호를 정하면 그 암호로 한 번 더 잠급니다: 암호는 저장하지 않고 접속할 때마다 묻으며, 이 PC에서 같은 계정으로 도는 다른 프로그램도, 사용자 폴더를 통째로 가져간 사람도 암호 없이는 풀 수 없습니다(짧은 암호는 대입해 보면 뚫리므로 길게 정하세요). '
-      + '다만 키는 요청에 서명할 때 원문이 필요해서 "되돌릴 수 없는" 모양으로는 저장할 수 없고, 접속해 있는 동안에는 Cypher의 메모리에 풀린 채로 있습니다. '
-      + '잠금 암호 없이는 Windows 계정이 곧 열쇠입니다: 같은 계정으로 도는 악성 프로그램이나, 사용자 폴더 전체와 Windows 암호를 함께 가진 사람은 풀 수 있습니다.'),
+    make('p', 'note', '키는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). '
+      + '잠금 비밀번호가 없으면 같은 Windows 계정으로 실행되는 프로그램이 키를 풀 수 있습니다. '
+      + '잠금 비밀번호를 정하면 접속할 때마다 묻고, 잊으면 키를 다시 입력해야 합니다.'),
   ]);
   // 저장하지 않고 닫아도(×, Esc) 칸에 적어 둔 키와 암호가 창 안에 남지 않게 지운다.
   // (닫힘 알림은 늦게 오므로, 앞선 창이 닫힌 알림이 이 창이 뜬 뒤에 오면 이 창의 것이 아니다: 다음 알림을 기다린다.)
@@ -394,14 +391,12 @@ export async function showVaultEditor(done) {
   // 글 칸은 줄 끝을 다듬으므로(CRLF → LF), 고쳤는지는 칸에 넣은 직후의 값과 견준다.
   const first = area.value;
   const before = vaultEntries(got.text);
-  const problem = make('p', 'form-problem s3-json-problem', got.problem ? `${got.problem}\n파일에 든 그대로 보여 줍니다. 고쳐서 저장하면 다시 읽을 수 있습니다.` : '');
+  const problem = make('p', 'form-problem s3-json-problem', got.problem ? `${got.problem}\n수정해서 저장해 주세요.` : '');
   const note = make('div', 'note s3-json-note');
   for (const line of [
-    `저장해 둔 S3 접속 정보입니다: ${got.path}`,
-    '고칠 수 있는 칸: name(이름) · endpoint(주소) · region(지역. ""면 주소를 보고 정함) · bucket(접속하면 들어갈 버킷. ""면 버킷 목록) · path_style(경로 방식 주소) · signature("v4"나 "v2") · insecure(인증서 확인 안 함) · 접속 정보의 차례',
-    'id와 secret(암호화한 키)은 짝이라 그대로 둡니다. 한쪽만 바꾸면 키를 풀 수 없어 저장하지 않습니다. locked는 secret에서 읽으므로 고쳐도 따르지 않습니다.',
-    '새 접속 정보는 id와 secret 없이 적으면 키 없이 더해집니다. 키 원문은 여기에 적을 수 없고, 접속 정보 고치기 창에서 적습니다. 접속 정보를 지우면 저장해 둔 키도 함께 지워집니다.',
-    '이미 접속해 있는 항목은 다음에 접속할 때부터 고친 것을 씁니다. 저장: Ctrl+S',
+    `S3 접속 정보 파일: ${got.path}`,
+    'id와 secret(암호화한 키)은 짝이라 그대로 둡니다. 새 접속 정보는 둘 다 빼고 적고, 키는 접속 정보 편집 창에서 입력합니다.',
+    '저장: Ctrl+S',
   ]) note.append(make('div', '', line));
   const save = make('button', 'ssh-go', '저장');
   const cancel = make('button', '', '취소');
@@ -414,7 +409,7 @@ export async function showVaultEditor(done) {
     if (saving) return;
     problem.textContent = '';
     const text = area.value;
-    if (!dirty() && !got.problem) { closing = true; close(); setStatus('바뀐 것이 없어 저장하지 않았습니다.'); return; }
+    if (!dirty() && !got.problem) { closing = true; close(); setStatus('바뀐 내용이 없습니다.'); return; }
     // 접속 정보를 빼거나 secret을 비우면 저장해 둔 키가 사라진다: 한 번 묻는다(읽을 수 없는 글이나 connections가 없는 글은
     // 앱이 까닭을 알리고 저장하지 않는다).
     const after = vaultEntries(text);
@@ -425,7 +420,7 @@ export async function showVaultEditor(done) {
       const lines = [];
       if (gone.length) lines.push(`접속 정보 ${gone.length}개가 빠졌습니다: ${names(gone)}`);
       if (emptied.length) lines.push(`접속 정보 ${emptied.length}개의 secret(암호화한 키)을 비웠습니다: ${names(emptied)}`);
-      if (lines.length && !confirm(`${lines.join('\n')}\n\n저장하면 저장해 둔 키가 지워집니다(저장소의 내용은 그대로입니다). 저장할까요?`)) return;
+      if (lines.length && !confirm(`${lines.join('\n')}\n\n저장하면 저장해 둔 키가 지워집니다(저장소의 데이터는 그대로). 저장할까요?`)) return;
     }
     saving = true;
     save.disabled = true;
@@ -449,13 +444,13 @@ export async function showVaultEditor(done) {
   });
   const dialog = document.getElementById('popup');
   const closeButton = document.getElementById('popup-close');
-  const close = openPopup('S3 설정 JSON 고치기', [note, area, problem, buttons]);
-  cancel.onclick = () => { if (!dirty() || confirm('고친 것을 저장하지 않고 닫을까요?')) { closing = true; close(); } };
+  const close = openPopup('S3 설정 JSON 편집', [note, area, problem, buttons]);
+  cancel.onclick = () => { if (!dirty() || confirm('수정한 내용을 저장하지 않고 닫을까요?')) { closing = true; close(); } };
   // 고친 글이 있는데 Esc나 ×로 닫으려 하면 버릴지 한 번 묻는다.
   const guard = (ev) => {
     if (!area.isConnected) { release(); return; }
     // 막을 수 없게 온 닫기(브라우저가 강제로 닫는 경우)는 물어도 소용이 없다.
-    if (closing || !dirty() || ev.cancelable === false || confirm('고친 것을 저장하지 않고 닫을까요?')) return;
+    if (closing || !dirty() || ev.cancelable === false || confirm('수정한 내용을 저장하지 않고 닫을까요?')) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
   };
@@ -466,7 +461,7 @@ export async function showVaultEditor(done) {
     if (!area.isConnected) { release(); return; }
     ev.preventDefault();
     ev.stopPropagation();
-    if (closing || !dirty() || confirm('고친 것을 저장하지 않고 닫을까요?')) { closing = true; close(); }
+    if (closing || !dirty() || confirm('수정한 내용을 저장하지 않고 닫을까요?')) { closing = true; close(); }
   };
   const release = () => {
     dialog.removeEventListener('cancel', guard);
@@ -532,32 +527,32 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   const $back = button('←', '뒤로 (Alt+←)', () => step(-1));
   const $forward = button('→', '앞으로 (Alt+→)', () => step(1));
   const $up = button('↑', '위 폴더로 (Backspace)', () => goUp());
-  const $refresh = button('⟳', '새로 고침: 이 폴더의 목록을 다시 읽기 (F5)', () => refresh());
+  const $refresh = button('⟳', '새로 고침 (F5)', () => refresh());
   const $crumbs = make('div', 's3-crumbs');
   const $address = make('input', 's3-address');
   Object.assign($address, { spellcheck: false, autocomplete: 'off', hidden: true, placeholder: 's3://버킷/폴더/' });
   const $where = make('div', 's3-where');
-  $where.title = '지금 있는 곳 · 누르면 주소를 글로 고칩니다 (Ctrl+L) · 마디를 누르면 그 폴더로';
+  $where.title = '주소 편집 (Ctrl+L)';
   $where.append($crumbs, $address);
   const $conn = button('', '접속 정보 · 접속 끊기', (ev) => connMenu(ev));
   $conn.classList.add('s3-conn');
-  const $history = button('요청 이력', '저장소에 보낸 요청과 받은 답 보기 (최근 100건 · 키와 서명은 가려서 보여 줍니다 · 저장소에는 요청을 보내지 않습니다)', () => showHistory());
+  const $history = button('요청 이력', '요청 이력 (최근 100건)', () => showHistory());
   const nav = make('div', 'doc-bar s3-nav');
   nav.append($back, $forward, $up, $refresh, $where, $history, $conn);
 
   const $filter = make('input', 'tbl-filter s3-filter');
-  Object.assign($filter, { placeholder: '거르기 (불러온 줄에서 · Enter: 이 글로 시작하는 것을 서버에서 찾기)', spellcheck: false, autocomplete: 'off' });
-  const $upload = button('올리기', '이 PC의 파일·폴더를 지금 폴더에 올리기 (창에 끌어다 놓아도 됩니다)', (ev) => showMenu(ev, [
-    { label: '파일 올리기…', action: () => pickUpload(false) },
-    { label: '폴더 올리기… (폴더째)', action: () => pickUpload(true) },
+  Object.assign($filter, { placeholder: '필터 (Enter: 서버에서 찾기)', spellcheck: false, autocomplete: 'off' });
+  const $upload = button('업로드', '파일·폴더 업로드 (끌어다 놓아도 됨)', (ev) => showMenu(ev, [
+    { label: '파일 업로드…', action: () => pickUpload(false) },
+    { label: '폴더 업로드…', action: () => pickUpload(true) },
   ]));
-  const $mkdir = button('새 폴더', '새 폴더 만들기 (버킷 목록에서는 새 버킷)', () => makeFolder());
-  const $download = button('내려받기', '고른 것을 이 PC의 폴더로 내려받기', () => downloadSelected());
-  const $copy = button('복사', '고른 것을 복사해 두기 (Ctrl+C)', () => copySelected(false));
-  const $cut = button('잘라내기', '고른 것을 옮기려고 잘라 두기 (Ctrl+X)', () => copySelected(true));
-  const $paste = button('붙여넣기', '복사·잘라 둔 것을 지금 폴더에 놓기 (Ctrl+V)', () => paste());
-  const $rename = button('이름 바꾸기', '고른 것의 이름 바꾸기 (F2)', () => renameSelected());
-  const $delete = button('삭제', '고른 것을 지우기 (Delete)', () => removeSelected());
+  const $mkdir = button('새 폴더', '', () => makeFolder());
+  const $download = button('다운로드', '선택한 것을 이 PC로 다운로드', () => downloadSelected());
+  const $copy = button('복사', 'Ctrl+C', () => copySelected(false));
+  const $cut = button('잘라내기', 'Ctrl+X', () => copySelected(true));
+  const $paste = button('붙여넣기', 'Ctrl+V', () => paste());
+  const $rename = button('이름 바꾸기', 'F2', () => renameSelected());
+  const $delete = button('삭제', 'Delete', () => removeSelected());
   const tools = make('div', 'doc-bar s3-tools');
   tools.append($upload, $mkdir, $download, $copy, $cut, $paste, $rename, $delete, $filter);
 
@@ -592,7 +587,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   const picked = () => ordered().filter((row) => selected.has(row.key));
   /** 묻거나 고르는 창이 떠 있는 사이에 접속이나 있는 곳이 바뀌지 않았는지. */
   const still = (own, place) => handle === own && same(place, at);
-  const moved = () => { setStatus('그 사이 다른 곳으로 옮겨 가서 그만두었습니다. 다시 해 주세요.'); return null; };
+  const moved = () => { setStatus('위치가 바뀌어 중단했습니다.'); return null; };
   const itemsOf = (list) => list.map((row) => ({ key: row.key, size: row.size || 0 }));
 
   // ── 접속 ──
@@ -624,13 +619,12 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       let password = null;
       if (conn.locked) {
         password = make('input', 'empty-path s3-password');
-        Object.assign(password, { type: 'password', placeholder: '잠금 암호', autocomplete: 'off' });
+        Object.assign(password, { type: 'password', placeholder: '잠금 비밀번호', autocomplete: 'off' });
         password.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); go.click(); } });
         row.append(password);
       }
       const go = make('button', 's3-go', connecting ? '접속 중…' : '접속');
       go.disabled = connecting;
-      go.title = '이 저장소에 접속합니다. 접속해야 요청을 보냅니다.';
       go.onclick = () => {
         if (conn.locked && !password.value) { password.focus(); return; }
         connect(password ? password.value : null);
@@ -640,36 +634,36 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       if (gateProblem) box.append(make('div', 's3-problem', gateProblem));
       const others = make('div', 'empty-actions');
       others.append(
-        button('접속 정보 고치기…', '주소·키·옵션 고치기', () => showConnForm(conn, (info, thenConnect) => {
+        button('접속 정보 편집…', '', () => showConnForm(conn, (info, thenConnect) => {
           conn = info;
           onChange();
           loadKnown().then(() => { if (thenConnect && !info.locked) connect(null); });
         })),
         // 고르는 화면은 저장해 둔 접속 정보를 다시 읽어 보여 준다(다른 S3 항목에서 더하거나 지운 것이 보이게. 이 PC의 파일만 읽는다).
-        button('다른 접속 정보…', '다른 저장소 고르기', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
-        button('설정 JSON 고치기…', '저장해 둔 접속 정보 파일을 글(JSON)로 고치기 (이 PC의 파일만 읽고 씁니다)', () => editVault()),
+        button('다른 접속 정보…', '', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
+        button('설정 JSON 편집…', '', () => editVault()),
       );
-      box.append(others, make('div', 'empty-hint s3-quiet', 'Cypher는 스스로 접속하지 않습니다(다시 켠 뒤에도). [접속]을 눌렀을 때만 저장소에 요청을 보냅니다.'));
+      box.append(others, make('div', 'empty-hint s3-quiet', '[접속]을 누를 때만 저장소에 연결합니다.'));
     } else {
       box.append(make('div', 'empty-title', 'S3 호환 저장소 탐색기'));
-      box.append(make('div', 'empty-hint', conn ? '이 항목이 쓰던 접속 정보가 없습니다(지워졌습니다). 다른 접속 정보를 고르세요.' : '접속할 저장소를 고르세요. 누르면 접속합니다.'));
+      box.append(make('div', 'empty-hint', conn ? '접속 정보가 삭제되었습니다. 다른 접속 정보를 선택하세요.' : '접속할 저장소를 선택하세요.'));
       if (knownError) box.append(make('div', 's3-problem', knownError));
       const list = make('div', 's3-conns');
       for (const other of known) {
         const row = make('div', 'row');
         const use = make('button', 'row-title', `⛁ ${other.name}`);
         // 지역은 따로 적어 둔 것만 보인다(적지 않은 것은 주소로 정하므로 줄을 늘리지 않는다. 풍선말에는 쓰는 지역이 나온다).
-        use.append(make('span', 'template-summary', `${other.endpoint}${other.region ? ` · 지역 ${other.region}` : ''}${other.bucket ? ` · 버킷 ${other.bucket}` : ''}${other.locked ? ' · 잠금 암호' : ''}${other.has_keys === false ? ' · 키 없음' : ''}`));
-        use.title = `${other.name}\n${placeText(other)}\n클릭: ${other.locked ? '고르기(잠금 암호를 묻습니다)' : '접속'}`;
+        use.append(make('span', 'template-summary', `${other.endpoint}${other.region ? ` · 리전 ${other.region}` : ''}${other.bucket ? ` · 버킷 ${other.bucket}` : ''}${other.locked ? ' · 잠금 비밀번호' : ''}${other.has_keys === false ? ' · 키 없음' : ''}`));
+        use.title = `${other.name}\n${placeText(other)}`;
         use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (other.locked) drawGate(); else connect(null); };
         const edit = make('button', 'close', '✎');
-        edit.title = '이 접속 정보 고치기';
+        edit.title = '편집';
         edit.onclick = () => showConnForm(other, (info, thenConnect) => {
           if (thenConnect) { conn = info; gateProblem = ''; onChange(); }
           loadKnown().then(() => { if (thenConnect && !info.locked) connect(null); });
         });
         const remove = make('button', 'close', '×');
-        remove.title = '저장해 둔 접속 정보 지우기';
+        remove.title = '삭제';
         remove.onclick = async () => {
           if (!confirm(`S3 접속 정보 "${other.name}"을(를) 지울까요?\n저장해 둔 키도 함께 지웁니다(저장소의 내용은 그대로입니다).`)) return;
           await invoke('s3_conn_remove', { id: other.id }).catch((err) => setStatus(String(err)));
@@ -680,12 +674,12 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       }
       box.append(list);
       const row = make('div', 'empty-actions');
-      row.append(button('+ 접속 정보 더하기…', '저장소 주소와 키를 적어 저장하기', () => showConnForm(null, (info, thenConnect) => {
+      row.append(button('+ 접속 정보 추가…', '', () => showConnForm(null, (info, thenConnect) => {
         conn = info;
         gateProblem = '';
         onChange();
         loadKnown().then(() => { if (thenConnect && !info.locked) connect(null); });
-      })), button('설정 JSON 고치기…', '저장해 둔 접속 정보 파일을 글(JSON)로 고치기 (이 PC의 파일만 읽고 씁니다)', () => editVault()));
+      })), button('설정 JSON 편집…', '', () => editVault()));
       box.append(row);
     }
     $gate.replaceChildren(box);
@@ -771,8 +765,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     showMenu(ev, [
       { caption: `${conn.name} · ${placeText(conn)}` },
       { label: '접속 끊기', action: () => disconnect() },
-      { label: '이 주소 복사 (s3://…)', action: () => copyText(addressOf(at)) },
-      { label: '설정 JSON 고치기…', action: () => editVault() },
+      { label: '이 주소 복사', action: () => copyText(addressOf(at)) },
+      { label: '설정 JSON 편집…', action: () => editVault() },
     ]);
   }
 
@@ -1048,13 +1042,13 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const total = rows.length;
     $message.className = `s3-message${listError ? ' fail' : ''}`;
     if (listError) {
-      $message.textContent = `${listError}${!at.bucket ? '\n버킷 목록을 볼 권한이 없는 키라면 주소 줄(Ctrl+L)에 s3://버킷이름/ 을 적어 이동하세요(이 항목은 보던 곳을 기억해, 다음에 접속하면 그곳을 엽니다).' : ''}`;
+      $message.textContent = `${listError}${!at.bucket ? '\n버킷 목록을 볼 권한이 없으면 주소 줄(Ctrl+L)에 s3://버킷이름/을 입력하세요.' : ''}`;
     } else if (busy && !total) {
       $message.textContent = '목록을 읽는 중…';
     } else if (!total) {
-      $message.textContent = !at.bucket ? '버킷이 없습니다. [새 폴더]로 버킷을 만들 수 있습니다.' : at.starts ? `"${at.starts}"(으)로 시작하는 것이 없습니다.` : '비어 있습니다. 파일을 여기에 끌어다 놓거나 [올리기]로 올리세요.';
+      $message.textContent = !at.bucket ? '버킷이 없습니다. [새 버킷]으로 만들 수 있습니다.' : at.starts ? `"${at.starts}"(으)로 시작하는 것이 없습니다.` : '비어 있습니다. 파일을 여기에 끌어다 놓거나 [업로드]를 누르세요.';
     } else if (!list.length) {
-      $message.textContent = `불러온 ${count(total)}줄 가운데 "${filter}"이(가) 든 것이 없습니다.${next ? ' 아직 불러오지 않은 줄이 있습니다: Enter를 누르면 이 글로 시작하는 것을 서버에서 찾습니다.' : ''}`;
+      $message.textContent = `불러온 ${count(total)}줄 가운데 "${filter}"이(가) 든 것이 없습니다.${next ? ' Enter를 누르면 서버에서 찾습니다.' : ''}`;
     } else {
       $message.textContent = '';
     }
@@ -1087,9 +1081,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const chosen = picked();
     if (chosen.length) {
       const bytes = chosen.reduce((sum, row) => sum + (row.folder ? 0 : row.size), 0);
-      parts.push(`${count(chosen.length)}개 고름${chosen.some((row) => !row.folder) ? ` · ${sizeText(bytes)}` : ''}`);
+      parts.push(`${count(chosen.length)}개 선택${chosen.some((row) => !row.folder) ? ` · ${sizeText(bytes)}` : ''}`);
     }
-    if (filter) parts.push(`거르기: 불러온 줄에서 "${filter}"`);
+    if (filter) parts.push(`필터: "${filter}"`);
     if (busy) parts.push('읽는 중…');
     else if (loadedAt) parts.push(`${dateText(loadedAt).slice(11)}에 읽음 (F5: 다시 읽기)`);
     if (clip && clip.conn === conn?.id) parts.push(`${clip.cut ? '잘라 둠' : '복사해 둠'}: ${count(clip.items.length)}개`);
@@ -1194,8 +1188,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       return [
         { caption: addressOf(at) },
         ...(inBucket ? [
-          { label: '파일 올리기…', action: () => pickUpload(false) },
-          { label: '폴더 올리기…', action: () => pickUpload(true) },
+          { label: '파일 업로드…', action: () => pickUpload(false) },
+          { label: '폴더 업로드…', action: () => pickUpload(true) },
           { label: '새 폴더…', action: () => makeFolder() },
           { label: `붙여넣기${clip?.cut ? ' (옮기기)' : ''}`, action: () => paste(), disabled: !canPaste },
         ] : [{ label: '새 버킷…', action: () => makeFolder() }]),
@@ -1205,17 +1199,17 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     }
     const address = (row) => (row.bucket ? `s3://${row.key}/` : `s3://${at.bucket}/${row.key}`);
     return [
-      { caption: one ? one.name : `${count(chosen.length)}개 고름` },
+      { caption: one ? one.name : `${count(chosen.length)}개 선택` },
       ...(one ? [{ label: one.folder ? '열기' : '내용 보기', action: () => open(one) }] : []),
       ...(inBucket ? [
-        { label: '내려받기…', action: () => downloadSelected() },
+        { label: '다운로드…', action: () => downloadSelected() },
         { label: '복사 (Ctrl+C)', action: () => copySelected(false) },
         { label: '잘라내기 (Ctrl+X)', action: () => copySelected(true) },
         ...(one?.folder ? [{ label: '이 폴더 안에 붙여넣기', action: () => paste(one.key), disabled: !canPaste }] : []),
         { label: '이름 바꾸기… (F2)', action: () => renameSelected(), disabled: !one },
       ] : []),
-      { label: inBucket ? '삭제… (Delete)' : '버킷 삭제… (비어 있어야 함)', action: () => removeSelected() },
-      { label: '주소 복사 (s3://…)', action: () => copyText(chosen.map(address).join('\n')) },
+      { label: inBucket ? '삭제… (Delete)' : '버킷 삭제…', action: () => removeSelected() },
+      { label: '주소 복사', action: () => copyText(chosen.map(address).join('\n')) },
       ...(one && !one.folder ? [{ label: '속성…', action: () => showInfo(one) }] : []),
     ];
   }
@@ -1242,7 +1236,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     else if (key === 'Enter') { handled(); open(rowOf(cursor) || picked()[0]); }
     else if (key === 'Backspace') { handled(); goUp(); }
     else if (key === 'Delete') { handled(); removeSelected(); }
-    else if (key === 'F2') { handled(); if (picked().length === 1) renameSelected(); else setStatus('이름은 하나씩 바꿉니다. 하나만 골라 주세요.'); }
+    else if (key === 'F2') { handled(); if (picked().length === 1) renameSelected(); else setStatus('이름은 하나씩만 바꿀 수 있습니다.'); }
     else if (key === 'Escape') { if (shown) { handled(); closePreview(); } else if (selected.size) { handled(); setSelection([]); } }
     else if (ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
       const letter = key.toLowerCase();
@@ -1314,7 +1308,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     job.closed = true;
     const event = job.event;
     const parts = [];
-    if (event.state === 'done') parts.push(`${event.title} 끝: ${count(event.done - event.failed_count - event.skipped)}개`);
+    if (event.state === 'done') parts.push(`${event.title} 완료: ${count(event.done - event.failed_count - event.skipped)}개`);
     else if (event.state === 'canceled') parts.push(`${event.title} 취소`);
     else parts.push(`${event.title} 실패: ${event.error}`);
     if (event.skipped) parts.push(`건너뜀 ${count(event.skipped)}개`);
@@ -1351,15 +1345,15 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       const bar = make('progress');
       if (ended) { bar.max = 1; bar.value = event.state === 'done' ? 1 : ratio; } else if (event.total || event.bytes_total) { bar.max = 1; bar.value = Math.min(1, ratio); }
       const state = event.state === 'conflict' ? '확인을 기다리는 중'
-        : event.state === 'done' ? `끝${event.failed_count ? ` · 실패 ${count(event.failed_count)}개` : ''}${event.skipped ? ` · 건너뜀 ${count(event.skipped)}개` : ''}`
+        : event.state === 'done' ? `완료${event.failed_count ? ` · 실패 ${count(event.failed_count)}개` : ''}${event.skipped ? ` · 건너뜀 ${count(event.skipped)}개` : ''}`
           : event.state === 'failed' ? `실패: ${event.error}`
             : event.state === 'canceled' ? '취소함'
               : `${count(event.done)}${event.total ? `/${count(event.total)}` : ''}개${event.bytes_total ? ` · ${sizeText(event.bytes)}/${sizeText(event.bytes_total)}` : ''}`;
       const text = make('span', 's3-job-text', `${event.title} · ${state}${!ended && event.current ? ` · ${event.current}` : ''}`);
       text.title = [text.textContent, ...event.failed].join('\n');
       const act = ended
-        ? button('닫기', '이 줄 치우기', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); })
-        : button('취소', '이 작업 멈추기', () => invoke('s3_job_cancel', { job: id }).catch(() => {}));
+        ? button('닫기', '목록에서 지우기', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); })
+        : button('취소', '', () => invoke('s3_job_cancel', { job: id }).catch(() => {}));
       row.append(text, bar, act);
       return row;
     }));
@@ -1388,9 +1382,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   }
 
   function upload(paths, prefix = at.prefix, bucket = at.bucket) {
-    if (!connected() || !bucket) { setStatus('올릴 곳을 먼저 여세요(버킷 안에서 올립니다).'); return null; }
+    if (!connected() || !bucket) { setStatus('버킷 안에서 업로드할 수 있습니다.'); return null; }
     if (!paths.length) return null;
-    return startJob('s3_upload', { bucket, prefix, paths }, (event) => { if (event.changed) touched([bucket, prefix]); }, `올릴 곳: s3://${bucket}/${prefix}`);
+    return startJob('s3_upload', { bucket, prefix, paths }, (event) => { if (event.changed) touched([bucket, prefix]); }, `업로드할 위치: s3://${bucket}/${prefix}`);
   }
 
   async function pickUpload(folder) {
@@ -1399,7 +1393,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     // 접속이 바뀌었으면(끊었거나 다른 저장소에 붙었으면) 올리지 않는다.
     const own = handle, bucket = at.bucket, prefix = at.prefix;
     const paths = folder
-      ? [await api.pickFolder(`S3 저장소에 올릴 폴더 → s3://${bucket}/${prefix}`)].filter(Boolean)
+      ? [await api.pickFolder(`S3 저장소에 업로드할 폴더 → s3://${bucket}/${prefix}`)].filter(Boolean)
       : await invoke('s3_pick_files', { start: null }).catch(() => []);
     if (paths.length && handle === own) upload(paths, prefix, bucket);
   }
@@ -1407,7 +1401,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   async function downloadSelected(list = picked()) {
     if (!connected() || !at.bucket || !list.length) return null;
     const own = handle, bucket = at.bucket, base = at.prefix, items = itemsOf(list);
-    const dest = await api.pickFolder(`내려받을 폴더 (${count(items.length)}개)`);
+    const dest = await api.pickFolder(`다운로드할 폴더 (${count(items.length)}개)`);
     if (!dest || handle !== own) return null;
     return download(items, dest, bucket, base);
   }
@@ -1417,12 +1411,12 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const target = shown;
     if (!target || !connected()) return null;
     const own = handle;
-    const dest = await api.pickFolder(`내려받을 폴더 (${target.name})`);
+    const dest = await api.pickFolder(`다운로드할 폴더 (${target.name})`);
     if (!dest || handle !== own) return null;
     return download([{ key: target.key, size: target.data?.info.size || 0 }], dest, target.bucket, target.key.slice(0, target.key.lastIndexOf('/') + 1));
   }
 
-  const download = (items, dest, bucket = at.bucket, base = at.prefix) => startJob('s3_download', { bucket, base, items, dest }, () => {}, `받을 곳: ${dest}`);
+  const download = (items, dest, bucket = at.bucket, base = at.prefix) => startJob('s3_download', { bucket, base, items, dest }, () => {}, `다운로드할 위치: ${dest}`);
 
   /** 고른 것을 지운다. 먼저 확인을 받는다. 폴더는 그 아래의 모든 객체를 지운다. */
   async function removeSelected(list = picked(), { confirmed = false } = {}) {
@@ -1449,7 +1443,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         if (at.bucket === bucket && at.prefix === place.prefix) { rows = cache.get(cacheKey(at))?.rows ?? rows.filter((row) => !keys.has(row.key)); draw(); }
         if (shown && shown.bucket === bucket && (keys.has(shown.key) || folders.some((row) => shown.key.startsWith(row.key)))) {
           // 지우는 동안 그 안의 글을 열어 고치고 있었으면 고친 글은 남겨 둔다(저장하려 하면 앱이 지워졌다고 알리고 쓰지 않는다).
-          if (shown.editing && shown.area && shown.area.value !== shown.data?.text) setStatus(`보던 "${shown.name}"이(가) 지워졌습니다. 고친 글은 보기 창에 남겨 두었으니 필요하면 복사해 두세요.`);
+          if (shown.editing && shown.area && shown.area.value !== shown.data?.text) setStatus(`"${shown.name}"이(가) 지워졌습니다. 수정한 내용은 보기 창에 남아 있습니다.`);
           else { shown = null; drawPreview(); }
         }
         // 지운 폴더 안을 보고 있었으면(뒤로 가기 등으로 들어가 있었으면) 다시 읽는다(요청 하나): 지운 줄이 남아 보이거나,
@@ -1507,7 +1501,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       }
       return true;
     } catch (err) {
-      setStatus(`${inBucket ? '폴더' : '버킷'}를 만들지 못했습니다: ${err}`);
+      setStatus(`${inBucket ? '폴더를' : '버킷을'} 만들지 못했습니다: ${err}`);
       return false;
     }
   }
@@ -1524,7 +1518,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     if (!name || name === old) return null;
     if (!still(own, place) || !rowOf(row.key)) return moved();
     if (name.includes('/') || name === '.' || name === '..') { setStatus('이름으로 쓸 수 없습니다(`/`, `.`, `..`).'); return null; }
-    const note = row.folder ? '\n\n폴더는 안의 모든 객체를 새 이름 아래로 복사한 뒤 원본을 지웁니다(객체가 많으면 오래 걸립니다).' : '\n\n(복사한 뒤 원본을 지웁니다.)';
+    const note = row.folder ? '\n\n폴더 안의 모든 객체를 복사한 뒤 원본을 지웁니다.' : '';
     if (!confirmed && !confirm(`s3://${bucket}/${folder}\n\n"${old}"의 이름을 "${name}"(으)로 바꿀까요?${note}`)) return null;
     if (!still(own, place)) return moved();
     if (!releasePreview(bucket, [row.key])) return null;
@@ -1538,7 +1532,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const list = picked();
     if (!connected() || !at.bucket || !list.length) return;
     clip = { conn: conn.id, bucket: at.bucket, base: at.prefix, items: itemsOf(list), cut };
-    setStatus(`${cut ? '잘라 두었습니다' : '복사해 두었습니다'}: ${count(list.length)}개 · 놓을 폴더에서 붙여넣기 (Ctrl+V)`);
+    setStatus(`${cut ? '잘라 두었습니다' : '복사해 두었습니다'}: ${count(list.length)}개`);
     draw();
   }
 
@@ -1546,19 +1540,19 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   async function paste(prefix = at.prefix, { confirmed = false } = {}) {
     if (!connected() || !at.bucket) return null;
     if (!clip) { setStatus('복사하거나 잘라 둔 것이 없습니다.'); return null; }
-    if (clip.conn !== conn.id) { setStatus('다른 저장소에서 복사한 것은 붙여 넣을 수 없습니다(같은 접속 정보끼리만 됩니다).'); return null; }
+    if (clip.conn !== conn.id) { setStatus('다른 저장소에서 복사한 것은 붙여넣을 수 없습니다.'); return null; }
     const from = clip, toBucket = at.bucket;
     if (from.cut) {
       if (from.bucket === toBucket && from.base === prefix) { setStatus('같은 폴더로는 옮길 수 없습니다.'); return null; }
       const own = handle, place = at;
-      if (!confirmed && !confirm(`${count(from.items.length)}개를 여기로 옮길까요?\n\n에서: s3://${from.bucket}/${from.base}\n으로: s3://${toBucket}/${prefix}\n\n옮기면 원래 자리의 것은 지워집니다.`)) return null;
+      if (!confirmed && !confirm(`${count(from.items.length)}개를 여기로 옮길까요?\n\n원래 위치: s3://${from.bucket}/${from.base}\n새 위치: s3://${toBucket}/${prefix}\n\n옮기면 원래 위치에서는 지워집니다.`)) return null;
       if (!still(own, place)) return moved();
       if (!releasePreview(from.bucket, from.items.map((item) => item.key))) return null;
     }
     const plan = { bucket: from.bucket, base: from.base, items: from.items, to_bucket: toBucket, to_prefix: prefix, remove: from.cut, rename: null };
     // 같은 폴더에 복사해 붙이면 "이름 - 복사본"으로 놓는다(하나일 때). 여럿이면 놓을 수 없다고 알린다.
     if (!from.cut && from.bucket === toBucket && from.base === prefix) {
-      if (from.items.length !== 1) { setStatus('같은 폴더에 여러 개를 복사해 붙일 수는 없습니다. 다른 폴더에서 붙여 넣으세요.'); return null; }
+      if (from.items.length !== 1) { setStatus('같은 폴더에는 여러 개를 한꺼번에 붙여넣을 수 없습니다.'); return null; }
       const leaf = leafOf(from.items[0].key);
       const dot = from.items[0].key.endsWith('/') ? -1 : leaf.lastIndexOf('.');
       plan.rename = dot > 0 ? `${leaf.slice(0, dot)} - 복사본${leaf.slice(dot)}` : `${leaf} - 복사본`;
@@ -1567,7 +1561,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     return startJob('s3_copy', { plan }, (event) => {
       if (!event.changed) return;
       if (from.cut) touched([from.bucket, from.base], [toBucket, prefix]); else touched([toBucket, prefix]);
-    }, `놓을 곳: s3://${toBucket}/${prefix}`);
+    }, `붙여넣을 위치: s3://${toBucket}/${prefix}`);
   }
 
   /**
@@ -1583,10 +1577,10 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
 
   /** 창에 끌어다 놓은 파일·폴더를 올린다. `place`는 놓는 순간에 `dropPlace`로 정해 둔 자리(주지 않으면 지금 정한다). */
   function dropFiles(paths, target = null, place = undefined) {
-    if (!connected()) { setStatus('S3 저장소에 접속한 뒤에 올릴 수 있습니다.'); return null; }
+    if (!connected()) { setStatus('S3 저장소에 접속한 뒤에 업로드할 수 있습니다.'); return null; }
     const where = place === undefined ? dropPlace(target) : place;
-    if (!where) { setStatus('버킷 안으로 들어간 뒤에 올릴 수 있습니다.'); return null; }
-    if (where.own !== handle) { setStatus('놓는 사이 접속이 바뀌어 올리지 않았습니다.'); return null; }
+    if (!where) { setStatus('버킷 안으로 들어간 뒤에 업로드할 수 있습니다.'); return null; }
+    if (where.own !== handle) { setStatus('접속이 바뀌어 업로드하지 않았습니다.'); return null; }
     return upload(paths, where.prefix, where.bucket);
   }
 
@@ -1595,7 +1589,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   /** 고치던 글이 있으면 버려도 되는지 묻는다. 계속해도 되면 참. */
   function leavePreview() {
     if (!shown?.editing || shown.area.value === shown.data.text) return true;
-    return confirm(`"${shown.name}"에 저장하지 않은 고침이 있습니다. 버릴까요?`);
+    return confirm(`"${shown.name}"에 저장하지 않은 수정 내용이 있습니다. 버릴까요?`);
   }
 
   function closePreview() {
@@ -1641,17 +1635,17 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         shown.area = area;
         body.append(area);
         head.append(
-          button('저장', '고친 내용으로 덮어쓰기 (확인을 받습니다 · Ctrl+S)', () => saveText()),
-          button('고치기 취소', '고친 것을 버리고 보기로', () => { if (leavePreview()) { shown.editing = false; shown.area = null; drawPreview(); } }),
+          button('저장', '덮어쓰기 (Ctrl+S)', () => saveText()),
+          button('편집 취소', '수정한 내용 버리기', () => { if (leavePreview()) { shown.editing = false; shown.area = null; drawPreview(); } }),
         );
         area.addEventListener('keydown', (ev) => {
           if (ev.ctrlKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); ev.stopPropagation(); saveText(); }
         });
       } else {
         body.append(make('pre', 's3-text', data.text));
-        const edit = button('고치기', editable ? '이 글을 고쳐 저장하기' : data.truncated ? '앞부분만 읽은 글은 고칠 수 없습니다(내려받아 고치세요)' : '읽지 못한 글자가 있어 고칠 수 없습니다', () => { shown.editing = true; drawPreview(); shown.area?.focus(); });
+        const edit = button('편집', editable ? '' : data.truncated ? '앞부분만 읽어 편집할 수 없습니다' : '읽지 못한 글자가 있어 편집할 수 없습니다', () => { shown.editing = true; drawPreview(); shown.area?.focus(); });
         edit.disabled = !editable;
-        head.append(edit, button('글 복사', '보이는 글을 복사', () => invoke('clipboard_write', { text: data.text }).then(() => setStatus('글을 복사했습니다.')).catch((err) => setStatus(String(err)))));
+        head.append(edit, button('텍스트 복사', '', () => invoke('clipboard_write', { text: data.text }).then(() => setStatus('텍스트를 복사했습니다.')).catch((err) => setStatus(String(err)))));
       }
     } else if (data.kind === 'image') {
       const img = make('img', 's3-image');
@@ -1659,10 +1653,10 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       img.alt = shown.name;
       body.append(img);
     } else {
-      body.append(make('div', 's3-message', data.truncated && /^image\//.test(data.info.content_type || '') ? '그림이 커서 미리 보지 않습니다. 내려받아 보세요.' : '글이나 그림이 아니라 미리 볼 수 없습니다. 내려받아 여세요.'));
+      body.append(make('div', 's3-message', data.truncated && /^image\//.test(data.info.content_type || '') ? '이미지가 커서 미리 볼 수 없습니다.' : '미리 볼 수 없는 형식입니다.'));
     }
     head.append(
-      button('내려받기', '이 객체를 이 PC로 내려받기', () => downloadShown()),
+      button('다운로드', '', () => downloadShown()),
       button('×', '닫기 (Esc)', () => closePreview()),
     );
     const info = make('div', 's3-info');
@@ -1684,9 +1678,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     // 앞부분만 읽었거나 읽지 못한 글자가 있는 글은 저장하지 않는다(저장하면 뒷부분이나 그 글자가 사라진다).
     if (own.data.kind !== 'text' || own.data.truncated || own.data.lossy || own.saving) return false;
     const text = own.area.value;
-    if (text === own.data.text) { setStatus('고친 것이 없습니다.'); return false; }
+    if (text === own.data.text) { setStatus('수정한 내용이 없습니다.'); return false; }
     const mine = handle;
-    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n고친 내용으로 덮어쓸까요? 있던 내용은 사라집니다.\n\n(종류·메타데이터·저장 등급은 그대로 붙입니다. 이 객체에 따로 준 공개 권한(ACL)이 있었다면 저장소의 기본값으로 돌아갈 수 있습니다.)`)) return false;
+    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n수정한 내용으로 덮어쓸까요? 있던 내용은 사라집니다.\n\n따로 준 공개 권한(ACL)은 기본값으로 돌아갈 수 있습니다.`)) return false;
     if (handle !== mine || shown !== own) return false;
     // 저장하는 동안에는 더 고칠 수 없게 한다(그 사이 친 글자는 저장되지 않고 사라진다).
     own.saving = true;
@@ -1737,7 +1731,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       line('수정한 날짜', dateText(info.modified)),
       line('종류', info.content_type || '(없음)'),
       line('ETag', info.etag || '(없음)'),
-      ...(info.class ? [line('저장 등급', info.class)] : []),
+      ...(info.class ? [line('스토리지 클래스', info.class)] : []),
       ...info.meta.map(([name, value]) => line(name, value)),
     ]);
   }
@@ -1751,29 +1745,25 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const read = async () => (connected() ? { name: conn.name, list: await invoke('s3_history', { handle }), now: true } : past && { ...past, now: false });
     let got;
     try { got = await read(); } catch (err) { setStatus(String(err)); return false; }
-    if (!got) { setStatus('접속한 뒤에 보낸 요청이 여기에 남습니다.'); return false; }
+    if (!got) { setStatus('접속한 뒤에 볼 수 있습니다.'); return false; }
     const $note = make('p', 'note', '');
     const $rows = make('div', 's3-history');
     const fill = () => {
-      $note.textContent = `${got.now ? '이 접속으로' : '끊기 전 접속에서'} 저장소에 보낸 요청과 받은 답입니다(최근 100건까지, 새것부터 ${count(got.list.length)}건). 줄을 누르면 헤더가 펴집니다. `
-        + '키와 서명은 가려서 적고, 객체의 내용은 적지 않습니다. 파일로 남기지 않으며, 다시 접속하면 새로 적기 시작합니다.';
+      $note.textContent = `최근 요청 ${count(got.list.length)}건(최대 100건)입니다. 키와 서명은 가려져 있습니다.`;
       $rows.replaceChildren(...got.list.map(exchangeNode));
       if (!got.list.length) $rows.append(make('div', 'dim', '아직 보낸 요청이 없습니다.'));
     };
     const buttons = make('div', 'ssh-buttons');
     const again = make('button', '', '다시 읽기');
-    again.title = '이력을 다시 읽기 (저장소에는 요청을 보내지 않습니다)';
     again.onclick = async () => {
       try { const fresh = await read(); if (fresh) { got = fresh; fill(); } } catch (err) { setStatus(String(err)); }
     };
     const copy = make('button', '', '모두 복사');
-    copy.title = '보이는 이력을 글로 복사 (키와 서명은 가려진 채로)';
     copy.onclick = () => invoke('clipboard_write', { text: got.list.map(exchangeText).join('\n\n────────────────\n\n') })
       .then(() => setStatus(`요청 이력 ${count(got.list.length)}건을 복사했습니다.`))
       .catch((err) => setStatus(String(err)));
     // 지우기: 적어 둔 이력을 비운다(이 PC의 메모리에 든 것만. 저장소에는 아무것도 보내지 않는다).
     const clear = make('button', '', '지우기');
-    clear.title = '이력을 모두 지우기 (저장소에는 요청을 보내지 않습니다)';
     clear.onclick = async () => {
       if (!got.list.length || !confirm(`요청 이력 ${count(got.list.length)}건을 지울까요?`)) return;
       try {

@@ -261,7 +261,7 @@ fn finish(src: &dyn Source, r: &Reader, mut out: Analysis, head: &[u8]) -> Analy
     }
     if out.format.is_empty() {
         out.format = "알 수 없는 형식".into();
-        out.notes.push("알고 있는 매직 넘버가 아닙니다. 아래 통계는 앞의 64KB로 셉니다.".into());
+        out.notes.push("알려진 매직 넘버가 아닙니다(통계는 앞 64KB 기준).".into());
         stats(src, &mut out);
     }
     out.summary.insert(0, ("파일 크기".into(), size_text(r.size)));
@@ -271,9 +271,9 @@ fn finish(src: &dyn Source, r: &Reader, mut out: Analysis, head: &[u8]) -> Analy
 /// 구조는 읽지 않고 이름만 알아보는 형식들: (매직, 자리, 이름)
 fn by_magic(head: &[u8]) -> Option<(&'static str, String)> {
     const TABLE: &[(&[u8], usize, &str)] = &[
-        (b"7z\xbc\xaf\x27\x1c", 0, "7z 묶음"),
-        (b"Rar!\x1a\x07\x01\x00", 0, "RAR 5 묶음"),
-        (b"Rar!\x1a\x07\x00", 0, "RAR 묶음"),
+        (b"7z\xbc\xaf\x27\x1c", 0, "7z 압축 파일"),
+        (b"Rar!\x1a\x07\x01\x00", 0, "RAR 5 압축 파일"),
+        (b"Rar!\x1a\x07\x00", 0, "RAR 압축 파일"),
         (b"\xfd7zXZ\x00", 0, "xz 압축"),
         (b"BZh", 0, "bzip2 압축"),
         (b"\x28\xb5\x2f\xfd", 0, "Zstandard 압축"),
@@ -282,25 +282,25 @@ fn by_magic(head: &[u8]) -> Option<(&'static str, String)> {
         (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 0, "OLE 복합 문서(옛 Office·MSI)"),
         (b"L\x00\x00\x00\x01\x14\x02\x00", 0, "Windows 바로 가기(LNK)"),
         (b"regf", 0, "Windows 레지스트리 하이브"),
-        (b"ElfFile\x00", 0, "Windows 이벤트 기록(EVTX)"),
-        (b"\xd4\xc3\xb2\xa1", 0, "pcap 패킷 기록"),
-        (b"\xa1\xb2\xc3\xd4", 0, "pcap 패킷 기록"),
-        (b"\x0a\x0d\x0d\x0a", 0, "pcapng 패킷 기록"),
+        (b"ElfFile\x00", 0, "Windows 이벤트 로그(EVTX)"),
+        (b"\xd4\xc3\xb2\xa1", 0, "pcap 패킷 캡처"),
+        (b"\xa1\xb2\xc3\xd4", 0, "pcap 패킷 캡처"),
+        (b"\x0a\x0d\x0d\x0a", 0, "pcapng 패킷 캡처"),
         (b"dex\n", 0, "안드로이드 DEX"),
         (b"\x00asm", 0, "WebAssembly 모듈"),
-        (b"II*\x00", 0, "TIFF 그림(리틀 엔디언)"),
-        (b"MM\x00*", 0, "TIFF 그림(빅 엔디언)"),
+        (b"II*\x00", 0, "TIFF 이미지(리틀 엔디언)"),
+        (b"MM\x00*", 0, "TIFF 이미지(빅 엔디언)"),
         (b"8BPS", 0, "Photoshop 문서(PSD)"),
         (b"wOFF", 0, "WOFF 글꼴"),
         (b"wOF2", 0, "WOFF2 글꼴"),
         (b"OTTO", 0, "OpenType 글꼴(CFF)"),
         (b"\x00\x01\x00\x00\x00", 0, "TrueType 글꼴"),
-        (b"OggS", 0, "Ogg 소리·영상"),
+        (b"OggS", 0, "Ogg 오디오·영상"),
         (b"\x1a\x45\xdf\xa3", 0, "Matroska·WebM 영상"),
         (b"\x00\x00\x01\xba", 0, "MPEG 프로그램 스트림"),
         (b"\x00\x00\x01\xb3", 0, "MPEG 영상"),
         (b"FLV", 0, "Flash 영상(FLV)"),
-        (b"{\\rtf", 0, "서식 있는 글(RTF)"),
+        (b"{\\rtf", 0, "서식 있는 텍스트(RTF)"),
         (b"\x1f\x9d", 0, "compress(.Z) 압축"),
         (b"-----BEGIN ", 0, "PEM 인증서·키"),
         (b"openssh-key-v1", 0, "OpenSSH 개인 키"),
@@ -309,7 +309,7 @@ fn by_magic(head: &[u8]) -> Option<(&'static str, String)> {
     ];
     for (magic, at, name) in TABLE {
         if head.len() >= at + magic.len() && &head[*at..at + magic.len()] == *magic {
-            return Some((name, format!("{} 자리에 {}", at, hex(magic))));
+            return Some((name, format!("오프셋 {}에 {}", at, hex(magic))));
         }
     }
     None
@@ -318,13 +318,13 @@ fn by_magic(head: &[u8]) -> Option<(&'static str, String)> {
 /// 글자 파일로 보이면 그 종류.
 fn text_kind(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(&[0xef, 0xbb, 0xbf]) {
-        return Some("글자 파일(UTF-8, BOM 있음)");
+        return Some("텍스트 파일(UTF-8, BOM 있음)");
     }
     if head.starts_with(&[0xff, 0xfe]) {
-        return Some("글자 파일(UTF-16 LE, BOM 있음)");
+        return Some("텍스트 파일(UTF-16 LE, BOM 있음)");
     }
     if head.starts_with(&[0xfe, 0xff]) {
-        return Some("글자 파일(UTF-16 BE, BOM 있음)");
+        return Some("텍스트 파일(UTF-16 BE, BOM 있음)");
     }
     if head.contains(&0) {
         return None;
@@ -338,7 +338,7 @@ fn text_kind(head: &[u8]) -> Option<&'static str> {
         Ok(_) => true,
         Err(err) => err.error_len().is_none() && err.valid_up_to() + 4 >= head.len(),
     };
-    Some(if valid { if head.is_ascii() { "글자 파일(ASCII)" } else { "글자 파일(UTF-8)" } } else { "글자 파일(UTF-8이 아님 · CP949 등으로 보임)" })
+    Some(if valid { if head.is_ascii() { "텍스트 파일(ASCII)" } else { "텍스트 파일(UTF-8)" } } else { "텍스트 파일(UTF-8이 아님 · CP949 등으로 보임)" })
 }
 
 fn text(r: &Reader, out: &mut Analysis, name: &str) {
@@ -348,7 +348,7 @@ fn text(r: &Reader, out: &mut Analysis, name: &str) {
     let crlf = sample.windows(2).filter(|w| w == b"\r\n").count();
     let eol = if lines == 0 { "줄 바꿈 없음" } else if crlf * 2 >= lines { "CRLF(Windows)" } else { "LF(유닉스)" };
     out.summary.push(("줄 끝".into(), eol.into()));
-    let partial = if r.size > sample.len() as u64 { " (앞의 1MB에서 센 값)" } else { "" };
+    let partial = if r.size > sample.len() as u64 { " (앞 1MB 기준)" } else { "" };
     out.summary.push(("줄 수".into(), format!("{}{partial}", num(lines as u64 + u64::from(!sample.ends_with(b"\n"))))));
     let bom = if sample.starts_with(&[0xef, 0xbb, 0xbf]) { 3 } else if sample.starts_with(&[0xff, 0xfe]) || sample.starts_with(&[0xfe, 0xff]) { 2 } else { 0 };
     if bom > 0 {
@@ -372,7 +372,7 @@ fn stats(src: &dyn Source, out: &mut Analysis) {
     }).sum();
     let zeros = f64::from(counts[0]) / total * 100.0;
     let printable = sample.iter().filter(|&&b| (0x20..0x7f).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r')).count() as f64 / total * 100.0;
-    out.summary.push(("엔트로피".into(), format!("{entropy:.2} 비트/바이트 (8에 가까우면 압축·암호화된 자료)")));
+    out.summary.push(("엔트로피".into(), format!("{entropy:.2} 비트/바이트 (8에 가까우면 압축·암호화)")));
     out.summary.push(("0 바이트".into(), format!("{zeros:.1}%")));
     out.summary.push(("글자로 읽히는 바이트".into(), format!("{printable:.1}%")));
 }
@@ -380,15 +380,15 @@ fn stats(src: &dyn Source, out: &mut Analysis) {
 // ───────────────────────── 그림 ─────────────────────────
 
 fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "PNG 그림".into();
+    out.format = "PNG 이미지".into();
     out.magic = "89 50 4E 47 0D 0A 1A 0A".into();
-    out.fields.push(Field::new("서명", 0, 8, "89 50 4E 47 0D 0A 1A 0A (PNG)"));
+    out.fields.push(Field::new("시그니처", 0, 8, "89 50 4E 47 0D 0A 1A 0A (PNG)"));
     let mut at = 8u64;
     let mut count = 0;
     let mut ended = false;
     while at + 12 <= r.size {
         if count >= MAX_ITEMS {
-            out.notes.push(format!("덩어리가 너무 많아 앞의 {MAX_ITEMS}개만 보입니다."));
+            out.notes.push(format!("청크가 너무 많아 앞의 {MAX_ITEMS}개만 보입니다."));
             break;
         }
         count += 1;
@@ -396,8 +396,8 @@ fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
         let kind = r.bytes(at + 4, 4)?;
         let name = ascii(&kind);
         if at + 12 + len > r.size {
-            out.notes.push(format!("{name} 덩어리가 파일 끝을 넘습니다(파일이 잘렸습니다)."));
-            out.fields.push(Field::new(format!("덩어리 {name}"), at, r.size - at, format!("길이 {} (잘림)", num(len))));
+            out.notes.push(format!("{name} 청크가 파일 끝을 넘습니다(파일이 잘렸습니다)."));
+            out.fields.push(Field::new(format!("청크 {name}"), at, r.size - at, format!("길이 {} (잘림)", num(len))));
             at = r.size;
             break;
         }
@@ -426,8 +426,8 @@ fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
                 children.push(Field::new("압축 방식", data + 10, 1, r.u8(data + 10)?.to_string()));
                 children.push(Field::new("필터 방식", data + 11, 1, r.u8(data + 11)?.to_string()));
                 let interlace = r.u8(data + 12)?;
-                children.push(Field::new("격행", data + 12, 1, if interlace == 1 { "Adam7".into() } else { "없음".to_string() }));
-                out.summary.push(("그림 크기".into(), format!("{} × {}", num(w), num(h))));
+                children.push(Field::new("인터레이스", data + 12, 1, if interlace == 1 { "Adam7".into() } else { "없음".to_string() }));
+                out.summary.push(("이미지 크기".into(), format!("{} × {}", num(w), num(h))));
                 out.summary.push(("색".into(), format!("{color_name} · {depth}비트")));
                 summary = format!("{} × {} · {color_name}", num(w), num(h));
             }
@@ -448,7 +448,7 @@ fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
             _ => {}
         }
         if len > 0 {
-            children.push(Field::new("내용", data, len, if name == "IDAT" { "압축된 그림 자료".into() } else { format!("{} 바이트", num(len)) }));
+            children.push(Field::new("내용", data, len, if name == "IDAT" { "압축된 이미지 데이터".into() } else { format!("{} 바이트", num(len)) }));
         }
         let stored = r.u32(data + len, false)?;
         let check = if len <= 4 << 20 {
@@ -459,10 +459,10 @@ fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
             ""
         };
         if check == " (맞지 않음!)" {
-            out.notes.push(format!("{name} 덩어리({at:#x})의 CRC가 맞지 않습니다."));
+            out.notes.push(format!("{name} 청크({at:#x})의 CRC가 맞지 않습니다."));
         }
         children.push(Field::new("CRC", data + len, 4, format!("{stored:08X}{check}")));
-        out.fields.push(Field::new(format!("덩어리 {name}"), at, 12 + len, summary).with(children));
+        out.fields.push(Field::new(format!("청크 {name}"), at, 12 + len, summary).with(children));
         at += 12 + len;
         if name == "IEND" {
             ended = true;
@@ -471,28 +471,28 @@ fn png(r: &Reader, out: &mut Analysis) -> Option<()> {
     }
     if !ended && count < MAX_ITEMS {
         if at < r.size {
-            out.fields.push(Field::new("잘린 덩어리", at, r.size - at, format!("{} 바이트", num(r.size - at))));
+            out.fields.push(Field::new("잘린 청크", at, r.size - at, format!("{} 바이트", num(r.size - at))));
         }
         if !out.notes.iter().any(|note| note.contains("잘렸습니다")) {
-            out.notes.push("끝 덩어리(IEND)가 없습니다. 파일이 잘렸습니다.".into());
+            out.notes.push("마지막 청크(IEND)가 없습니다. 파일이 잘렸습니다.".into());
         }
     } else if ended && at < r.size {
-        out.fields.push(Field::new("IEND 뒤의 자료", at, r.size - at, format!("{} 바이트 (그림에 쓰이지 않음)", num(r.size - at))));
-        out.notes.push("IEND 뒤에 자료가 더 붙어 있습니다.".into());
+        out.fields.push(Field::new("IEND 뒤의 데이터", at, r.size - at, format!("{} 바이트 (이미지에 쓰이지 않음)", num(r.size - at))));
+        out.notes.push("IEND 뒤에 데이터가 더 붙어 있습니다.".into());
     }
     Some(())
 }
 
 fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "JPEG 그림".into();
+    out.format = "JPEG 이미지".into();
     out.magic = "FF D8 FF".into();
-    out.fields.push(Field::new("SOI(그림 시작)", 0, 2, "FF D8"));
+    out.fields.push(Field::new("SOI(이미지 시작)", 0, 2, "FF D8"));
     let mut at = 2u64;
     let mut count = 0;
     while at + 4 <= r.size && count < MAX_ITEMS {
         count += 1;
         if r.u8(at)? != 0xff {
-            out.notes.push(format!("{at:#x}에 표지(FF)가 없습니다."));
+            out.notes.push(format!("{at:#x}에 마커(FF)가 없습니다."));
             break;
         }
         let marker = r.u8(at + 1)?;
@@ -501,7 +501,7 @@ fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
             continue;
         }
         if marker == 0xd9 {
-            out.fields.push(Field::new("EOI(그림 끝)", at, 2, "FF D9"));
+            out.fields.push(Field::new("EOI(이미지 끝)", at, 2, "FF D9"));
             at += 2;
             break;
         }
@@ -512,7 +512,7 @@ fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
         }
         let len = u64::from(r.u16(at + 2, false)?);
         if len < 2 || at + 2 + len > r.size {
-            out.notes.push(format!("{at:#x}의 구획 길이가 맞지 않습니다(파일이 잘렸습니다)."));
+            out.notes.push(format!("{at:#x}의 세그먼트 길이가 맞지 않습니다(파일이 잘렸습니다)."));
             break;
         }
         let data = at + 4;
@@ -530,8 +530,8 @@ fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
                 if id.starts_with(b"Exif") { ("APP1 (Exif)".to_string(), "사진 정보(카메라, 시각, 위치 …)".to_string()) } else { ("APP1".to_string(), ascii(&id)) }
             }
             0xe2..=0xef => (format!("APP{}", marker - 0xe0), ascii(&r.bytes(data, (len - 2).min(12) as usize).unwrap_or_default())),
-            0xdb => ("DQT (양자화 표)".to_string(), String::new()),
-            0xc4 => ("DHT (허프만 표)".to_string(), String::new()),
+            0xdb => ("DQT (양자화 테이블)".to_string(), String::new()),
+            0xc4 => ("DHT (허프만 테이블)".to_string(), String::new()),
             0xdd => ("DRI".to_string(), String::new()),
             0xfe => ("COM (주석)".to_string(), String::from_utf8_lossy(&r.bytes(data, (len - 2).min(200) as usize).unwrap_or_default()).into_owned()),
             0xc0..=0xcf if marker != 0xc4 && marker != 0xc8 && marker != 0xcc => {
@@ -542,15 +542,15 @@ fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
                     0xc2 => "프로그레시브",
                     _ => "기타",
                 };
-                out.summary.push(("그림 크기".into(), format!("{} × {}", num(w), num(h))));
+                out.summary.push(("이미지 크기".into(), format!("{} × {}", num(w), num(h))));
                 out.summary.push(("방식".into(), format!("{kind} · 성분 {parts}개 · {}비트", r.u8(data)?)));
                 (format!("SOF{} ({kind})", marker - 0xc0), format!("{} × {} · 성분 {parts}개", num(w), num(h)))
             }
-            0xda => ("SOS (자료 시작)".to_string(), String::new()),
-            _ => (format!("표지 FF {marker:02X}"), String::new()),
+            0xda => ("SOS (스캔 시작)".to_string(), String::new()),
+            _ => (format!("마커 FF {marker:02X}"), String::new()),
         };
         out.fields.push(Field::new(name, at, 2 + len, value).with(vec![
-            Field::new("표지", at, 2, format!("FF {marker:02X}")),
+            Field::new("마커", at, 2, format!("FF {marker:02X}")),
             Field::new("길이", at + 2, 2, num(len)),
         ]));
         at += 2 + len;
@@ -578,51 +578,51 @@ fn jpeg(r: &Reader, out: &mut Analysis) -> Option<()> {
                 pos += block.len() as u64;
             }
             let end = found.unwrap_or(r.size);
-            out.fields.push(Field::new("압축된 그림 자료", start, end - start, format!("{} 바이트", num(end - start))));
+            out.fields.push(Field::new("압축된 이미지 데이터", start, end - start, format!("{} 바이트", num(end - start))));
             at = end;
         }
     }
     if at < r.size {
-        out.fields.push(Field::new("그림 뒤의 자료", at, r.size - at, format!("{} 바이트", num(r.size - at))));
+        out.fields.push(Field::new("이미지 뒤의 데이터", at, r.size - at, format!("{} 바이트", num(r.size - at))));
     }
     Some(())
 }
 
 fn gif(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "GIF 그림".into();
+    out.format = "GIF 이미지".into();
     out.magic = "GIF87a / GIF89a".into();
     let version = ascii(&r.bytes(0, 6)?);
-    out.fields.push(Field::new("서명", 0, 6, version.clone()));
+    out.fields.push(Field::new("시그니처", 0, 6, version.clone()));
     let (w, h, flags) = (r.u16(6, true)?, r.u16(8, true)?, r.u8(10)?);
     let table = if flags & 0x80 != 0 { 3u64 << ((flags & 7) + 1) } else { 0 };
     out.fields.push(Field::new("화면 설명", 6, 7, format!("{} × {}", num(w), num(h))).with(vec![
         Field::new("가로", 6, 2, num(w)),
         Field::new("세로", 8, 2, num(h)),
-        Field::new("표시", 10, 1, format!("{flags:08b} (전체 색상표 {})", if table > 0 { format!("{}색", table / 3) } else { "없음".into() })),
+        Field::new("플래그", 10, 1, format!("{flags:08b} (전역 색상표 {})", if table > 0 { format!("{}색", table / 3) } else { "없음".into() })),
         Field::new("배경색 번호", 11, 1, r.u8(11)?.to_string()),
-        Field::new("화소 비율", 12, 1, r.u8(12)?.to_string()),
+        Field::new("픽셀 비율", 12, 1, r.u8(12)?.to_string()),
     ]));
     if table > 0 {
-        out.fields.push(Field::new("전체 색상표", 13, table, format!("{}색", table / 3)));
+        out.fields.push(Field::new("전역 색상표", 13, table, format!("{}색", table / 3)));
     }
-    out.summary.push(("그림 크기".into(), format!("{} × {}", num(w), num(h))));
-    out.summary.push(("판".into(), version));
+    out.summary.push(("이미지 크기".into(), format!("{} × {}", num(w), num(h))));
+    out.summary.push(("버전".into(), version));
     Some(())
 }
 
 fn bmp(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "BMP 그림".into();
+    out.format = "BMP 이미지".into();
     out.magic = "BM".into();
     let (size, pixels, dib) = (r.u32(2, true)?, r.u32(10, true)?, r.u32(14, true)?);
-    out.fields.push(Field::new("파일 머리", 0, 14, "").with(vec![
-        Field::new("서명", 0, 2, "BM"),
+    out.fields.push(Field::new("파일 헤더", 0, 14, "").with(vec![
+        Field::new("시그니처", 0, 2, "BM"),
         Field::new("파일 크기", 2, 4, num(size)),
-        Field::new("화소 자료 자리", 10, 4, format!("{pixels:#x}")),
+        Field::new("픽셀 데이터 오프셋", 10, 4, format!("{pixels:#x}")),
     ]));
     let (w, h, bpp, fields) = if dib == 12 {
         // OS/2의 BITMAPCOREHEADER: 가로·세로가 2바이트이고 압축 칸이 없다.
         let (w, h, bpp) = (i32::from(r.u16(18, true)?), i32::from(r.u16(20, true)?), r.u16(24, true)?);
-        (w, h, bpp, vec![Field::new("가로", 18, 2, w.to_string()), Field::new("세로", 20, 2, h.to_string()), Field::new("비트/화소", 24, 2, bpp.to_string())])
+        (w, h, bpp, vec![Field::new("가로", 18, 2, w.to_string()), Field::new("세로", 20, 2, h.to_string()), Field::new("비트/픽셀", 24, 2, bpp.to_string())])
     } else {
         let w = r.u32(18, true)? as i32;
         let h = r.u32(22, true)? as i32;
@@ -631,16 +631,16 @@ fn bmp(r: &Reader, out: &mut Analysis) -> Option<()> {
         (w, h, bpp, vec![
             Field::new("가로", 18, 4, w.to_string()),
             Field::new("세로", 22, 4, format!("{h}{}", if h < 0 { " (위에서 아래로)" } else { "" })),
-            Field::new("비트/화소", 28, 2, bpp.to_string()),
+            Field::new("비트/픽셀", 28, 2, bpp.to_string()),
             Field::new("압축", 30, 4, compression.to_string()),
         ])
     };
-    out.fields.push(Field::new("그림 머리(DIB)", 14, u64::from(dib), format!("{dib} 바이트")).with(fields));
+    out.fields.push(Field::new("DIB 헤더", 14, u64::from(dib), format!("{dib} 바이트")).with(fields));
     if u64::from(pixels) < r.size {
-        out.fields.push(Field::new("화소 자료", u64::from(pixels), r.size - u64::from(pixels), format!("{} 바이트", num(r.size - u64::from(pixels)))));
+        out.fields.push(Field::new("픽셀 데이터", u64::from(pixels), r.size - u64::from(pixels), format!("{} 바이트", num(r.size - u64::from(pixels)))));
     }
-    out.summary.push(("그림 크기".into(), format!("{} × {}", w, h.unsigned_abs())));
-    out.summary.push(("비트/화소".into(), bpp.to_string()));
+    out.summary.push(("이미지 크기".into(), format!("{} × {}", w, h.unsigned_abs())));
+    out.summary.push(("비트/픽셀".into(), bpp.to_string()));
     Some(())
 }
 
@@ -648,26 +648,26 @@ fn ico(r: &Reader, out: &mut Analysis) -> Option<()> {
     let count = r.u16(4, true)?;
     out.format = "아이콘(ICO)".into();
     out.magic = "00 00 01 00".into();
-    out.fields.push(Field::new("머리", 0, 6, format!("그림 {count}개")));
+    out.fields.push(Field::new("헤더", 0, 6, format!("이미지 {count}개")));
     for i in 0..u64::from(count).min(256) {
         let at = 6 + i * 16;
         let (w, h) = (r.u8(at)?, r.u8(at + 1)?);
         let (bpp, size, offset) = (r.u16(at + 6, true)?, r.u32(at + 8, true)?, r.u32(at + 12, true)?);
         let wh = |v: u8| if v == 0 { 256 } else { u32::from(v) };
-        out.fields.push(Field::new(format!("그림 {}", i + 1), at, 16, format!("{} × {} · {bpp}비트", wh(w), wh(h))).with(vec![
-            Field::new("자료 크기", at + 8, 4, num(size)),
-            Field::new("자료 자리", at + 12, 4, format!("{offset:#x}")),
-            Field::new("자료", u64::from(offset), u64::from(size), String::new()),
+        out.fields.push(Field::new(format!("이미지 {}", i + 1), at, 16, format!("{} × {} · {bpp}비트", wh(w), wh(h))).with(vec![
+            Field::new("데이터 크기", at + 8, 4, num(size)),
+            Field::new("데이터 오프셋", at + 12, 4, format!("{offset:#x}")),
+            Field::new("데이터", u64::from(offset), u64::from(size), String::new()),
         ]));
     }
-    out.summary.push(("그림 수".into(), count.to_string()));
+    out.summary.push(("이미지 수".into(), count.to_string()));
     Some(())
 }
 
 // ───────────────────────── 묶음·압축 ─────────────────────────
 
 fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "ZIP 묶음".into();
+    out.format = "ZIP 압축 파일".into();
     out.magic = "50 4B 03 04 (PK)".into();
     // 끝의 중앙 디렉터리 끝(EOCD)을 찾는다: 마지막 64KB+22 안에 있다.
     let tail_len = r.size.min(65_557) as usize;
@@ -675,7 +675,7 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
     let tail = r.src.read(tail_at, tail_len);
     let eocd = tail.windows(4).rposition(|w| w == b"PK\x05\x06").map(|i| tail_at + i as u64);
     let Some(eocd) = eocd else {
-        out.notes.push("중앙 디렉터리 끝(PK 05 06)을 찾지 못했습니다(잘렸거나 다른 형식이 붙은 묶음).".into());
+        out.notes.push("중앙 디렉터리 끝(PK 05 06)을 찾지 못했습니다.".into());
         return Some(());
     };
     let mut entries = u64::from(r.u16(eocd + 10, true)?);
@@ -688,11 +688,11 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
                 entries = r.u64(at + 32, true)?;
                 cd_size = r.u64(at + 40, true)?;
                 cd_at = r.u64(at + 48, true)?;
-                out.format = "ZIP64 묶음".into();
+                out.format = "ZIP64 압축 파일".into();
                 out.fields.push(Field::new("ZIP64 끝 레코드", at, 56, format!("항목 {}개", num(entries))));
             }
             None => {
-                out.notes.push("ZIP64 묶음인데 ZIP64 끝 레코드를 찾지 못했습니다(잘린 묶음).".into());
+                out.notes.push("ZIP64 끝 레코드를 찾지 못했습니다.".into());
                 return Some(());
             }
         }
@@ -726,7 +726,7 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
         };
         let mut children = vec![
             Field::new("압축 방식", at + 10, 2, format!("{method} ({method_name})")),
-            Field::new("고친 시각", at + 12, 4, dos_time(date, time)),
+            Field::new("수정한 시각", at + 12, 4, dos_time(date, time)),
             Field::new("CRC-32", at + 16, 4, format!("{:08X}", r.u32(at + 16, true)?)),
             Field::new("압축한 크기", at + 20, 4, num(packed)),
             Field::new("원래 크기", at + 24, 4, num(size)),
@@ -735,8 +735,8 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
         if r.starts(local, b"PK\x03\x04") {
             let (lname, lextra) = (u64::from(r.u16(local + 26, true)?), u64::from(r.u16(local + 28, true)?));
             let data = local + 30 + lname + lextra;
-            children.push(Field::new("파일 머리(로컬)", local, 30 + lname + lextra, format!("{local:#x}")));
-            children.push(Field::new("압축된 자료", data, u64::from(packed).min(r.size.saturating_sub(data)), format!("{} 바이트", num(packed))));
+            children.push(Field::new("로컬 파일 헤더", local, 30 + lname + lextra, format!("{local:#x}")));
+            children.push(Field::new("압축된 데이터", data, u64::from(packed).min(r.size.saturating_sub(data)), format!("{} 바이트", num(packed))));
         }
         let entry_len = 46 + u64::from(name_len) + u64::from(extra_len) + u64::from(note_len);
         items.push(Field::new(name.clone(), at, entry_len, format!("{} → {} · {method_name}", size_text(u64::from(packed)), num(size))).with(children));
@@ -755,7 +755,7 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
     } else if names.iter().any(|n| n == "AndroidManifest.xml") {
         "안드로이드 앱(.apk)"
     } else if names.iter().any(|n| n == "META-INF/MANIFEST.MF") {
-        "Java 묶음(.jar)"
+        "Java 아카이브(.jar)"
     } else if names.first().is_some_and(|n| n == "mimetype") && r.bytes(30, 8).unwrap_or_default().starts_with(b"mimetype") {
         let mime = r.bytes(38, 40).map(|b| ascii(&b)).unwrap_or_default();
         if mime.starts_with("application/epub") { "전자책(.epub)" } else { "OpenDocument 문서" }
@@ -763,16 +763,16 @@ fn zip(r: &Reader, out: &mut Analysis) -> Option<()> {
         ""
     };
     if !kind.is_empty() {
-        out.format = format!("ZIP 묶음 · {kind}");
+        out.format = format!("ZIP 압축 파일 · {kind}");
     }
     out.summary.push(("항목 수".into(), num(entries)));
-    out.summary.push(("풀면".into(), size_text(total)));
+    out.summary.push(("압축 해제 크기".into(), size_text(total)));
     out.fields.push(Field::new("중앙 디렉터리", cd_at, cd_size, format!("항목 {}개", num(entries))).with(items));
     out.fields.push(Field::new("중앙 디렉터리 끝", eocd, 22 + u64::from(comment_len), format!("항목 {}개", num(entries))).with(vec![
-        Field::new("서명", eocd, 4, "PK 05 06"),
+        Field::new("시그니처", eocd, 4, "PK 05 06"),
         Field::new("항목 수", eocd + 10, 2, num(entries)),
         Field::new("디렉터리 크기", eocd + 12, 4, num(cd_size)),
-        Field::new("디렉터리 자리", eocd + 16, 4, format!("{cd_at:#x}")),
+        Field::new("디렉터리 오프셋", eocd + 16, 4, format!("{cd_at:#x}")),
         Field::new("주석 길이", eocd + 20, 2, num(comment_len)),
     ]));
     Some(())
@@ -787,14 +787,14 @@ fn gzip(r: &Reader, out: &mut Analysis) -> Option<()> {
         3 => "유닉스",
         7 => "Macintosh",
         11 => "NTFS",
-        255 => "모름",
+        255 => "알 수 없음",
         _ => "기타",
     };
     let mut children = vec![
-        Field::new("서명", 0, 2, "1F 8B"),
+        Field::new("시그니처", 0, 2, "1F 8B"),
         Field::new("압축 방식", 2, 1, if method == 8 { "8 (Deflate)".into() } else { method.to_string() }),
-        Field::new("표시", 3, 1, format!("{flags:08b}")),
-        Field::new("고친 시각", 4, 4, if mtime == 0 { "없음".into() } else { unix_time(i64::from(mtime)) }),
+        Field::new("플래그", 3, 1, format!("{flags:08b}")),
+        Field::new("수정한 시각", 4, 4, if mtime == 0 { "없음".into() } else { unix_time(i64::from(mtime)) }),
         Field::new("운영체제", 9, 1, format!("{os} ({os_name})")),
     ];
     let mut at = 10u64;
@@ -815,26 +815,26 @@ fn gzip(r: &Reader, out: &mut Analysis) -> Option<()> {
         at += end as u64 + 1;
     }
     if flags & 0x02 != 0 {
-        children.push(Field::new("머리 CRC-16", at, 2, format!("{:04X}", r.u16(at, true).unwrap_or(0))));
+        children.push(Field::new("헤더 CRC-16", at, 2, format!("{:04X}", r.u16(at, true).unwrap_or(0))));
         at += 2;
     }
     let at = at.min(r.size);
-    out.fields.push(Field::new("머리", 0, at, "").with(children));
+    out.fields.push(Field::new("헤더", 0, at, "").with(children));
     if r.size >= at + 8 {
-        out.fields.push(Field::new("압축된 자료", at, r.size - 8 - at, format!("{} 바이트", num(r.size - 8 - at))));
+        out.fields.push(Field::new("압축된 데이터", at, r.size - 8 - at, format!("{} 바이트", num(r.size - 8 - at))));
         let original = r.u32(r.size - 4, true)?;
-        out.fields.push(Field::new("꼬리", r.size - 8, 8, "").with(vec![
+        out.fields.push(Field::new("트레일러", r.size - 8, 8, "").with(vec![
             Field::new("CRC-32", r.size - 8, 4, format!("{:08X}", r.u32(r.size - 8, true)?)),
             Field::new("원래 크기(4GB로 나눈 나머지)", r.size - 4, 4, num(original)),
         ]));
-        out.summary.push(("풀면".into(), size_text(u64::from(original))));
+        out.summary.push(("압축 해제 크기".into(), size_text(u64::from(original))));
     }
     Some(())
 }
 
 fn tar(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "tar 묶음".into();
-    out.magic = "257 자리에 ustar".into();
+    out.format = "tar 아카이브".into();
+    out.magic = "오프셋 257에 ustar".into();
     let mut at = 0u64;
     let mut count = 0;
     while at + 512 <= r.size && count < MAX_ITEMS {
@@ -865,15 +865,15 @@ fn pdf(r: &Reader, out: &mut Analysis) -> Option<()> {
     let version = ascii(&line[5..end.max(5)]);
     out.format = "PDF 문서".into();
     out.magic = "%PDF-".into();
-    out.fields.push(Field::new("머리", 0, end as u64, format!("PDF {version}")));
-    out.summary.push(("판".into(), version));
+    out.fields.push(Field::new("헤더", 0, end as u64, format!("PDF {version}")));
+    out.summary.push(("버전".into(), version));
     let tail_len = r.size.min(4096) as usize;
     let tail_at = r.size - tail_len as u64;
     let tail = r.src.read(tail_at, tail_len);
     if let Some(i) = tail.windows(9).rposition(|w| w == b"startxref") {
         let rest = String::from_utf8_lossy(&tail[i + 9..]).into_owned();
         let xref = rest.split_whitespace().next().unwrap_or("").to_string();
-        out.fields.push(Field::new("startxref", tail_at + i as u64, 9 + xref.len() as u64 + 1, format!("상호 참조 표 자리 {xref}")));
+        out.fields.push(Field::new("startxref", tail_at + i as u64, 9 + xref.len() as u64 + 1, format!("상호 참조 테이블 오프셋 {xref}")));
     }
     let eofs = tail.windows(5).filter(|w| w == b"%%EOF").count();
     if let Some(i) = tail.windows(5).rposition(|w| w == b"%%EOF") {
@@ -882,12 +882,12 @@ fn pdf(r: &Reader, out: &mut Analysis) -> Option<()> {
         out.notes.push("끝 표시(%%EOF)가 없습니다(잘린 파일일 수 있습니다).".into());
     }
     if eofs > 1 {
-        out.notes.push("끝 표시가 여러 번 나옵니다(고쳐 저장한 PDF: 뒤에 덧붙인 판이 있습니다).".into());
+        out.notes.push("끝 표시가 여러 번 나옵니다(수정 내용이 덧붙은 PDF).".into());
     }
     let sample = String::from_utf8_lossy(&r.src.read(0, 1 << 20)).into_owned();
     let pages = sample.matches("/Type /Page").count() + sample.matches("/Type/Page").count() - sample.matches("/Type /Pages").count() - sample.matches("/Type/Pages").count();
     if pages > 0 {
-        out.summary.push(("쪽(앞 1MB에서 셈)".into(), num(pages as u64)));
+        out.summary.push(("페이지(앞 1MB에서 셈)".into(), num(pages as u64)));
     }
     Some(())
 }
@@ -898,15 +898,15 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
     out.format = "DOS 실행 파일(MZ)".into();
     out.magic = "4D 5A (MZ)".into();
     let lfanew = u64::from(r.u32(0x3c, true)?);
-    out.fields.push(Field::new("DOS 머리", 0, 64, "").with(vec![
+    out.fields.push(Field::new("DOS 헤더", 0, 64, "").with(vec![
         Field::new("e_magic", 0, 2, "MZ"),
-        Field::new("e_lfanew (PE 머리 자리)", 0x3c, 4, format!("{lfanew:#x}")),
+        Field::new("e_lfanew (PE 헤더 오프셋)", 0x3c, 4, format!("{lfanew:#x}")),
     ]));
     if lfanew > 64 {
         out.fields.push(Field::new("DOS 스텁", 64, lfanew - 64, "\"This program cannot be run in DOS mode\" 같은 작은 프로그램"));
     }
     if !r.starts(lfanew, b"PE\0\0") {
-        out.notes.push("PE 서명이 없습니다(옛 DOS 프로그램이거나 다른 형식).".into());
+        out.notes.push("PE 시그니처가 없습니다.".into());
         return Some(());
     }
     let coff = lfanew + 4;
@@ -934,12 +934,12 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
     if chars & 0x20 != 0 {
         flags.push("2GB 넘는 주소");
     }
-    out.fields.push(Field::new("PE 서명", lfanew, 4, "50 45 00 00 (PE)"));
-    out.fields.push(Field::new("COFF 머리", coff, 20, machine_name).with(vec![
-        Field::new("기계", coff, 2, format!("{machine:#06x} ({machine_name})")),
-        Field::new("구역 수", coff + 2, 2, sections.to_string()),
+    out.fields.push(Field::new("PE 시그니처", lfanew, 4, "50 45 00 00 (PE)"));
+    out.fields.push(Field::new("COFF 헤더", coff, 20, machine_name).with(vec![
+        Field::new("머신", coff, 2, format!("{machine:#06x} ({machine_name})")),
+        Field::new("섹션 수", coff + 2, 2, sections.to_string()),
         Field::new("만든 시각", coff + 4, 4, format!("{} ({stamp:#x})", unix_time(i64::from(stamp)))),
-        Field::new("선택 머리 크기", coff + 16, 2, opt_size.to_string()),
+        Field::new("옵셔널 헤더 크기", coff + 16, 2, opt_size.to_string()),
         Field::new("특성", coff + 18, 2, format!("{chars:#06x} ({})", flags.join(", "))),
     ]));
     let opt = coff + 20;
@@ -950,7 +950,7 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
     let subsystem = r.u16(opt + 68, true)?;
     let subsystem_name = match subsystem {
         1 => "드라이버(native)",
-        2 => "창 프로그램(GUI)",
+        2 => "GUI 프로그램",
         3 => "콘솔 프로그램",
         9 => "Windows CE",
         10 => "EFI 프로그램",
@@ -960,7 +960,7 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
     let dir_count = r.u32(dirs_at - 4, true).unwrap_or(0).min(16);
     let clr = if dir_count > 14 { r.u32(dirs_at + 14 * 8, true).unwrap_or(0) != 0 } else { false };
     const DIRS: [&str; 16] = [
-        "내보내기", "가져오기", "리소스", "예외", "인증서", "재배치", "디버그", "아키텍처", "전역 포인터", "TLS", "로드 구성", "바운드 가져오기", "IAT", "지연 가져오기", "CLR(.NET)", "예약",
+        "익스포트", "임포트", "리소스", "예외", "인증서", "재배치", "디버그", "아키텍처", "전역 포인터", "TLS", "로드 구성", "바운드 임포트", "IAT", "지연 임포트", "CLR(.NET)", "예약",
     ];
     let mut dirs = Vec::new();
     for i in 0..u64::from(dir_count) {
@@ -969,13 +969,13 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
             dirs.push(Field::new(DIRS[i as usize], dirs_at + i * 8, 8, format!("RVA {rva:#x} · {} 바이트", num(size))));
         }
     }
-    out.fields.push(Field::new("선택 머리", opt, u64::from(opt_size), if plus { "PE32+ (64비트)" } else { "PE32 (32비트)" }).with(vec![
+    out.fields.push(Field::new("옵셔널 헤더", opt, u64::from(opt_size), if plus { "PE32+ (64비트)" } else { "PE32 (32비트)" }).with(vec![
         Field::new("Magic", opt, 2, format!("{magic:#x} ({})", if plus { "PE32+" } else { "PE32" })),
-        Field::new("링커 판", opt + 2, 2, format!("{}.{}", r.u8(opt + 2)?, r.u8(opt + 3)?)),
+        Field::new("링커 버전", opt + 2, 2, format!("{}.{}", r.u8(opt + 2)?, r.u8(opt + 3)?)),
         Field::new("시작 주소(RVA)", opt + 16, 4, format!("{entry:#x}")),
         Field::new("이미지 기준 주소", opt + if plus { 24 } else { 28 }, if plus { 8 } else { 4 }, format!("{base:#x}")),
         Field::new("서브시스템", opt + 68, 2, format!("{subsystem} ({subsystem_name})")),
-        Field::new("자료 디렉터리", dirs_at, u64::from(dir_count) * 8, format!("{}개 중 {}개 사용", dir_count, dirs.len())).with(dirs),
+        Field::new("데이터 디렉터리", dirs_at, u64::from(dir_count) * 8, format!("{}개 중 {}개 사용", dir_count, dirs.len())).with(dirs),
     ]));
     let table = opt + u64::from(opt_size);
     let mut items = Vec::new();
@@ -999,20 +999,20 @@ fn pe(r: &Reader, out: &mut Analysis) -> Option<()> {
         let mut children = vec![
             Field::new("이름", at, 8, name.clone()),
             Field::new("메모리 크기", at + 8, 4, num(vsize)),
-            Field::new("메모리 자리(RVA)", at + 12, 4, format!("{vaddr:#x}")),
-            Field::new("파일 속 크기", at + 16, 4, num(raw_size)),
-            Field::new("파일 속 자리", at + 20, 4, format!("{raw_at:#x}")),
+            Field::new("메모리 주소(RVA)", at + 12, 4, format!("{vaddr:#x}")),
+            Field::new("파일 내 크기", at + 16, 4, num(raw_size)),
+            Field::new("파일 내 오프셋", at + 20, 4, format!("{raw_at:#x}")),
             Field::new("특성", at + 36, 4, format!("{flags:#010x} ({})", kinds.join(", "))),
         ];
         if raw_size > 0 {
-            children.push(Field::new("구역 자료", u64::from(raw_at), u64::from(raw_size).min(r.size.saturating_sub(u64::from(raw_at))), format!("{} 바이트", num(raw_size))));
+            children.push(Field::new("섹션 데이터", u64::from(raw_at), u64::from(raw_size).min(r.size.saturating_sub(u64::from(raw_at))), format!("{} 바이트", num(raw_size))));
         }
-        items.push(Field::new(format!("구역 {name}"), at, 40, format!("{} · {}", size_text(u64::from(raw_size)), kinds.join(" "))).with(children));
+        items.push(Field::new(format!("섹션 {name}"), at, 40, format!("{} · {}", size_text(u64::from(raw_size)), kinds.join(" "))).with(children));
     }
-    out.fields.push(Field::new("구역 표", table, u64::from(sections) * 40, format!("{sections}개")).with(items));
+    out.fields.push(Field::new("섹션 테이블", table, u64::from(sections) * 40, format!("{sections}개")).with(items));
     out.format = format!("Windows {}{} ({machine_name})", if clr { ".NET " } else { "" }, if dll { "DLL" } else { "실행 파일(PE)" });
     out.magic = "4D 5A … 50 45 00 00 (MZ … PE)".into();
-    out.summary.push(("기계".into(), machine_name.into()));
+    out.summary.push(("머신".into(), machine_name.into()));
     out.summary.push(("서브시스템".into(), subsystem_name.into()));
     out.summary.push(("만든 시각".into(), unix_time(i64::from(stamp))));
     Some(())
@@ -1051,16 +1051,16 @@ fn elf(r: &Reader, out: &mut Analysis) -> Option<()> {
     let base = if wide { 48 } else { 36 };
     let (phentsize, phnum, shentsize, shnum, shstrndx) = (r.u16(base + 6, le)?, r.u16(base + 8, le)?, r.u16(base + 10, le)?, r.u16(base + 12, le)?, r.u16(base + 14, le)?);
     let w = if wide { 8 } else { 4 };
-    out.fields.push(Field::new("ELF 머리", 0, base + 16, "").with(vec![
-        Field::new("서명", 0, 4, "7F 45 4C 46"),
+    out.fields.push(Field::new("ELF 헤더", 0, base + 16, "").with(vec![
+        Field::new("시그니처", 0, 4, "7F 45 4C 46"),
         Field::new("종류(클래스)", 4, 1, if wide { "64비트".into() } else { "32비트".to_string() }),
         Field::new("바이트 순서", 5, 1, if le { "리틀 엔디언".into() } else { "빅 엔디언".to_string() }),
         Field::new("OS/ABI", 7, 1, r.u8(7)?.to_string()),
         Field::new("파일 종류", 16, 2, format!("{kind} ({kind_name})")),
-        Field::new("기계", 18, 2, format!("{machine} ({machine_name})")),
+        Field::new("머신", 18, 2, format!("{machine} ({machine_name})")),
         Field::new("시작 주소", 24, w, format!("{entry:#x}")),
-        Field::new("프로그램 머리 자리", 24 + w, w, format!("{phoff:#x} · {phnum}개")),
-        Field::new("구역 머리 자리", 24 + 2 * w, w, format!("{shoff:#x} · {shnum}개")),
+        Field::new("프로그램 헤더 오프셋", 24 + w, w, format!("{phoff:#x} · {phnum}개")),
+        Field::new("섹션 헤더 오프셋", 24 + 2 * w, w, format!("{shoff:#x} · {shnum}개")),
     ]));
     if phnum > 0 && phentsize > 0 {
         let mut items = Vec::new();
@@ -1082,7 +1082,7 @@ fn elf(r: &Reader, out: &mut Analysis) -> Option<()> {
             };
             items.push(Field::new(name, at, u64::from(phentsize), format!("{offset:#x} · {} 바이트", num(filesz))).with(vec![Field::new("내용", offset, filesz.min(r.size.saturating_sub(offset)), String::new())]));
         }
-        out.fields.push(Field::new("프로그램 머리", phoff, u64::from(phnum) * u64::from(phentsize), format!("{phnum}개")).with(items));
+        out.fields.push(Field::new("프로그램 헤더", phoff, u64::from(phnum) * u64::from(phentsize), format!("{phnum}개")).with(items));
     }
     if shnum > 0 && shentsize > 0 && shoff > 0 {
         // 구역 이름 표
@@ -1110,16 +1110,16 @@ fn elf(r: &Reader, out: &mut Analysis) -> Option<()> {
                 11 => "DYNSYM",
                 _ => "기타",
             };
-            let mut field = Field::new(if name.is_empty() { format!("구역 {i}") } else { name }, entry_at(i), u64::from(shentsize), format!("{kind_name} · {} 바이트", num(size)));
+            let mut field = Field::new(if name.is_empty() { format!("섹션 {i}") } else { name }, entry_at(i), u64::from(shentsize), format!("{kind_name} · {} 바이트", num(size)));
             if kind != 8 && size > 0 {
                 field = field.with(vec![Field::new("내용", offset, size.min(r.size.saturating_sub(offset)), String::new())]);
             }
             items.push(field);
         }
-        out.fields.push(Field::new("구역 머리", shoff, u64::from(shnum) * u64::from(shentsize), format!("{shnum}개")).with(items));
+        out.fields.push(Field::new("섹션 헤더", shoff, u64::from(shnum) * u64::from(shentsize), format!("{shnum}개")).with(items));
     }
     out.summary.push(("종류".into(), kind_name.into()));
-    out.summary.push(("기계".into(), machine_name.into()));
+    out.summary.push(("머신".into(), machine_name.into()));
     out.summary.push(("시작 주소".into(), format!("{entry:#x}")));
     Some(())
 }
@@ -1130,21 +1130,21 @@ fn cafebabe(r: &Reader, out: &mut Analysis) -> Option<()> {
     if second < 45 || second > 0x0000_ffff && (second & 0xffff) < 45 {
         // Mach-O fat: 둘째 값이 구조 수(작은 수)
         if second > 0 && second < 32 {
-            out.format = "Mach-O 여러 구조 묶음(universal)".into();
+            out.format = "Mach-O 다중 아키텍처 파일(universal)".into();
             out.magic = "CA FE BA BE".into();
             let mut items = Vec::new();
             for i in 0..u64::from(second) {
                 let at = 8 + i * 20;
                 let (cpu, offset, size) = (r.u32(at, false)?, r.u32(at + 8, false)?, r.u32(at + 12, false)?);
-                items.push(Field::new(format!("구조 {}", i + 1), at, 20, format!("CPU {cpu:#x} · {} 바이트", num(size))).with(vec![Field::new("내용", u64::from(offset), u64::from(size), String::new())]));
+                items.push(Field::new(format!("아키텍처 {}", i + 1), at, 20, format!("CPU {cpu:#x} · {} 바이트", num(size))).with(vec![Field::new("내용", u64::from(offset), u64::from(size), String::new())]));
             }
-            out.fields.push(Field::new("묶음 머리", 0, 8 + u64::from(second) * 20, format!("구조 {second}개")).with(items));
+            out.fields.push(Field::new("헤더", 0, 8 + u64::from(second) * 20, format!("아키텍처 {second}개")).with(items));
             return Some(());
         }
     }
     let (minor, major) = (r.u16(4, false)?, r.u16(6, false)?);
     if major < 45 {
-        out.format = "CA FE BA BE로 시작하는 자료(Java 클래스도 Mach-O 묶음도 아님)".into();
+        out.format = "CA FE BA BE로 시작하는 알 수 없는 데이터".into();
         out.magic = "CA FE BA BE".into();
         return Some(());
     }
@@ -1157,10 +1157,10 @@ fn cafebabe(r: &Reader, out: &mut Analysis) -> Option<()> {
     };
     out.format = format!("Java 클래스 파일 (Java {java})");
     out.magic = "CA FE BA BE".into();
-    out.fields.push(Field::new("서명", 0, 4, "CA FE BA BE"));
-    out.fields.push(Field::new("판", 4, 4, format!("{major}.{minor} (Java {java})")));
+    out.fields.push(Field::new("시그니처", 0, 4, "CA FE BA BE"));
+    out.fields.push(Field::new("버전", 4, 4, format!("{major}.{minor} (Java {java})")));
     out.fields.push(Field::new("상수 풀 크기", 8, 2, r.u16(8, false)?.to_string()));
-    out.summary.push(("Java 판".into(), java));
+    out.summary.push(("Java 버전".into(), java));
     Some(())
 }
 
@@ -1184,7 +1184,7 @@ fn macho(r: &Reader, out: &mut Analysis) -> Option<()> {
     };
     out.format = format!("Mach-O {kind_name} ({cpu_name}, {})", if wide { "64비트" } else { "32비트" });
     out.magic = hex(&r.bytes(0, 4)?);
-    out.fields.push(Field::new("Mach-O 머리", 0, if wide { 32 } else { 28 }, "").with(vec![
+    out.fields.push(Field::new("Mach-O 헤더", 0, if wide { 32 } else { 28 }, "").with(vec![
         Field::new("CPU", 4, 4, format!("{cpu:#x} ({cpu_name})")),
         Field::new("파일 종류", 12, 4, format!("{kind} ({kind_name})")),
         Field::new("명령 수", 16, 4, ncmds.to_string()),
@@ -1208,17 +1208,17 @@ fn sqlite(r: &Reader, out: &mut Analysis) -> Option<()> {
         3 => "UTF-16 BE",
         _ => "알 수 없음",
     };
-    out.fields.push(Field::new("데이터베이스 머리", 0, 100, "").with(vec![
-        Field::new("서명", 0, 16, "SQLite format 3"),
-        Field::new("쪽 크기", 16, 2, num(page)),
-        Field::new("쓰기 판 / 읽기 판", 18, 2, format!("{} / {} (2면 WAL)", r.u8(18)?, r.u8(19)?)),
+    out.fields.push(Field::new("데이터베이스 헤더", 0, 100, "").with(vec![
+        Field::new("시그니처", 0, 16, "SQLite format 3"),
+        Field::new("페이지 크기", 16, 2, num(page)),
+        Field::new("쓰기 버전 / 읽기 버전", 18, 2, format!("{} / {} (2면 WAL)", r.u8(18)?, r.u8(19)?)),
         Field::new("바뀐 횟수", 24, 4, num(r.u32(24, false)?)),
-        Field::new("쪽 수", 28, 4, num(pages)),
-        Field::new("글자 인코딩", 56, 4, encoding),
-        Field::new("사용자 판", 60, 4, r.u32(60, false)?.to_string()),
+        Field::new("페이지 수", 28, 4, num(pages)),
+        Field::new("문자 인코딩", 56, 4, encoding),
+        Field::new("사용자 버전", 60, 4, r.u32(60, false)?.to_string()),
         Field::new("앱 번호", 68, 4, format!("{:#x}", r.u32(68, false)?)),
     ]));
-    out.summary.push(("쪽".into(), format!("{} × {}", num(pages), size_text(u64::from(page)))));
+    out.summary.push(("페이지".into(), format!("{} × {}", num(pages), size_text(u64::from(page)))));
     out.summary.push(("인코딩".into(), encoding.into()));
     Some(())
 }
@@ -1228,13 +1228,13 @@ fn riff(r: &Reader, out: &mut Analysis) -> Option<()> {
     let size = u64::from(r.u32(4, le)?);
     let form = ascii(&r.bytes(8, 4)?);
     out.format = match form.as_str() {
-        "WAVE" => "WAV 소리".into(),
+        "WAVE" => "WAV 오디오".into(),
         "AVI " => "AVI 영상".into(),
-        "WEBP" => "WebP 그림".into(),
+        "WEBP" => "WebP 이미지".into(),
         other => format!("RIFF ({other})"),
     };
     out.magic = format!("RIFF … {form}");
-    out.fields.push(Field::new("RIFF 머리", 0, 12, format!("{form} · {} 바이트", num(size))));
+    out.fields.push(Field::new("RIFF 헤더", 0, 12, format!("{form} · {} 바이트", num(size))));
     let mut at = 12u64;
     let mut count = 0;
     let mut wave_rate = 0u32;
@@ -1258,22 +1258,22 @@ fn riff(r: &Reader, out: &mut Analysis) -> Option<()> {
             children = vec![
                 Field::new("형식", at + 8, 2, format!("{tag} ({tag_name})")),
                 Field::new("채널", at + 10, 2, channels.to_string()),
-                Field::new("표본 빈도", at + 12, 4, format!("{} Hz", num(rate))),
+                Field::new("샘플링 레이트", at + 12, 4, format!("{} Hz", num(rate))),
                 Field::new("초당 바이트", at + 16, 4, num(bytes_per_sec)),
-                Field::new("비트/표본", at + 22, 2, bits.to_string()),
+                Field::new("비트/샘플", at + 22, 2, bits.to_string()),
             ];
-            out.summary.push(("소리".into(), value.clone()));
+            out.summary.push(("오디오".into(), value.clone()));
         } else if id == "data" {
             wave_bytes = len as u32;
         } else if id == "VP8X" && len >= 10 {
             let w = u32::from(r.u8(at + 12)?) | u32::from(r.u8(at + 13)?) << 8 | u32::from(r.u8(at + 14)?) << 16;
             let h = u32::from(r.u8(at + 15)?) | u32::from(r.u8(at + 16)?) << 8 | u32::from(r.u8(at + 17)?) << 16;
             value = format!("{} × {}", num(w + 1), num(h + 1));
-            out.summary.push(("그림 크기".into(), value.clone()));
+            out.summary.push(("이미지 크기".into(), value.clone()));
         }
         let body = len.min(r.size.saturating_sub(at + 8));
         children.insert(0, Field::new("내용", at + 8, body, String::new()));
-        out.fields.push(Field::new(format!("덩어리 {id}"), at, 8 + body, value).with(children));
+        out.fields.push(Field::new(format!("청크 {id}"), at, 8 + body, value).with(children));
         at += 8 + len + (len & 1);
     }
     if wave_rate > 0 && wave_bytes > 0 {
@@ -1287,13 +1287,13 @@ fn isobmff(r: &Reader, out: &mut Analysis) -> Option<()> {
     let brand = ascii(&r.bytes(8, 4)?);
     out.format = match brand.trim() {
         "qt" => "QuickTime 영상(MOV)".to_string(),
-        "heic" | "heix" | "mif1" | "msf1" => "HEIF 그림(HEIC)".into(),
-        "avif" | "avis" => "AVIF 그림".into(),
-        "M4A" => "MPEG-4 소리(M4A)".into(),
+        "heic" | "heix" | "mif1" | "msf1" => "HEIF 이미지(HEIC)".into(),
+        "avif" | "avis" => "AVIF 이미지".into(),
+        "M4A" => "MPEG-4 오디오(M4A)".into(),
         "3gp4" | "3gp5" | "3g2a" => "3GPP 영상".into(),
         _ => "MPEG-4 영상(MP4)".into(),
     };
-    out.magic = format!("4 자리에 ftyp ({brand})");
+    out.magic = format!("오프셋 4에 ftyp ({brand})");
     let mut at = 0u64;
     let mut count = 0;
     while at + 8 <= r.size && count < MAX_ITEMS {
@@ -1306,34 +1306,34 @@ fn isobmff(r: &Reader, out: &mut Analysis) -> Option<()> {
             n => (n, 8),
         };
         if len < head {
-            out.notes.push(format!("{at:#x}의 상자 크기가 맞지 않습니다."));
+            out.notes.push(format!("{at:#x}의 박스 크기가 맞지 않습니다."));
             break;
         }
         let shown = len.min(r.size - at);
         if len > r.size - at {
-            out.notes.push(format!("{at:#x}의 상자({kind})가 파일 끝을 넘습니다(파일이 잘렸습니다)."));
+            out.notes.push(format!("{at:#x}의 박스({kind})가 파일 끝을 넘습니다(파일이 잘렸습니다)."));
         }
         let value = match kind.as_str() {
             "ftyp" => {
                 let brands: Vec<String> = (16..len.min(64)).step_by(4).filter_map(|o| r.bytes(at + o, 4).map(|b| ascii(&b))).collect();
-                format!("주 상표 {brand} · 호환 {}", brands.join(", "))
+                format!("주 브랜드 {brand} · 호환 {}", brands.join(", "))
             }
             "moov" => "영상 정보(트랙·길이)".into(),
-            "mdat" => format!("영상·소리 자료 {}", size_text(len)),
-            "free" | "skip" => "빈 자리".into(),
+            "mdat" => format!("미디어 데이터 {}", size_text(len)),
+            "free" | "skip" => "빈 공간".into(),
             "meta" => "메타데이터".into(),
             _ => format!("{} 바이트", num(len)),
         };
-        out.fields.push(Field::new(format!("상자 {kind}"), at, shown, value));
+        out.fields.push(Field::new(format!("박스 {kind}"), at, shown, value));
         at += shown;
     }
     Some(())
 }
 
 fn flac(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "FLAC 소리".into();
+    out.format = "FLAC 오디오".into();
     out.magic = "fLaC".into();
-    out.fields.push(Field::new("서명", 0, 4, "fLaC"));
+    out.fields.push(Field::new("시그니처", 0, 4, "fLaC"));
     // STREAMINFO: 4 자리부터 머리(4) + 34바이트
     let info = r.bytes(8, 18)?;
     let rate = (u32::from(info[10]) << 12) | (u32::from(info[11]) << 4) | (u32::from(info[12]) >> 4);
@@ -1341,7 +1341,7 @@ fn flac(r: &Reader, out: &mut Analysis) -> Option<()> {
     let bits = (((info[12] & 1) << 4) | (info[13] >> 4)) + 1;
     let samples = (u64::from(info[13] & 0xf) << 32) | u64::from(u32::from_be_bytes([info[14], info[15], info[16], info[17]]));
     out.fields.push(Field::new("STREAMINFO", 4, 38, format!("{} Hz · {channels}채널 · {bits}비트", num(rate))));
-    out.summary.push(("소리".into(), format!("{} Hz · {channels}채널 · {bits}비트", num(rate))));
+    out.summary.push(("오디오".into(), format!("{} Hz · {channels}채널 · {bits}비트", num(rate))));
     if rate > 0 {
         out.summary.push(("길이".into(), format!("{:.1}초", samples as f64 / f64::from(rate))));
     }
@@ -1349,16 +1349,16 @@ fn flac(r: &Reader, out: &mut Analysis) -> Option<()> {
 }
 
 fn id3(r: &Reader, out: &mut Analysis) -> Option<()> {
-    out.format = "MP3 소리(ID3 태그)".into();
+    out.format = "MP3 오디오(ID3 태그)".into();
     out.magic = "ID3".into();
     let size_bytes = r.bytes(6, 4)?;
     let size = size_bytes.iter().fold(0u64, |acc, &b| (acc << 7) | u64::from(b & 0x7f));
     out.fields.push(Field::new("ID3 태그", 0, 10 + size, format!("ID3v2.{}.{} · {} 바이트", r.u8(3)?, r.u8(4)?, num(size))).with(vec![
-        Field::new("판", 3, 2, format!("2.{}.{}", r.u8(3)?, r.u8(4)?)),
+        Field::new("버전", 3, 2, format!("2.{}.{}", r.u8(3)?, r.u8(4)?)),
         Field::new("크기(7비트씩)", 6, 4, num(size)),
     ]));
     if 10 + size < r.size {
-        out.fields.push(Field::new("소리 자료", 10 + size, r.size - 10 - size, format!("{} 바이트", num(r.size - 10 - size))));
+        out.fields.push(Field::new("오디오 데이터", 10 + size, r.size - 10 - size, format!("{} 바이트", num(r.size - 10 - size))));
     }
     Some(())
 }
@@ -1400,9 +1400,9 @@ mod tests {
         file.extend(png_chunk(b"IEND", b""));
         file.extend(b"tail");
         let result = run(file.as_slice());
-        assert_eq!(result.format, "PNG 그림");
-        assert_eq!(names(&result.fields), ["서명", "덩어리 IHDR", "덩어리 tEXt", "덩어리 IDAT", "덩어리 IEND", "IEND 뒤의 자료"]);
-        assert!(result.summary.contains(&("그림 크기".into(), "640 × 480".into())));
+        assert_eq!(result.format, "PNG 이미지");
+        assert_eq!(names(&result.fields), ["시그니처", "청크 IHDR", "청크 tEXt", "청크 IDAT", "청크 IEND", "IEND 뒤의 데이터"]);
+        assert!(result.summary.contains(&("이미지 크기".into(), "640 × 480".into())));
         assert_eq!(result.fields[2].value, "Software = Cypher");
         let ihdr = &result.fields[1];
         assert_eq!((ihdr.offset, ihdr.len), (8, 25));
@@ -1410,7 +1410,7 @@ mod tests {
         assert!(result.notes.iter().any(|n| n.contains("IDAT") && n.contains("CRC")));
         // 잘린 파일도 읽을 수 있는 데까지 읽는다.
         let cut = run(&file[..40]);
-        assert_eq!(cut.format, "PNG 그림");
+        assert_eq!(cut.format, "PNG 이미지");
         assert!(cut.notes.iter().any(|n| n.contains("잘렸습니다")), "{:?}", cut.notes);
     }
 
@@ -1442,14 +1442,14 @@ mod tests {
         assert_eq!(result.format, "Windows 실행 파일(PE) (x64)");
         assert!(result.summary.contains(&("서브시스템".into(), "콘솔 프로그램".into())));
         assert!(result.summary.contains(&("만든 시각".into(), "2023-11-14 22:13:20 UTC".into())));
-        let table = result.fields.iter().find(|f| f.name == "구역 표").unwrap();
+        let table = result.fields.iter().find(|f| f.name == "섹션 테이블").unwrap();
         let text = &table.children[0];
-        assert_eq!(text.name, "구역 .text");
-        assert!(text.children.iter().any(|f| f.name == "구역 자료" && f.offset == 0x200 && f.len == 0x100));
+        assert_eq!(text.name, "섹션 .text");
+        assert!(text.children.iter().any(|f| f.name == "섹션 데이터" && f.offset == 0x200 && f.len == 0x100));
         // PE 서명이 없으면 DOS 프로그램으로 둔다.
         let mut dos = vec![0u8; 128];
         dos[0..2].copy_from_slice(b"MZ");
-        assert!(run(dos.as_slice()).notes.iter().any(|n| n.contains("PE 서명")));
+        assert!(run(dos.as_slice()).notes.iter().any(|n| n.contains("PE 시그니처")));
     }
 
     #[test]
@@ -1484,12 +1484,12 @@ mod tests {
         file.extend(cd.to_le_bytes());
         file.extend([0, 0]);
         let result = run(file.as_slice());
-        assert_eq!(result.format, "ZIP 묶음 · Word 문서(.docx)");
+        assert_eq!(result.format, "ZIP 압축 파일 · Word 문서(.docx)");
         let directory = result.fields.iter().find(|f| f.name == "중앙 디렉터리").unwrap();
         let entry = &directory.children[0];
         assert_eq!(entry.name, "word/document.xml");
-        assert!(entry.children.iter().any(|f| f.name == "압축된 자료" && f.offset == 30 + name.len() as u64 && f.len == 4));
-        assert!(entry.children.iter().any(|f| f.name == "고친 시각" && f.value == "2023-10-17 11:01:02"));
+        assert!(entry.children.iter().any(|f| f.name == "압축된 데이터" && f.offset == 30 + name.len() as u64 && f.len == 4));
+        assert!(entry.children.iter().any(|f| f.name == "수정한 시각" && f.value == "2023-10-17 11:01:02"));
         // 중앙 디렉터리가 잘린 묶음
         assert!(run(&file[..40]).notes.iter().any(|n| n.contains("PK 05 06")));
     }
@@ -1497,7 +1497,7 @@ mod tests {
     #[test]
     fn 그_밖의_형식과_글자_파일을_알아본다() {
         let gif = b"GIF89a\x40\x01\xf0\x00\x00\x00\x00";
-        assert!(run(gif.as_slice()).summary.contains(&("그림 크기".into(), "320 × 240".into())));
+        assert!(run(gif.as_slice()).summary.contains(&("이미지 크기".into(), "320 × 240".into())));
         let mut elf = vec![0u8; 64];
         elf[..4].copy_from_slice(b"\x7fELF");
         elf[4] = 2;
@@ -1506,7 +1506,7 @@ mod tests {
         elf[18..20].copy_from_slice(&62u16.to_le_bytes());
         assert_eq!(run(elf.as_slice()).format, "ELF 공유 라이브러리·PIE (x86-64, 64비트)");
         assert_eq!(run(b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x10".as_slice()).format, "Java 클래스 파일 (Java 21)");
-        assert_eq!(run(b"\xca\xfe\xba\xbe\x00\x00\x00\x02".as_slice()).format, "Mach-O 여러 구조 묶음(universal)");
+        assert_eq!(run(b"\xca\xfe\xba\xbe\x00\x00\x00\x02".as_slice()).format, "Mach-O 다중 아키텍처 파일(universal)");
         let mut sqlite = b"SQLite format 3\0".to_vec();
         sqlite.resize(100, 0);
         sqlite[16..18].copy_from_slice(&4096u16.to_be_bytes());
@@ -1516,13 +1516,13 @@ mod tests {
         wav.extend(176_400u32.to_le_bytes());
         wav.extend(vec![0u8; 16]);
         let wav = run(wav.as_slice());
-        assert_eq!(wav.format, "WAV 소리");
+        assert_eq!(wav.format, "WAV 오디오");
         assert!(wav.summary.contains(&("길이".into(), "1.0초".into())), "{:?}", wav.summary);
-        assert_eq!(run(b"7z\xbc\xaf\x27\x1c\0\x04".as_slice()).format, "7z 묶음");
-        assert_eq!(run("한글 글\r\n둘째 줄\r\n".as_bytes()).format, "글자 파일(UTF-8)");
+        assert_eq!(run(b"7z\xbc\xaf\x27\x1c\0\x04".as_slice()).format, "7z 압축 파일");
+        assert_eq!(run("한글 글\r\n둘째 줄\r\n".as_bytes()).format, "텍스트 파일(UTF-8)");
         let utf8 = run("한글 글\r\n둘째 줄\r\n".as_bytes());
         assert!(utf8.summary.contains(&("줄 끝".into(), "CRLF(Windows)".into())) && utf8.summary.contains(&("줄 수".into(), "2".into())));
-        assert_eq!(run(b"\xff\xfeh\0i\0".as_slice()).format, "글자 파일(UTF-16 LE, BOM 있음)");
+        assert_eq!(run(b"\xff\xfeh\0i\0".as_slice()).format, "텍스트 파일(UTF-16 LE, BOM 있음)");
         let unknown = run([0x13u8, 0x37, 0, 1, 2, 3].as_slice());
         assert_eq!(unknown.format, "알 수 없는 형식");
         assert!(unknown.summary.iter().any(|(k, _)| k == "엔트로피"));
@@ -1582,7 +1582,7 @@ mod tests {
         mp4.extend(u64::MAX.to_be_bytes());
         mp4.extend([0u8; 32]);
         let result = run(&mp4);
-        assert_eq!(names(&result.fields), ["상자 ftyp", "상자 mdat"]);
+        assert_eq!(names(&result.fields), ["박스 ftyp", "박스 mdat"]);
         assert!(result.fields.iter().all(|f| f.offset + f.len <= mp4.len() as u64));
         // ELF64: 구역 머리 자리가 끝 가까이여도 넘치지 않는다.
         let mut elf = vec![0u8; 64];
@@ -1609,8 +1609,8 @@ mod tests {
         core.extend(1u16.to_le_bytes());
         core.extend(24u16.to_le_bytes());
         let result = run(&core);
-        assert!(result.summary.iter().any(|(k, v)| k == "그림 크기" && v == "100 × 50"), "{:?}", result.summary);
-        assert!(result.summary.iter().any(|(k, v)| k == "비트/화소" && v == "24"));
+        assert!(result.summary.iter().any(|(k, v)| k == "이미지 크기" && v == "100 × 50"), "{:?}", result.summary);
+        assert!(result.summary.iter().any(|(k, v)| k == "비트/픽셀" && v == "24"));
         // 잘린 PNG 덩어리는 한 번만 보인다.
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         png.extend(100u32.to_be_bytes());
@@ -1623,7 +1623,7 @@ mod tests {
         gz.extend(b"a comment\0");
         gz.extend([0u8; 20]);
         let result = run(&gz);
-        let head = result.fields.iter().find(|f| f.name == "머리").unwrap();
+        let head = result.fields.iter().find(|f| f.name == "헤더").unwrap();
         assert_eq!(head.len, 29);
         assert!(head.children.iter().any(|f| f.name == "주석" && f.value == "a comment"));
     }

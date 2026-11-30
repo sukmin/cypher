@@ -433,8 +433,8 @@ pub fn open(key: &str, configured_path: &str, home: &str, url: Option<&str>) -> 
     let program = find_browser(configured_path)?;
     let profile = profile_dir(key)?;
     if profile_in_use(&profile) {
-        return Err("이 워크스페이스의 Cypher 전용 프로필로 띄운 브라우저가 이미 떠 있습니다(다른 Cypher 창이 띄운 것일 수 있습니다). \
-                    그 브라우저 창을 모두 닫은 뒤 다시 해 보세요."
+        return Err("이 워크스페이스의 Cypher 전용 프로필로 실행한 브라우저가 이미 열려 있습니다(다른 Cypher 창이 실행한 것일 수 있습니다). \
+                    그 브라우저 창을 모두 닫은 뒤 다시 시도하세요."
             .into());
     }
     let start = crate::browser::normalize_url(url.unwrap_or(home))?.to_string();

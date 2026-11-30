@@ -1302,7 +1302,7 @@ export function createNav(env) {
         if (lang === 'rust' && !(await moduleHere(ctx, receiver.module))) return { kind: 'external', what: [...mods, name].join('::') };
       } else if (receiver) {
         const found = await findMember(receiver, name, { call, argc, fieldOnly: !call && sep === 1 && STRICT.includes(lang) });
-        if (found.defs.length) return done(found.defs, tab, where, found.accessor ? `${name}()의 정의가 없어 필드로 갔습니다(Lombok·record가 만드는 접근자)` : '');
+        if (found.defs.length) return done(found.defs, tab, where, found.accessor ? `${name}()의 정의가 없어 필드로 이동했습니다.` : '');
         if (!found.known) {
           // 받는 쪽의 자료형(이나 그 상위 자료형)이 이 폴더 밖의 것이다. 자료형을 느슨하게 다루는 언어에서는 그래도 이름으로 찾아본다.
           if (STRICT.includes(lang) || !(await defsOf(name)).length) return { kind: 'external', what: found.outside ? `${found.outside}의 ${name}` : name };
@@ -1409,7 +1409,7 @@ export function createNav(env) {
         const unsure = sep === 1 && !mods.length && !importing;
         const direct = unsure ? ranked.length === 1 && !narrowed && !(STRICT.includes(lang) && COMMON.has(name)) : ranked.length === 1 || ranked[0].value >= ranked[1].value + 40;
         if (direct) return done([ranked[0].def], tab, where);
-        return { kind: 'pick', defs: ranked.map((each) => each.def), note: unsure ? `"${name}" — 받는 쪽의 자료형을 알 수 없어 이름으로 찾은 정의` : '' };
+        return { kind: 'pick', defs: ranked.map((each) => each.def), note: unsure ? `"${name}" — 타입을 몰라 이름으로 찾은 정의` : '' };
       }
       // 프로젝트에서 못 찾았으면 이 파일의 위쪽·아래쪽 어디서든 선언을 찾아본다(경로의 조각이나 `a.b`의 b는 지역 선언이 아니다).
       const local = sep || pathSeg ? null : env.localDeclaration(name, line, 1, clicked) || env.localDeclaration(name, line + 1, tab.lines.length, clicked);

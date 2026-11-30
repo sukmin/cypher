@@ -52,10 +52,10 @@ impl Endpoint {
             return Err("저장소 주소는 http:// 또는 https://로 시작해야 합니다.".into());
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err("주소에 계정을 적지 않습니다. 접근 키와 비밀 키 칸에 적어 주세요.".into());
+            return Err("주소에 계정을 적지 않습니다. 액세스 키와 시크릿 키 칸에 적어 주세요.".into());
         }
         if url.query().is_some() || url.fragment().is_some() {
-            return Err("저장소 주소에는 `?`나 `#` 뒤의 글을 적지 않습니다.".into());
+            return Err("저장소 주소에는 `?`나 `#` 뒤의 내용을 넣지 않습니다.".into());
         }
         let name = url.host_str().filter(|h| !h.is_empty()).ok_or("저장소 주소에 호스트가 없습니다.")?;
         // `url`은 기본 포트(80·443)를 적어도 떼어 준다. Host 헤더도 그렇게 보낸다.
@@ -336,7 +336,7 @@ fn target(endpoint: &Endpoint, request: &Request) -> Result<(String, String, Str
     // 키의 한 마디가 `.`이나 `..`이면 주소로 적을 수 없다: HTTP 주소 규칙이 그 마디를 "지금 폴더"·"위 폴더"로 풀어 버려
     // 다른 객체를 가리키게 된다. 엉뚱한 객체를 읽거나 지우지 않게 여기서 막는다.
     if has_dot_segment(&request.key) {
-        return Err(format!("키에 `.`이나 `..`뿐인 마디가 있어 다룰 수 없습니다: {}", request.key));
+        return Err(format!("키의 경로 가운데 `.`이나 `..`뿐인 부분이 있어 다룰 수 없습니다: {}", request.key));
     }
     let mut pairs: Vec<(String, String)> =
         request.query.iter().map(|(name, value)| (uri_encode(name, false), uri_encode(value, false))).collect();
@@ -723,7 +723,7 @@ pub fn parse_copy_part(body: &str) -> Result<String, String> {
     let root = expect_root(body, "CopyPartResult")?;
     let etag = root.value("ETag").trim();
     if etag.is_empty() {
-        return Err("저장소가 복사한 조각의 확인 값(ETag)을 돌려주지 않았습니다.".into());
+        return Err("저장소가 복사한 파트의 ETag를 돌려주지 않았습니다.".into());
     }
     Ok(etag.to_string())
 }
@@ -749,12 +749,12 @@ pub fn xml_safe(key: &str) -> bool {
 /// 그렇다고 알린다. 복사·나눠 올리기 맺기·여러 객체 지우기는 200으로 답한 뒤 본문에 오류를 적기도 하고, 그 요청을
 /// 모르는 저장소는 빈 답으로 "성공"이라고 하기도 한다(그 답을 믿고 원본을 지우면 안 된다).
 pub fn expect_root(body: &str, name: &str) -> Result<Node, String> {
-    let root = parse_xml(body).map_err(|_| format!("저장소가 알 수 없는 답을 돌려줬습니다(<{name}>을 기다렸는데 {}).", if body.trim().is_empty() { "빈 답" } else { "XML이 아닌 답" }))?;
+    let root = parse_xml(body).map_err(|_| format!("저장소가 알 수 없는 응답을 돌려줬습니다(<{name}>을 기다렸는데 {}).", if body.trim().is_empty() { "빈 응답" } else { "XML이 아닌 응답" }))?;
     if root.name == "Error" {
         return Err(error_text(root.value("Code"), root.value("Message")));
     }
     if root.name != name {
-        return Err(format!("저장소가 알 수 없는 답을 돌려줬습니다(<{name}>을 기다렸는데 <{}>).", root.name));
+        return Err(format!("저장소가 알 수 없는 응답을 돌려줬습니다(<{name}>을 기다렸는데 <{}>).", root.name));
     }
     Ok(root)
 }
@@ -770,7 +770,7 @@ pub fn parse_upload_id(body: &str) -> Result<String, String> {
     let root = parse_xml(body)?;
     let id = root.value("UploadId").trim();
     if root.name != "InitiateMultipartUploadResult" || id.is_empty() {
-        return Err("나눠 올리기를 시작하지 못했습니다(응답에 올리기 번호가 없습니다).".into());
+        return Err("멀티파트 업로드를 시작하지 못했습니다(응답에 업로드 ID가 없습니다).".into());
     }
     Ok(id.to_string())
 }
@@ -789,23 +789,23 @@ pub fn complete_body(parts: &[(u32, String)]) -> String {
 pub fn error_text(code: &str, message: &str) -> String {
     let hint = match code {
         "AccessDenied" | "AllAccessDisabled" => "권한이 없습니다",
-        "InvalidAccessKeyId" => "접근 키가 올바르지 않습니다",
-        "SignatureDoesNotMatch" => "서명이 맞지 않습니다(Secret key, 저장소 주소, 지역, 서명 방식, 주소 방식을 확인하세요)",
+        "InvalidAccessKeyId" => "액세스 키가 올바르지 않습니다",
+        "SignatureDoesNotMatch" => "서명이 맞지 않습니다(시크릿 키, 리전, 서명 방식, 주소 방식을 확인하세요)",
         "NoSuchBucket" => "그런 버킷이 없습니다",
         "NoSuchKey" => "그런 객체가 없습니다",
         "RequestTimeTooSkewed" => "이 컴퓨터의 시계가 서버와 너무 다릅니다",
         "BucketNotEmpty" => "버킷이 비어 있지 않습니다",
         "BucketAlreadyExists" | "BucketAlreadyOwnedByYou" => "같은 이름의 버킷이 이미 있습니다",
-        "PermanentRedirect" | "AuthorizationHeaderMalformed" => "저장소 주소나 지역이 맞지 않습니다(접속 정보의 주소와 지역을 확인하세요)",
-        "EntityTooLarge" => "한 번에 다룰 수 있는 크기를 넘었습니다",
-        "SlowDown" | "ServiceUnavailable" => "저장소가 바쁩니다. 잠시 뒤에 다시 해 보세요",
-        "InvalidObjectState" => "보관 등급(Deep Archive 등)에 있는 객체라 먼저 복원해야 읽을 수 있습니다",
-        "InvalidBucketName" => "버킷 이름이 규칙에 맞지 않습니다(3~63자, 영어 소문자·숫자·`-`·`.`, 처음과 끝은 소문자나 숫자)",
+        "PermanentRedirect" | "AuthorizationHeaderMalformed" => "저장소 주소나 리전이 맞지 않습니다",
+        "EntityTooLarge" => "한 번에 처리할 수 있는 크기를 넘었습니다",
+        "SlowDown" | "ServiceUnavailable" => "저장소에 요청이 몰려 있습니다. 잠시 뒤에 다시 시도해 주세요",
+        "InvalidObjectState" => "보관용 스토리지 클래스(Deep Archive 등)에 있는 객체라 먼저 복원해야 읽을 수 있습니다",
+        "InvalidBucketName" => "버킷 이름이 규칙에 맞지 않습니다(3~63자, 영문 소문자·숫자·`-`·`.`)",
         "TooManyBuckets" => "만들 수 있는 버킷 수를 넘었습니다",
         "BucketNotEmptyInUnversioned" => "버킷이 비어 있지 않습니다",
-        "XAmzContentSHA256Mismatch" => "보낸 내용이 서명할 때의 내용과 다릅니다(올리는 사이에 파일이 바뀌었을 수 있습니다)",
-        "NoSuchUpload" => "나눠 올리던 작업이 저장소에 없습니다(시간이 지나 치워졌을 수 있습니다)",
-        "PreconditionFailed" => "조건이 맞지 않아 하지 않았습니다",
+        "XAmzContentSHA256Mismatch" => "보낸 내용이 서명할 때의 내용과 다릅니다(업로드하는 사이에 파일이 바뀌었을 수 있습니다)",
+        "NoSuchUpload" => "진행 중이던 멀티파트 업로드가 저장소에 없습니다",
+        "PreconditionFailed" => "조건이 맞지 않아 실행하지 않았습니다",
         _ => "",
     };
     match (hint.is_empty(), code.is_empty(), message.is_empty()) {
@@ -1165,7 +1165,7 @@ mod tests {
         // 기다리던 답이 아니면(오류, 빈 답, 엉뚱한 답) 성공으로 치지 않는다.
         assert!(expect_root(error, "CopyObjectResult").unwrap_err().contains("권한이 없습니다"));
         assert!(expect_root("<CopyObjectResult><ETag>x</ETag></CopyObjectResult>", "CopyObjectResult").is_ok());
-        assert!(expect_root("", "CopyObjectResult").unwrap_err().contains("빈 답"));
+        assert!(expect_root("", "CopyObjectResult").unwrap_err().contains("빈 응답"));
         assert!(expect_root("<html>ok</html>", "CopyObjectResult").unwrap_err().contains("<html>"));
         assert!(expect_root("OK", "CompleteMultipartUploadResult").is_err());
         assert!(parse_delete_result("").is_err());

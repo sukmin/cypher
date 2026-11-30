@@ -54,31 +54,31 @@ function contentOf(item) {
 
 /** 세션 항목의 한 줄 설명: 서버 주소(SSH)나 이어 갈 대화가 있는지. */
 function sessionNote(item) {
-  if (item.ssh?.target) return `서버 ${item.ssh.target}${item.ssh.port ? `:${item.ssh.port}` : ''} (사용자 이름·비밀번호는 보관하지 않습니다)`;
-  return item.resume ? '이어 갈 대화가 있습니다 (되살리면 쉬는 세션으로 놓이고, 누르면 대화를 이어 갑니다)' : '대화 없이 닫힌 세션 (되살리면 같은 폴더에서 새로 시작합니다)';
+  if (item.ssh?.target) return `서버 ${item.ssh.target}${item.ssh.port ? `:${item.ssh.port}` : ''}`;
+  return item.resume ? '이어 갈 대화가 있습니다' : '대화 없이 닫힌 세션';
 }
 
 /** 기록을 워크스페이스로 되살린다: 이름을 묻고(있는 워크스페이스 이름을 적으면 그 워크스페이스에 더한다) 항목을 다시 만든다. */
 async function restore(info, record) {
   const { ask, setStatus, notice } = api;
-  const suggested = api.taken(info.name) ? `${info.name} (되살림)` : info.name;
+  const suggested = api.taken(info.name) ? `${info.name} (복원)` : info.name;
   const name = await ask(
-    `"${info.name}"을(를) 되살릴 워크스페이스 이름`,
-    '있는 워크스페이스 이름을 적으면 그 워크스페이스에 더합니다', suggested,
+    `"${info.name}"을(를) 복원할 워크스페이스 이름`,
+    '기존 이름이면 그 워크스페이스에 추가', suggested,
   );
   if (!name) return;
-  setStatus(`기록을 되살리는 중: ${info.name}…`);
+  setStatus(`기록을 복원하는 중: ${info.name}…`);
   try {
     const { made, skipped } = await api.restore(record, name);
-    setStatus(`되살렸습니다: ${info.name} → 워크스페이스 "${name}"에 항목 ${made}개${skipped.length ? ` — ${skipped.join(' · ')}` : ''} (기록은 그대로 남습니다)`);
+    setStatus(`복원했습니다: ${info.name} → 워크스페이스 "${name}"에 항목 ${made}개${skipped.length ? ` — ${skipped.join(' · ')}` : ''}`);
   } catch (err) {
-    notice('기록을 되살리지 못했습니다', `${info.name}: ${err}`);
+    notice('기록을 복원하지 못했습니다', `${info.name}: ${err}`);
   }
 }
 
 /** 기록 하나를 지울지 묻고 지운다. 지웠으면 참. */
 async function remove(info) {
-  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 지울까요?\n(${when(info.deleted)}에 삭제 · 지우면 보관해 둔 메모·할 일의 글도 함께 사라집니다)`)) return false;
+  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 지울까요?\n보관해 둔 메모·할 일의 글도 함께 지워집니다.`)) return false;
   try {
     await api.invoke('history_remove', { id: info.id });
     return true;
@@ -111,20 +111,19 @@ async function showRecord(info) {
     else if (!term && typeof item.cwd === 'string' && item.cwd && !text) box.append(make('div', 'history-link', item.cwd));
     if (text) {
       const copy = make('button', 'history-copy', '복사');
-      copy.title = '보관해 둔 글을 클립보드에 복사';
       copy.onclick = () => invoke('clipboard_write', { text })
         .then(() => setStatus(`복사했습니다: ${item.label || api.kindLabel(item)} (${text.length}자)`))
         .catch((err) => setStatus(String(err)));
       head.append(copy);
       box.append(make('pre', 'history-text', text));
     } else if (!term && !link) {
-      box.append(make('div', 'history-link none', '내용은 보관하지 않았습니다 (이름만 남깁니다)'));
+      box.append(make('div', 'history-link none', '내용은 보관하지 않았습니다'));
     }
     return box;
   });
   const back = make('button', 'row add', '← 기록 목록으로');
   back.onclick = () => { close(); showHistory(); };
-  const revive = make('button', 'row add', '워크스페이스로 되살리기… (메모·할 일은 보관해 둔 글로, 세션은 쉬는 세션으로)');
+  const revive = make('button', 'row add', '워크스페이스로 복원…');
   revive.disabled = !items.length;
   revive.onclick = () => { close(); restore(info, record); };
   const erase = make('button', 'row add history-erase', '이 기록 지우기…');
@@ -150,7 +149,7 @@ export async function showHistory() {
     const row = make('div', 'row');
     const open = make('button', 'row-title', `◆ ${info.name}`);
     open.append(make('span', 'template-summary', info.items ? `항목 ${info.items}개${info.summary ? ` · ${info.summary}` : ''}` : '항목 없음'));
-    open.title = `${info.name}\n${info.folder ? `폴더: ${info.folder}\n` : ''}삭제: ${when(info.deleted)}\n보관: ${when(info.until, true)}까지\n클릭: 내용 보기 · 되살리기`;
+    open.title = `${info.folder ? `폴더: ${info.folder}\n` : ''}${when(info.until, true)}까지 보관`;
     open.onclick = () => { close(); showRecord(info); };
     const erase = make('button', 'close', '×');
     erase.title = '이 기록 지우기';
@@ -161,7 +160,7 @@ export async function showHistory() {
   const close = openPopup('삭제한 워크스페이스 기록', [
     ...rows,
     make('p', 'note', list.length
-      ? '삭제한 워크스페이스는 3년 동안 여기에 남습니다. 누르면 그때 있던 항목과 보관해 둔 글(메모·할 일·마인드맵·ERD·명령)을 보고, 워크스페이스로 되살릴 수 있습니다. 세션은 프로필·폴더·이어 갈 대화 번호만, 사이트·문서·표·이미지 같은 산출물은 이름과 주소·경로만 남깁니다.'
-      : '삭제한 워크스페이스가 없습니다. 워크스페이스를 삭제하면 그때 있던 항목과 메모·할 일의 글이 3년 동안 여기에 남습니다.'),
+      ? '삭제한 워크스페이스는 3년 동안 보관됩니다. 누르면 내용을 보고 복원할 수 있습니다.'
+      : '삭제한 워크스페이스가 없습니다. 삭제한 워크스페이스는 여기에 3년 동안 남습니다.'),
   ]);
 }

@@ -78,7 +78,7 @@ async function reopenOnce(record) {
     // 파일에 연결된 메모는 보관본이 없어도 그 파일로 다시 연다. 그 밖에는 되살릴 내용이 없다.
     if (!back && !(record.kind === 'memo' && record.saved.path)) {
       save(load().filter((other) => other.ref !== record.ref));
-      notice('다시 열지 못했습니다', `${record.label}: 보관해 둔 내용이 없습니다(보관 기간 30일이 지났거나 지워졌습니다).`);
+      notice('다시 열지 못했습니다', `${record.label}: 보관해 둔 내용이 없습니다(보관 기간 30일이 지났거나 삭제되었습니다).`);
       return null;
     }
   }
@@ -109,7 +109,7 @@ export function showClosed() {
     const row = make('div', 'row');
     const use = make('button', 'row-title', `${api.icon(record)} ${record.label}`);
     const where = record.group ? `◆ ${record.group}` : api.baseName(record.cwd || '');
-    use.title = `${api.kindLabel(record)} · ${where}\n${record.cwd || ''}\n클릭: 같은 자리에 다시 열기`;
+    use.title = `${api.kindLabel(record)} · ${where}\n${record.cwd || ''}`;
     use.onclick = () => { close(); reopen(record); };
     const note = make('span', 'row-note', `${where} · ${when(record.at)}`);
     const remove = make('button', 'close', '×');
@@ -124,8 +124,8 @@ export function showClosed() {
   const close = openPopup('닫은 항목 다시 열기', [
     ...rows,
     make('p', 'note', list.length
-      ? 'Claude 세션은 대화를 이어서 열고, 메모·마인드맵·이미지는 보관해 둔 내용(30일)으로 엽니다. Ctrl+Shift+R은 가장 나중에 닫은 것을 바로 엽니다.'
-      : '닫은 항목이 없습니다. 항목을 닫으면 여기에 30일 동안 남고, Ctrl+Shift+R로 가장 나중에 닫은 것을 바로 다시 엽니다.'),
+      ? '닫은 항목은 30일 동안 보관됩니다. Ctrl+Shift+R: 가장 나중에 닫은 항목 다시 열기'
+      : '닫은 항목이 없습니다. 닫은 항목은 여기에 30일 동안 남습니다.'),
     clear,
   ]);
 }

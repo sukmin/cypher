@@ -415,9 +415,9 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
     }
     let raw = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path], &[0])?;
     let changes = parse_status(&raw);
-    let change = changes.iter().find(|c| c.path == path).ok_or("바뀐 것이 없는 파일입니다(이미 되돌렸거나 커밋했습니다)")?;
+    let change = changes.iter().find(|c| c.path == path).ok_or("바뀐 것이 없는 파일입니다")?;
     if change.untracked {
-        return Err("새 파일은 되돌릴 원본이 없습니다. 지우려면 탐색기에서 지우세요".into());
+        return Err("새 파일은 되돌릴 원본이 없습니다".into());
     }
     // 고쳤거나(M), 지웠거나(D), 종류가 바뀐(T) 파일만 되돌린다. 양쪽이 지운 충돌(DD)도 받지 않는다.
     if is_conflict(&change.code) || !change.code.chars().all(|c| matches!(c, ' ' | 'M' | 'D' | 'T')) {
@@ -427,7 +427,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
     // 그 파일을 마지막 커밋의 내용으로 덮어 고친 내용이 사라진다.
     if only_unstaged_from_index(root, change) {
         return Err(format!(
-            "색인에서만 지운 파일입니다(작업 폴더에는 남아 있습니다). 되돌리면 지금 내용이 덮이므로 되돌리지 않습니다. 터미널에서 `git reset -- \"{path}\"`로 색인만 되돌리세요"
+            "스테이징 영역(인덱스)에서만 지운 파일이라 되돌리지 않습니다. 터미널에서 `git reset -- \"{path}\"`로 되돌리세요"
         ));
     }
     // 하위 모듈은 checkout이 성공으로 끝나도 안의 변경이 그대로 남는다("되돌렸습니다"라고 하면 거짓이 된다).
@@ -446,7 +446,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
     if !patch.status.success() {
         return Err(String::from_utf8_lossy(&patch.stderr).trim().to_string());
     }
-    std::fs::create_dir_all(keep).map_err(|e| format!("되돌리기 전 차이를 보관할 폴더를 만들지 못했습니다: {e}"))?;
+    std::fs::create_dir_all(keep).map_err(|e| format!("되돌리기 전 변경 내용을 보관할 폴더를 만들지 못했습니다: {e}"))?;
     clean_reverted(keep);
     let stamp = crate::http::now_text().replace([':', ' '], "-");
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -457,7 +457,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
         }
         saved = keep.join(format!("{stamp}-{}-{n}.patch", safe_file_name(&name)));
     }
-    std::fs::write(&saved, &patch.stdout).map_err(|e| format!("되돌리기 전 차이를 보관하지 못해 되돌리지 않았습니다: {e}"))?;
+    std::fs::write(&saved, &patch.stdout).map_err(|e| format!("되돌리기 전 변경 내용을 보관하지 못해 되돌리지 않았습니다: {e}"))?;
 
     // `git restore`보다 오래된 git에도 있는 방식. 색인과 작업 폴더를 함께 마지막 커밋의 내용으로 돌린다.
     git_write(root, &["checkout", "HEAD", "--", path])?;
@@ -469,7 +469,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
 #[tauri::command]
 pub async fn git_revert(root: String, path: String, from: Option<String>, untracked: bool) -> Result<String, String> {
     let _ = (from, untracked);
-    let keep = crate::data_dir().ok_or("되돌리기 전 차이를 보관할 폴더를 찾지 못했습니다")?.join("reverted");
+    let keep = crate::data_dir().ok_or("되돌리기 전 변경 내용을 보관할 폴더를 찾지 못했습니다")?.join("reverted");
     tauri::async_runtime::spawn_blocking(move || revert(Path::new(&root), &path, &keep)).await.map_err(|e| e.to_string())?
 }
 
@@ -485,7 +485,7 @@ fn commit(root: &Path, paths: &[String], message: &str) -> Result<String, String
         return Err("커밋 메시지가 비어 있습니다".into());
     }
     if paths.is_empty() {
-        return Err("커밋할 파일을 고르지 않았습니다".into());
+        return Err("커밋할 파일을 선택하지 않았습니다".into());
     }
     if let Some(bad) = paths.iter().find(|p| !is_repo_path(p)) {
         return Err(format!("저장소 안의 파일이 아닙니다: {bad}"));
@@ -501,7 +501,7 @@ fn commit(root: &Path, paths: &[String], message: &str) -> Result<String, String
         all.push(path);
         let Some(change) = changes.iter().find(|c| &c.path == path) else { continue };
         if is_conflict(&change.code) {
-            return Err(format!("충돌이 풀리지 않은 파일이 있습니다: {path}. 충돌을 푼 뒤에 커밋하세요"));
+            return Err(format!("충돌이 해결되지 않은 파일이 있습니다: {path}. 충돌을 해결한 뒤에 커밋하세요"));
         }
         if only_unstaged_from_index(root, change) {
             index_only = Some(path);
@@ -518,7 +518,7 @@ fn commit(root: &Path, paths: &[String], message: &str) -> Result<String, String
         }
     }
     if all.iter().map(|p| p.len() + 3).sum::<usize>() + message.len() > MAX_ARGS_CHARS {
-        return Err("한 번에 커밋하기에는 고른 파일이 너무 많습니다. 나눠서 커밋하거나 터미널에서 커밋하세요".into());
+        return Err("한 번에 커밋하기에는 선택한 파일이 너무 많습니다. 나눠서 커밋하거나 터미널에서 커밋하세요".into());
     }
     // 경로를 붙인 커밋을 쓸 수 없는 때가 둘 있다: 병합 중(git이 "partial commit during a merge"로 거절한다)과
     // 색인에서만 지운 파일(경로를 붙이면 작업 폴더의 파일을 다시 읽어 지움이 없던 일이 된다). 이때는 색인을 통째로
@@ -529,10 +529,10 @@ fn commit(root: &Path, paths: &[String], message: &str) -> Result<String, String
         let left_out = changes.iter().find(|c| !c.untracked && !c.code.starts_with(' ') && !all.contains(&c.path.as_str()));
         if let Some(other) = left_out {
             return Err(if merging {
-                format!("병합 중에는 일부 파일만 커밋할 수 없습니다(고르지 않은 {}이(가) 색인에 올라 있습니다). 색인에 올라 있는 파일을 모두 고르거나 터미널에서 커밋하세요", other.path)
+                format!("병합 중에는 일부 파일만 커밋할 수 없습니다. 스테이징 영역(인덱스)의 파일을 모두 선택하거나 터미널에서 커밋하세요(선택하지 않은 파일: {})", other.path)
             } else {
                 format!(
-                    "색인에서만 지운 파일({})은 다른 파일과 따로 커밋할 수 없습니다(고르지 않은 {}이(가) 색인에 올라 있습니다). 색인에 올라 있는 파일을 모두 고르거나 터미널에서 커밋하세요",
+                    "스테이징 영역(인덱스)에서만 지운 파일({})은 따로 커밋할 수 없습니다. 스테이징 영역의 파일을 모두 선택하거나 터미널에서 커밋하세요(선택하지 않은 파일: {})",
                     index_only.unwrap_or_default(),
                     other.path
                 )
@@ -568,7 +568,7 @@ pub async fn save_text(name: String, text: String) -> Result<Option<String>, Str
         rfd::FileDialog::new()
             .set_title("세션 출력 저장")
             .set_file_name(name)
-            .add_filter("글자 파일", &["txt", "log"])
+            .add_filter("텍스트 파일", &["txt", "log"])
             .save_file()
     })
     .await
@@ -828,7 +828,7 @@ mod tests {
         // 색인에서만 지운 파일(작업 폴더에는 고친 내용이 남아 있다)은 덮지 않고 거절한다.
         write(&dir, "a.txt", "색인에서 지운 뒤에도 남은 고친 내용\n");
         git_write(&dir, &["rm", "-q", "--cached", "--", "a.txt"]).unwrap();
-        assert!(revert(&dir, "a.txt", &keep).unwrap_err().contains("색인에서만"));
+        assert!(revert(&dir, "a.txt", &keep).unwrap_err().contains("스테이징 영역(인덱스)에서만"));
         assert_eq!(read(&dir, "a.txt"), "색인에서 지운 뒤에도 남은 고친 내용\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -877,7 +877,7 @@ mod tests {
         // 색인에서만 지운 파일: 지움이 커밋되고 파일은 작업 폴더에 남는다. 다른 것이 색인에 올라 있으면 거절한다.
         git_write(&dir, &["rm", "-q", "--cached", "--", "b.txt"]).unwrap();
         git_write(&dir, &["add", "--", "c.txt"]).unwrap();
-        assert!(commit(&dir, &["b.txt".to_string()], "추적 그만").unwrap_err().contains("색인에서만"));
+        assert!(commit(&dir, &["b.txt".to_string()], "추적 그만").unwrap_err().contains("스테이징 영역(인덱스)에서만"));
         commit(&dir, &["b.txt".to_string(), "c.txt".to_string()], "추적 그만").unwrap();
         assert_eq!(status_lines(&dir), vec!["?? b.txt"]);
         assert_eq!(read(&dir, "b.txt"), "둘 고침\n");

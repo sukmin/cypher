@@ -68,7 +68,7 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
         let (text, lossy) = utf16(rest, true);
         (text, UTF16_BE, lossy)
     } else if bytes.contains(&0) {
-        return Err("글자 파일이 아닙니다(이진 파일로 보입니다).".into());
+        return Err("텍스트 파일이 아닙니다(이진 파일로 보입니다).".into());
     } else if let Ok(text) = std::str::from_utf8(bytes) {
         (text.to_string(), UTF8, false)
     } else {

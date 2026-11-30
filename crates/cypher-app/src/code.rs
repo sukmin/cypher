@@ -1317,7 +1317,7 @@ pub async fn code_index(root: String, open: bool) -> Result<IndexInfo, String> {
     .map_err(err)?
 }
 
-const INDEX_FAILED: &str = "색인을 디스크에 쓰지 못했습니다";
+const INDEX_FAILED: &str = "인덱스를 디스크에 쓰지 못했습니다";
 
 /// 그 폴더의 색인 자리를 마련하고 쓰는 화면을 하나 늘린다(닫히는 중이었다면 그만두던 일을 잇는다).
 /// 수를 세는 일은 자리들의 잠금 안에서 한다: 닫는 쪽이 "쓰는 화면이 없다"고 보고 자리를 치우는 것과 엇갈리지 않게.

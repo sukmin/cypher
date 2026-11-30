@@ -188,7 +188,7 @@ const FILE_BADGES = (() => {
 export const LANG_NAMES = {
   rust: 'Rust', java: 'Java', kotlin: 'Kotlin', js: 'JavaScript/TypeScript', vue: 'Vue', html: 'HTML', xml: 'XML', css: 'CSS', go: 'Go', python: 'Python',
   c: 'C/C++', csharp: 'C#', sql: 'SQL', shell: '셸', batch: '배치 파일', powershell: 'PowerShell', json: 'JSON', yaml: 'YAML', toml: 'TOML', ini: '설정', groovy: 'Groovy',
-  docker: 'Dockerfile', markdown: 'Markdown', plain: '글',
+  docker: 'Dockerfile', markdown: 'Markdown', plain: '텍스트',
 };
 
 const IDENT = /[A-Za-z_ -￿][\w -￿]*/y;

@@ -154,7 +154,7 @@ function fire(entry, now, startup) {
   const title = missed ? `지난 ${what}${entry.label ? `: ${entry.label}` : ''}` : `${what}${entry.label ? `: ${entry.label}` : ' 시간이 됐습니다'}`;
   const body = missed
     ? `Cypher가 꺼져 있는 동안 시간이 지났습니다 — ${set} (${clockText(entry.at, now)} 예정, ${spanText(late)} 지남)`
-    : late > LATE_MS ? `${set} — 예정보다 ${spanText(late)} 늦게 알립니다(컴퓨터가 잠들어 있었습니다).` : `${set}${entry.kind === 'timer' ? `가 끝났습니다 (${clockText(entry.at, now)})` : ''}`;
+    : late > LATE_MS ? `${set} — 예정보다 ${spanText(late)} 늦게 알립니다.` : `${set}${entry.kind === 'timer' ? `가 끝났습니다 (${clockText(entry.at, now)})` : ''}`;
   api.ring({ title, body, late: missed });
 }
 
@@ -281,12 +281,12 @@ export function showTimers() {
   };
 
   const label = make('input', 'timer-input');
-  Object.assign(label, { placeholder: '(선택) 무엇을 알릴지 · 예: 배포 확인, 회의 들어가기', spellcheck: false, autocomplete: 'off' });
+  Object.assign(label, { placeholder: '(선택) 예: 배포 확인', spellcheck: false, autocomplete: 'off' });
   const set = (at, kind) => {
     const made = addTimer({ at, kind, label: label.value });
     problem.textContent = made.ok ? '' : made.reason;
     if (!made.ok) return false;
-    setStatus(`${kind === 'alarm' ? '알람' : '타이머'}를 맞췄습니다: ${clockText(made.entry.at)}에 알립니다${made.entry.label ? ` (${made.entry.label})` : ''}.`);
+    setStatus(`${kind === 'alarm' ? '알람을' : '타이머를'} 맞췄습니다: ${clockText(made.entry.at)}에 알립니다${made.entry.label ? ` (${made.entry.label})` : ''}.`);
     label.value = '';
     draw();
     return true;
@@ -310,12 +310,12 @@ export function showTimers() {
     row.append(make('span', '', caption), input, go);
     return { row, input };
   };
-  const span = line('타이머', '예: 25 (분) · 1시간 30분 · 90초 · 1:30', '지금부터 얼마 뒤에 알릴지. 숫자만 적으면 분입니다. 24시간까지.', '시작', (text) => {
+  const span = line('타이머', '예: 25 (분) · 1시간 30분 · 90초 · 1:30', '숫자만 적으면 분', '시작', (text) => {
     const ms = parseSpan(text);
     if (ms == null) { problem.textContent = '시간을 읽지 못했습니다. 예: 25 (분), 1시간 30분, 90초, 1:30'; return false; }
     return set(Date.now() + ms, 'timer');
   });
-  const clock = line('알람', '예: 14:30 · 오후 2:30 · 7시 반', '알릴 시각. 이미 지난 시각이면 내일의 그 시각입니다(늘 24시간 이내).', '맞추기', (text) => {
+  const clock = line('알람', '예: 14:30 · 오후 2:30 · 7시 반', '지난 시각이면 내일 그 시각', '맞추기', (text) => {
     const at = parseClock(text);
     if (at == null) { problem.textContent = '시각을 읽지 못했습니다. 예: 14:30, 오후 2:30, 7시 반'; return false; }
     return set(at, 'alarm');
@@ -329,12 +329,12 @@ export function showTimers() {
   sound.append(box, ' 소리로도 알리기');
 
   const labelRow = make('div', 'timer-line');
-  labelRow.append(make('span', '', '할 말'), label);
+  labelRow.append(make('span', '', '알림 내용'), label);
   const close = openPopup('타이머·알람', [
     $list,
     make('div', 'menu-caption', '새로 맞추기 (24시간 이내)'),
     labelRow, quick, span.row, clock.row, problem, sound,
-    make('p', 'note', '시간이 되면 화면 오른쪽 아래의 알림(누를 때까지 남음)과 Windows 알림으로 알려 줍니다. Cypher가 꺼져 있는 동안 시간이 지나갔으면 다시 켠 직후에 알려 줍니다.'),
+    make('p', 'note', '시간이 되면 화면 알림과 Windows 알림으로 알려 줍니다.'),
   ]);
   draw();
   refreshOpen = tick;

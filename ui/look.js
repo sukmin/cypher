@@ -40,7 +40,7 @@ export const THEMES = {
     search: { matchBackground: '#808000', activeMatchBackground: '#ffff00', matchOverviewRuler: '#808000', activeMatchColorOverviewRuler: '#ffff00' },
   },
   matrix: {
-    label: '매트릭스 (녹색 글자가 흐르는 화면)',
+    label: '매트릭스',
     contrast: 1,
     rain: true, // 본창 바탕에 흐르는 글자를 깐다(matrix.js). 모양 설정에서 끌 수 있다.
     term: {
@@ -156,7 +156,7 @@ export function showLook() {
   rain.type = 'checkbox';
   rain.onchange = () => { setLook({ rain: rain.checked ? null : false }); refresh(); };
   const rainLabel = make('label', 'look-check');
-  rainLabel.append(rain, ' 바탕에 녹색 글자가 흐르게 한다');
+  rainLabel.append(rain, ' 바탕에 녹색 글자가 흐르게 하기');
   const rainRow = row('흐르는 글자', rainLabel);
 
   const fontInput = (value, list, listId, placeholder, key) => {
@@ -172,7 +172,7 @@ export function showLook() {
     return { box, input };
   };
   const uiFont = fontInput(now.uiFont, UI_FONTS, 'look-ui-fonts', '테마 기본 글꼴', 'uiFont');
-  const termFont = fontInput(now.termFont, TERM_FONTS, 'look-term-fonts', '기본 글꼴 (설정 파일의 [font])', 'termFont');
+  const termFont = fontInput(now.termFont, TERM_FONTS, 'look-term-fonts', '기본 글꼴', 'termFont');
 
   const sizeInput = (value, low, high, key, note) => {
     const input = make('input');
@@ -183,8 +183,8 @@ export function showLook() {
     box.append(input, make('span', '', note));
     return { box, input };
   };
-  const uiSize = sizeInput(now.uiSize, 10, 24, 'uiSize', `px · 기본 ${BASE_SIZE} (메뉴·사이드바·메모·항목 화면 전체)`);
-  const termSize = sizeInput(now.termSize, 6, 72, 'termSize', `px · 기본 ${api.config.font.size} (터미널)`);
+  const uiSize = sizeInput(now.uiSize, 10, 24, 'uiSize', `px · 기본 ${BASE_SIZE}`);
+  const termSize = sizeInput(now.termSize, 6, 72, 'termSize', `px · 기본 ${api.config.font.size}`);
 
   const sample = make('div', 'look-sample', '');
   const note = make('p', 'note', '');
@@ -214,10 +214,10 @@ export function showLook() {
     });
     const missing = [look.uiFont, look.termFont].filter((name) => name && !hasFont(name));
     note.textContent = missing.length
-      ? `이 컴퓨터에 없는 글꼴입니다: ${missing.join(', ')} (대신 기본 글꼴로 보입니다)`
+      ? `이 컴퓨터에 없는 글꼴입니다: ${missing.join(', ')}`
       : look.theme === 'dark' ? ''
-      : look.rainy ? 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다. 터미널 뒤로 글자가 비치는 것은 이 테마를 고른 뒤에 연 세션(또는 Cypher를 다시 시작한 뒤)부터입니다.'
-      : 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다. 밝은 바탕에서는 밝은 테마로 맞추면 더 잘 보입니다.';
+      : look.rainy ? 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다. 터미널 뒤의 흐르는 글자는 새로 연 세션부터 보입니다.'
+      : 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다.';
   }
   refresh();
 
@@ -229,6 +229,6 @@ export function showLook() {
     row('터미널·코드 글꼴', termFont.box),
     row('터미널 글자 크기', termSize.box),
     sample, note, reset,
-    make('p', 'note', '고치는 즉시 적용되고 이 컴퓨터에 기억됩니다. 글꼴은 목록에서 고르거나 설치된 글꼴 이름을 직접 적습니다.'),
+    make('p', 'note', '바꾸는 즉시 적용됩니다. 글꼴은 목록에서 선택하거나 이름을 직접 입력합니다.'),
   ]);
 }

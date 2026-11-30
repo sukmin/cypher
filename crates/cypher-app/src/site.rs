@@ -213,7 +213,7 @@ fn close_and_wait(app: &AppHandle, id: u32) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.get_webview(&label(id)).is_some() {
         if Instant::now() > deadline {
-            return Err("옛 워크스페이스의 브라우저 화면을 닫지 못했습니다. 잠시 뒤에 다시 해 보세요.".into());
+            return Err("이전 워크스페이스의 브라우저 화면을 닫지 못했습니다. 잠시 뒤에 다시 시도하세요.".into());
         }
         thread::sleep(Duration::from_millis(30));
     }
@@ -378,7 +378,7 @@ pub fn site_action(app: AppHandle, id: u32, action: String) -> Result<(), String
         "back" => webview.eval("history.back()"),
         "forward" => webview.eval("history.forward()"),
         "reload" => webview.reload(),
-        _ => return Err("모르는 동작입니다".into()),
+        _ => return Err("알 수 없는 동작입니다".into()),
     }
     .map_err(err)
 }

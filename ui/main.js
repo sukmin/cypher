@@ -64,25 +64,25 @@ const MAX_PROMPTS = 50;         // 기억해 둘 보낸 프롬프트 수
  *   create(item, host, saved, onChange) → { ready, focus(), title(), state(), close(), dispose(), insert?(text) }
  */
 const KINDS = {
-  memo: { label: '메모', icon: '✎', hint: '글자 편집기', create: createMemo },
-  http: { label: 'HTTP', icon: '⇄', hint: 'HTTP 요청(.http) 쓰고 보내기', create: createHttp },
-  site: { label: '사이트', icon: '◎', hint: '브라우저 · 같은 워크스페이스의 Claude가 조작 가능', create: createSite },
-  image: { label: '이미지', icon: '▣', hint: '그림 보기(파일·붙여넣기·화면 캡처)', create: createImage },
-  mindmap: { label: '마인드맵', icon: '✺', hint: '생각을 가지로 정리 · 그림이나 코드로 작성', create: createMindmap },
-  erd: { label: 'ERD', icon: '⊞', hint: '개체 관계도 · erDiagram 글을 그림으로', create: createErd },
+  memo: { label: '메모', icon: '✎', hint: '텍스트 편집기', create: createMemo },
+  http: { label: 'HTTP', icon: '⇄', hint: 'HTTP 요청 보내기', create: createHttp },
+  site: { label: '사이트', icon: '◎', hint: '브라우저', create: createSite },
+  image: { label: '이미지', icon: '▣', hint: '이미지 보기', create: createImage },
+  mindmap: { label: '마인드맵', icon: '✺', hint: '마인드맵 작성', create: createMindmap },
+  erd: { label: 'ERD', icon: '⊞', hint: '개체 관계도', create: createErd },
   // 문서·명령·표는 볼 파일이나 실행할 명령을 먼저 묻지 않는다. 빈 항목으로 만들고, 대상은 그 항목의 빈 영역에서 정한다
   // (파일을 끌어다 놓기, 고르기, 경로 적기 — empty.js).
-  reader: { label: '문서', icon: '❏', hint: 'Markdown·글자 파일 읽기 · 바뀌면 자동 갱신', create: createReader },
-  todo: { label: '할 일', icon: '☑', hint: '업무의 체크 목록 · 같은 워크스페이스의 Claude가 채우고 체크', create: createTodo },
-  run: { label: '명령', icon: '▷', hint: '자주 돌리는 명령(시험·빌드·개발 서버)을 단추로 두고 실행 · 성공·실패 표시', create: createRun },
-  table: { label: '표', icon: '▤', hint: 'CSV·TSV·JSON 파일을 표로 보기 · 정렬·거르기 · 바뀌면 자동 갱신', create: createTable },
+  reader: { label: '문서', icon: '❏', hint: 'Markdown·텍스트 파일 보기', create: createReader },
+  todo: { label: '할 일', icon: '☑', hint: '체크 목록', create: createTodo },
+  run: { label: '명령', icon: '▷', hint: '자주 쓰는 명령 실행', create: createRun },
+  table: { label: '표', icon: '▤', hint: 'CSV·TSV·JSON 파일을 표로 보기', create: createTable },
   // 코드 보기는 프로젝트 폴더 하나를 통째로 본다(파일마다 항목이 생기지 않는다). 고치지는 않고, 작업한 내용을 읽는 데 쓴다.
-  code: { label: '코드', icon: '❮❯', hint: '프로젝트의 코드 보기 · 문법 강조 · 정의로 가기 · 쓰는 곳 찾기 · 바뀐 파일과 줄 표시', create: createCode },
+  code: { label: '코드', icon: '❮❯', hint: '프로젝트 코드 보기', create: createCode },
   // 헥사 에디터: 왼쪽 절반은 바이트, 오른쪽 절반은 파일 형식(매직 넘버)·구조·값 해석. 덮어쓰기로 고쳐 저장한다.
-  hex: { label: '헥사', icon: '⬡', hint: '바이트 보기·고치기 · 매직 넘버로 형식을 알아보고 구조(머리·덩어리)를 해석', create: createHex },
+  hex: { label: '헥사', icon: '⬡', hint: '바이트 보기·편집', create: createHex },
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
   // 접속은 사용자가 [접속]을 눌렀을 때만 한다(다시 켠 뒤에는 접속하지 않은 채로 되살아난다).
-  s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소(Ncloud Storage 등)를 탐색기처럼 보기 · 올리기·내려받기·복사·이름 바꾸기·삭제 · 글은 바로 보기', create: createS3 },
+  s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소 탐색기', create: createS3 },
 };
 
 /**
@@ -96,7 +96,7 @@ async function createKind(kind, opts = {}) {
   // 코드 보기는 볼 폴더를 먼저 고른다: 그 폴더 아래의 파일을 색인하므로, 너무 넓은 폴더(사용자 폴더 등)를 열면 느려진다.
   // 고르기 창은 워크스페이스 폴더에서 시작한다. 취소하면 만들지 않는다.
   if (kind === 'code' && opts.saved === undefined) {
-    const picked = await invoke('pick_folder', { start: groupFolderOf(group) || startFolderHint(), title: '코드 보기로 열 폴더 (이 폴더 아래의 파일을 색인합니다)' }).catch(() => null);
+    const picked = await invoke('pick_folder', { start: groupFolderOf(group) || startFolderHint(), title: '코드 보기로 열 폴더' }).catch(() => null);
     // 고르는 사이에 그 워크스페이스를 지우거나 이름을 바꿨으면 만들지 않는다(만들면 옛 이름의 워크스페이스가 되살아난다).
     if (!picked || !groupList.includes(group)) return null;
     return newItem(kind, { ...opts, group, cwd: picked, saved: { root: picked } });
@@ -174,7 +174,7 @@ async function init() {
   // 사이드바 맨 위에는 "+ 워크스페이스"만 둔다. 세션과 항목은 워크스페이스 밖(루트)에 만들 수 없고, 워크스페이스 머리의 +로 그 워크스페이스 안에 만든다.
   // (맨 위에 "+ Claude" 같은 단추가 있으면 어느 워크스페이스에 생길지 눈에 보이지 않아 엉뚱한 워크스페이스에 세션이 생긴다.)
   const groupButton = make('button', '', '+ 워크스페이스');
-  groupButton.title = '새 워크스페이스 만들기 · 세션과 항목은 워크스페이스 안에서만 만듭니다(워크스페이스 머리의 +)';
+  groupButton.title = '새 워크스페이스 만들기';
   groupButton.onclick = () => newGroup();
   $('new-buttons').append(groupButton);
 
@@ -282,9 +282,9 @@ async function init() {
       return b;
     };
     $('tools').append(
-      tool('Chrome', 'browser', 'Cypher 전용 프로필의 Chrome·Edge 열기 (Ctrl+Shift+O)', openChrome),
-      tool('넘기기', 'handoff', '보고 있는 페이지를 Claude 세션에 넘기기 · 오른쪽 클릭: 새 세션에 넘기기', () => handoffChrome(false), () => handoffChrome(true)),
-      tool('캡처', 'capture', '화면을 찍어 이미지 항목으로 넣기 · Shift+클릭: 페이지 전체', (ev) => captureBrowser(ev.shiftKey)),
+      tool('Chrome', 'browser', 'Chrome 열기 (Ctrl+Shift+O)', openChrome),
+      tool('Claude에게', 'handoff', 'Claude 세션에 넘기기 · 오른쪽 클릭: 새 세션에', () => handoffChrome(false), () => handoffChrome(true)),
+      tool('캡처', 'capture', '화면 캡처 · Shift+클릭: 페이지 전체', (ev) => captureBrowser(ev.shiftKey)),
     );
   }
   // 같은 워크스페이스의 Claude 세션이 Cypher 도구로 물어 오는 것(조작할 브라우저, 워크스페이스의 항목, 마인드맵 쓰기)에 답한다.
@@ -324,7 +324,7 @@ async function init() {
       s.logPath = '';
       render();
     }
-    setStatus(`출력 기록을 멈췄습니다: ${payload.path}에 쓰지 못했습니다 (${payload.error}). 그때까지의 기록은 파일에 남아 있습니다.`);
+    setStatus(`출력 기록을 멈췄습니다: ${payload.path}에 쓰지 못했습니다 (${payload.error})`);
     if (config.notify.system) invoke('notify', { title: '출력 기록을 멈췄습니다', body: `${payload.path}에 쓰지 못했습니다: ${payload.error}` }).catch(() => {});
   });
   listen('session-status', ({ payload }) => onStatus(payload));
@@ -421,7 +421,7 @@ function runMenu(id) {
     'claude-command': askClaudeCommand,
     settings: () => {
       invoke('open_config').catch((err) => setStatus(String(err)));
-      setStatus('설정 파일은 저장한 뒤 Cypher를 다시 시작하면 적용됩니다. (테마·글꼴·글자 크기는 설정 → 모양에서 바로 바꿉니다)');
+      setStatus('설정 파일은 저장한 뒤 Cypher를 다시 시작하면 적용됩니다.');
     },
     // Claude Code의 사용자 공통 파일(모든 폴더에 적용되는 설정과 지침)
     'claude-settings': () => openClaudeFile('settings'),
@@ -436,7 +436,7 @@ function runMenu(id) {
 
 function openClaudeFile(which) {
   invoke('open_claude_file', { which })
-    .then((path) => setStatus(`열었습니다: ${path} (고친 내용은 새로 여는 Claude 세션부터 적용됩니다)`))
+    .then((path) => setStatus(`열었습니다: ${path} (새 Claude 세션부터 적용)`))
     .catch((err) => setStatus(String(err)));
 }
 
@@ -459,8 +459,8 @@ function groupFor(opts) {
   const group = opts.group || (!opts.restoring && viewedGroup()) || (groupList.length === 1 ? groupList[0] : '');
   if (!group) {
     notice('워크스페이스 안에서만 만들 수 있습니다', groupList.length
-      ? '어느 워크스페이스에 만들지 알 수 없습니다. 만들 워크스페이스의 머리에 있는 +를 누르거나, 그 워크스페이스의 항목을 보고 있을 때 다시 하세요.'
-      : '먼저 사이드바 위의 [+ 워크스페이스]로 워크스페이스를 만드세요. 세션과 항목은 워크스페이스 머리의 +로 그 워크스페이스 안에 만듭니다.');
+      ? '워크스페이스 이름 줄의 +로 만드세요.'
+      : '먼저 [+ 워크스페이스]로 워크스페이스를 만드세요.');
   }
   return group;
 }
@@ -500,7 +500,7 @@ function setGroupFolder(name, path, { replaceMissing = false } = {}) {
   groupFolders[name] = path;
   localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
   render(); // 묶음 머리의 폴더 줄과 풍선말을 맞춘다.
-  setStatus(`워크스페이스 "${name}"의 폴더: ${path} (이 워크스페이스에서 여는 세션은 여기서 시작합니다. 이 폴더는 바꿀 수 없습니다)`);
+  setStatus(`워크스페이스 "${name}"의 폴더: ${path}`);
   return true;
 }
 
@@ -538,7 +538,7 @@ async function openGroupFolder(name) {
  */
 async function repointGroupFolder(name) {
   const own = groupFolderOf(name);
-  if (!confirm(`워크스페이스 "${name}"의 폴더가 없습니다:\n${own}\n\n지워졌거나 옮겨진 것 같습니다. 폴더를 다시 정할까요?\n(폴더가 없어진 워크스페이스만 다시 정할 수 있습니다)`)) return;
+  if (!confirm(`워크스페이스 "${name}"의 폴더가 없습니다:\n${own}\n\n폴더를 다시 정할까요?`)) return;
   const picked = await invoke('pick_folder', { start: startFolderHint(), title: `워크스페이스 "${name}"의 폴더 다시 정하기 (없어진 폴더: ${own})` }).catch(() => null);
   if (!picked || !groupList.includes(name) || groupFolderOf(name) !== own) return;
   if (await groupFolderExists(own)) return setStatus(`워크스페이스 "${name}"의 폴더가 다시 있어 바꾸지 않았습니다: ${own}`);
@@ -559,7 +559,7 @@ function groupFolderMenu(ev, name) {
   showMenu(ev, [
     { caption: `워크스페이스 "${name}"의 폴더 정하기 (한 번 정하면 바꿀 수 없습니다)` },
     ...choices,
-    { label: '다른 폴더 고르기…', action: () => pickGroupFolder(name) },
+    { label: '다른 폴더 선택…', action: () => pickGroupFolder(name) },
   ]);
 }
 
@@ -651,7 +651,7 @@ async function newSession(profileId, opts = {}) {
   const own = opts.cwd ? '' : groupFolderOf(group);
   if (own) {
     if (await groupFolderExists(own)) start = own;
-    else setStatus(`워크스페이스 "${group}"의 폴더가 없어 기본 폴더(${folder})에서 시작합니다: ${own} (폴더 줄의 [폴더]를 누르면 다시 정할 수 있습니다)`);
+    else setStatus(`워크스페이스 "${group}"의 폴더가 없어 기본 폴더(${folder})에서 시작합니다: ${own}`);
   }
   $('empty').hidden = true;
   // 같은 폴더가 표기만 달라 다른 묶음으로 갈리지 않게 역슬래시로 통일한다.
@@ -841,7 +841,7 @@ const wakeable = (list) => list.filter((s) => s.dormant && !s.ssh && sessions.ha
 function wakeGroup(group) {
   const resting = wakeable(group.list);
   for (const s of resting) wake(s, true);
-  if (resting.length) setStatus(`"${group.name}" 워크스페이스의 세션 ${resting.length}개를 재개했습니다.${group.list.some((s) => s.ssh && s.dormant) ? ' SSH는 사이드바의 SSH 줄을 누르면 접속합니다.' : ''}`);
+  if (resting.length) setStatus(`"${group.name}" 워크스페이스의 세션 ${resting.length}개를 재개했습니다.`);
   // 화면이 비어 있으면 그 가운데 첫 세션을 보여 준다.
   if (resting.length && !visible.length) activate(resting[0]);
   render();
@@ -1183,7 +1183,7 @@ function askCloseTab(s) {
   const nick = [s.name, s.ssh.name].find((text) => text && text !== sshServer(s));
   const what = `${nick ? `${nick} · ` : ''}${s.sshUser ? `${s.sshUser}@` : ''}${sshServer(s)}`;
   const live = s.id != null && !s.exited && !s.dormant;
-  if (!confirm(`SSH 세션 "${what}"을(를) 닫을까요?${live ? '\n이 세션의 접속을 끊습니다(복제한 다른 세션은 그대로 둡니다).' : ''}`)) return;
+  if (!confirm(`SSH 세션 "${what}"을(를) 닫을까요?${live ? '\n접속이 끊깁니다.' : ''}`)) return;
   closeSession(s);
 }
 
@@ -1193,7 +1193,7 @@ function sshTabFor(s) {
   const tab = make('span', 'ssh-tab');
   const text = make('span', 'ssh-tab-label');
   const close = make('button', 'ssh-tab-close', '×');
-  close.title = '이 SSH 세션 닫기 (닫기 전에 묻습니다)';
+  close.title = '세션 닫기';
   close.onmousedown = (ev) => ev.stopPropagation(); // 끌기를 시작하지 않는다.
   close.onclick = (ev) => { ev.stopPropagation(); askCloseTab(s); };
   tab.append(text, close);
@@ -1419,7 +1419,7 @@ function layout() {
     const first = build(node.a), second = build(node.b);
     // 둘 사이의 경계선: 끌어서 크기를 조절하고, 두 번 누르면 반반으로 되돌린다.
     const bar = make('div', 'divider');
-    bar.title = '끌기: 크기 조절 · 두 번 누르기: 반반';
+    bar.title = '드래그: 크기 조절 · 더블클릭: 반반';
     bar.onmousedown = (ev) => startResize(ev, node, box, first, second, bar);
     bar.ondblclick = () => { node.ratio = 0.5; applyRatio(node, first, second); fitVisible(); saveState(); };
     applyRatio(node, first, second);
@@ -1433,10 +1433,10 @@ function layout() {
   $terms.classList.toggle('multi', visible.length > 1);
   $('empty').hidden = visible.length > 0;
   $('empty').textContent = sessions.size
-    ? '화면에 띄운 항목이 없습니다. 사이드바에서 항목을 누르거나 화면으로 끌어다 놓으세요.'
+    ? '사이드바에서 항목을 누르거나 여기로 끌어다 놓으세요.'
     : groupList.length
-      ? '워크스페이스 머리의 +를 눌러 세션이나 메모·HTTP·사이트·문서·할 일 같은 항목을 더하세요.'
-      : '왼쪽 위의 [+ 워크스페이스]로 워크스페이스를 만들고, 워크스페이스 머리의 +로 세션이나 항목을 더하세요.';
+      ? '워크스페이스 이름 줄의 +로 세션이나 항목을 추가하세요.'
+      : '왼쪽 위의 [+ 워크스페이스]로 워크스페이스를 만들고, 워크스페이스 이름 줄의 +로 세션이나 항목을 추가하세요.';
   syncComposer();
   markBroadcast();
   syncSites(); // 사이트 항목의 웹뷰를 새 창 자리에 맞춘다.
@@ -1492,7 +1492,7 @@ function dropOnPane(d, hit) {
   const { s } = d;
   let { target } = hit;
   const { zone } = hit;
-  if (hit.blocked) return setStatus('SSH 탭은 같은 워크스페이스의 SSH 창 안에서만 옮깁니다. SSH를 통째로 옮기려면 사이드바의 SSH 줄을 끌어다 놓으세요.');
+  if (hit.blocked) return setStatus('SSH 탭은 SSH 창 안에서만 옮길 수 있습니다. SSH 전체는 사이드바의 SSH 줄을 끌어 옮기세요.');
   if (hit.full) return setStatus(`한 화면에 볼 수 있는 창은 ${MAX_PANES}개까지입니다.`);
   if (d.tab) {
     if (zone === 'tabs') {
@@ -1627,7 +1627,7 @@ function activate(s, { keepFocus = false } = {}) {
       // SSH 탭은 SSH 방 안에서 그 묶음의 창에 보인다(방이 화면에 없으면 방이 지금 창 자리에 놓인다).
       if (!(s.tabSet ? placeTab(s) : placeInActive(s))) {
         // SSH 방의 창이 여럿이라 그 자리에 놓으면 화면의 창이 한도를 넘는다: 놓지 않고 알린다.
-        setStatus(`SSH 창 ${panesOf(slotFor(s))}개를 여기에 열면 화면의 창이 ${MAX_PANES}개를 넘습니다. 다른 창을 숨기거나, 사이드바의 SSH 줄을 오른쪽 클릭 → "SSH만 보기"로 여세요.`);
+        setStatus(`화면의 창이 ${MAX_PANES}개를 넘어 열 수 없습니다. 다른 창을 숨기거나 SSH 줄 오른쪽 클릭 → "SSH만 보기"로 여세요.`);
         return;
       }
       layout();
@@ -1794,21 +1794,21 @@ function markBadge(digit) {
 /** 오른쪽 클릭 메뉴의 숫자 단추에 붙는 풍선말. */
 function markTitle(s, digit) {
   const owner = markedItem(digit);
-  if (s.mark === digit) return `북마크 ${digit} 풀기`;
-  return owner ? `북마크 ${digit} (지금은 "${label(owner)}"의 것 — 이 항목으로 옮김)` : `북마크 ${digit}로 지정 (Ctrl+Shift+${digit})`;
+  if (s.mark === digit) return `북마크 ${digit} 해제`;
+  return owner ? `북마크 ${digit} ("${label(owner)}"에서 옮기기)` : `북마크 ${digit}로 지정 (Ctrl+Shift+${digit})`;
 }
 
 /** 그 항목에 북마크 숫자를 붙인다. 이미 그 숫자면 풀고, 다른 항목이 쓰던 숫자면 옮겨 온다. */
 function setMark(s, digit) {
-  if (!s || !sessions.has(s.key)) return setStatus('북마크할 항목이 없습니다. 먼저 항목을 고르세요.');
+  if (!s || !sessions.has(s.key)) return setStatus('북마크할 항목이 없습니다. 먼저 항목을 선택하세요.');
   if (s.mark === digit) {
     s.mark = '';
-    setStatus(`북마크 ${digit}을(를) 풀었습니다: ${label(s)}`);
+    setStatus(`북마크 ${digit}을(를) 해제했습니다: ${label(s)}`);
   } else {
     const owner = markedItem(digit);
     if (owner) owner.mark = '';
     s.mark = digit;
-    setStatus(`북마크 ${digit}: ${label(s)} — Ctrl+${digit}로 바로 갑니다.${owner ? ` ("${label(owner)}"에서 옮겼습니다)` : ''}`);
+    setStatus(`북마크 ${digit}: ${label(s)} (Ctrl+${digit})`);
   }
   render();
   return saveState();
@@ -1817,7 +1817,7 @@ function setMark(s, digit) {
 /** 그 숫자의 북마크로 간다: 화면에 없으면 지금 창 자리에 띄우고, 쉬는 세션이면 재개한다. 갔으면 참. */
 function jumpToMark(digit) {
   const s = markedItem(digit);
-  if (!s) { setStatus(`북마크 ${digit}이(가) 없습니다. 항목을 보면서 Ctrl+Shift+${digit}을(를) 누르면 붙습니다.`); return false; }
+  if (!s) { setStatus(`북마크 ${digit}이(가) 없습니다. Ctrl+Shift+${digit}로 지정하세요.`); return false; }
   collapsed.delete(groupKey(s)); // 접어 둔 묶음 안에 있으면 펴서 사이드바에서도 보이게 한다.
   localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
   activate(s);
@@ -1871,12 +1871,12 @@ function paintSshButtons(s, targets = castTargets()) {
     if (button.children.length !== 3) button.replaceChildren(make('span', 'full'), make('span', 'short'), make('span', 'tiny'));
     texts.forEach((text, i) => { if (button.children[i].textContent !== text) button.children[i].textContent = text; });
   };
-  const why = s.exited ? '끝난 세션입니다' : s.dormant ? '쉬는 세션입니다(눌러 재개한 뒤에 쓸 수 있습니다)' : '';
+  const why = s.exited ? '종료된 세션입니다' : s.dormant ? '일시 중지된 세션입니다' : '';
   if (s.fontLabel) {
     const size = String(sshFontNow());
     if (s.fontLabel.textContent !== size) s.fontLabel.textContent = size;
     s.fontLabel.classList.toggle('own', !!sshFontSize);
-    s.fontLabel.title = `SSH 글자 크기 ${size}${sshFontSize ? '' : ' (앱의 터미널 글자 크기를 따름)'}\nSSH 세션에만 적용됩니다 · Ctrl+휠로도 바꿉니다\n누르면 기본 크기(설정 → 모양의 터미널 글자 크기)로 되돌립니다`;
+    s.fontLabel.title = `SSH 글자 크기 ${size}${sshFontSize ? '' : ' (기본)'} · 클릭: 기본 크기로 · Ctrl+휠: 조절`;
   }
   if (s.logButton) {
     const on = !!s.logPath;
@@ -1884,8 +1884,8 @@ function paintSshButtons(s, targets = castTargets()) {
     if (on) label(s.logButton, '■ 기록 중 · 끄기', '■ 기록 중', '■');
     else label(s.logButton, '● 출력 기록', '● 기록', '●');
     s.logButton.title = on
-      ? `출력을 기록하는 중: ${s.logPath}\n누르면 기록을 멈춥니다`
-      : why || '이 세션의 콘솔 출력을 파일로 저장하기\n파일을 고르면 그 뒤의 출력을 계속 적고, 다시 누르면 멈춥니다';
+      ? `출력 기록 중: ${s.logPath} (누르면 멈춤)`
+      : why || '출력을 파일로 기록';
     s.logButton.disabled = !!(s.exited || s.dormant) && !on;
   }
   if (s.castButton) {
@@ -1898,10 +1898,10 @@ function paintSshButtons(s, targets = castTargets()) {
     else label(s.castButton, '≫ 동시 입력', '≫ 동시', '≫');
     s.castButton.disabled = !on && (s.exited || s.dormant || s.id == null || loggingIn(s));
     s.castButton.title = on
-      ? `동시 입력 끄기 (지금 ${count}개 세션에 함께 입력됩니다)`
+      ? `동시 입력 끄기 (${count}개 세션)`
       : why || (loggingIn(s)
         ? '로그인을 마친 뒤에 쓸 수 있습니다'
-        : 'SSH 동시 입력 켜기: 여기에 치는 글쇠가 나란히 보이는 다른 SSH 창에도 함께 들어갑니다\n나란히 볼 SSH 창은 탭을 SSH 창의 가장자리로 끌어다 놓아 띄웁니다');
+        : 'SSH 동시 입력 켜기: 나란히 보이는 SSH 창에 함께 입력');
   }
 }
 
@@ -1944,8 +1944,8 @@ function setSshFont(size) {
   requestAnimationFrame(refit);
   setTimeout(refit, 120); // 창이 가려져 그리기 신호가 오지 않을 때를 대비한다.
   const now = sshFontNow(look);
-  setStatus(!next ? `SSH 글자 크기: 기본(${now}) — 앱의 터미널 글자 크기(설정 → 모양)를 따릅니다.`
-    : `SSH 글자 크기: ${now} (SSH 세션에만 적용 · Ctrl+휠로도 바꿉니다)`);
+  setStatus(!next ? `SSH 글자 크기: 기본(${now})`
+    : `SSH 글자 크기: ${now}`);
 }
 
 /** SSH 세션의 서버: 주소(기본이 아닌 포트를 정했으면 함께). */
@@ -1962,7 +1962,7 @@ function paintSshTab(s) {
   tab.classList.toggle('current', visible.includes(s));
   const server = sshServer(s);
   const nick = [s.name, s.ssh.name].find((text) => text && text !== server) || '';
-  const state = s.exited ? '끝남' : s.dormant ? '쉬는 중' : loggingIn(s) ? '로그인 중' : '';
+  const state = s.exited ? '종료됨' : s.dormant ? '일시 중지' : loggingIn(s) ? '로그인 중' : '';
   // 다시 그릴 때마다 조각을 새로 만들지 않는다(바뀐 것이 없으면 그대로 둔다).
   const key = JSON.stringify([nick, s.sshUser, server, state, s.sshBuiltin]);
   if (tab.dataset.paint === key) return;
@@ -1973,16 +1973,12 @@ function paintSshTab(s) {
     make('span', 'ssh-tab-host', server),
     ...(state ? [make('span', 'ssh-tab-state', state)] : []),
   );
-  const account = s.sshUser
-    || (state === '로그인 중' ? '(로그인하면 보입니다)'
-      : s.sshReady && !s.sshBuiltin ? '(Windows의 ssh.exe가 물어 받은 사용자 이름은 보이지 않습니다)' : '(모름)');
+  const account = s.sshUser || (state === '로그인 중' ? '(로그인하면 보입니다)' : '(모름)');
   tab.title = [
     ...(nick ? [nick] : []),
     `계정: ${account}`,
     `서버: ${s.ssh.target}${s.ssh.port ? ` · 포트 ${s.ssh.port}` : ''}`,
     ...(state ? [`상태: ${state}`] : []),
-    '누르기: 이 탭 보기 · 끌기: SSH 창의 가장자리에 놓으면 나눠 보기, 다른 SSH 창의 탭 줄에 놓으면 그 창으로 옮기기 (SSH 창 안에서만)',
-    '오른쪽 클릭: 별칭·색·세션 복제·닫기 · ×: 닫기',
   ].join('\n');
 }
 
@@ -1990,7 +1986,7 @@ function paintSshTab(s) {
 function sshTabCaption(s) {
   // 내장 SSH로 로그인을 마친 세션이면 그 연결에 채널만 더 연다. 아니면(끝남·쉬는 중·로그인 중·ssh.exe) 새로 접속한다.
   const reuse = s.id != null && !s.exited && !s.dormant && s.sshReady === true && s.sshBuiltin;
-  return `${s.sshUser ? `${s.sshUser}@` : ''}${sshServer(s)} · ${reuse ? '복제는 같은 연결을 써서 다시 인증하지 않습니다' : '복제는 새로 접속해 다시 인증합니다'}`;
+  return `${s.sshUser ? `${s.sshUser}@` : ''}${sshServer(s)} · ${reuse ? '복제: 다시 인증 없음' : '복제: 다시 인증 필요'}`;
 }
 
 /**
@@ -2003,9 +1999,9 @@ function toggleSshCast(s) {
   if (visible.filter(castableSsh).length < 2) {
     // 화면에 있는 다른 SSH 세션이 로그인 중이면 그것을 알린다(로그인을 마치면 다시 누르면 된다).
     if (visible.some((v) => v !== s && v.ssh && loggingIn(v) && !v.exited)) {
-      return setStatus('다른 SSH 세션이 아직 로그인 중입니다. 로그인을 마친 뒤 다시 누르세요(로그인 중인 세션은 동시 입력에 넣지 않습니다).');
+      return setStatus('다른 SSH 세션이 아직 로그인 중입니다. 로그인을 마친 뒤 다시 누르세요.');
     }
-    return setStatus('동시 입력은 나란히 보이는 SSH 창끼리 씁니다. SSH 탭을 SSH 창의 가장자리로 끌어다 놓아 나란히 띄운 뒤 누르세요.');
+    return setStatus('나란히 보이는 SSH 창이 없습니다. SSH 탭을 창 가장자리로 끌어 나눈 뒤 누르세요.');
   }
   setBroadcast(SSH);
 }
@@ -2025,15 +2021,15 @@ function markBroadcast() {
     paintSshButtons(s, targets);
   }
   $('status-mode').textContent = !broadcast ? ''
-    : broadcast === SSH ? (targets.length ? `SSH 동시 입력 켜짐: 나란히 보이는 SSH 세션 ${targets.length}개에 함께 입력됩니다` : 'SSH 동시 입력 켜짐: 나란히 보이는 접속 중인 SSH 세션이 없습니다')
-    : '동시 입력 켜짐: 나란히 보이는 모든 세션에 입력됩니다';
+    : broadcast === SSH ? (targets.length ? `SSH 동시 입력 켜짐 (${targets.length}개 세션)` : 'SSH 동시 입력 켜짐: 나란히 보이는 접속 중인 SSH 세션이 없습니다')
+    : '동시 입력 켜짐: 보이는 모든 세션';
 }
 
 const byId = (id) => [...sessions.values()].find((s) => s.id === id);
 
 const QUICK_EXIT_MS = 10000; // 띄운 지 이 안에 오류로 끝난 세션은 "띄우지 못한 것"으로 보고 실행 명령을 고치는 곳을 알려 준다.
 /** 정해 둔 Claude 실행 명령으로 세션을 띄우지 못했을 때 터미널에 적는 안내. */
-const commandHint = (command) => `\x1b[33mClaude 실행 명령으로 띄웠습니다: ${command}\r\n이 명령이 맞는지 확인하세요: 창 위쪽 메뉴의 설정 → "Claude 실행 명령…"에서 고치거나, 비우면 기본값(claude)으로 띄웁니다.\x1b[0m\r\n`;
+const commandHint = (command) => `\x1b[33mClaude 실행 명령: ${command}\r\n명령이 맞는지 설정 → "Claude 실행 명령…"에서 확인하세요.\x1b[0m\r\n`;
 
 /**
  * 누구의 것인지 아직 모르는 종료 알림(번호 → 종료 코드). 세션을 띄우라는 요청의 답(번호)보다 종료 알림이 먼저 닿으면
@@ -2389,8 +2385,8 @@ function renderTimerButton() {
   if ($button.textContent !== text) $button.textContent = text;
   $button.classList.toggle('has', !!next);
   $button.title = next
-    ? `타이머·알람 ${next.count}개 · 다음: ${next.label || (next.kind === 'alarm' ? '알람' : '타이머')} (${next.left} 남음) · 누르면 보기·맞추기`
-    : '타이머·알람 맞추기 (24시간 이내) · Cypher가 꺼져 있는 동안 지나간 것은 켠 직후에 알려 줍니다';
+    ? `타이머·알람 ${next.count}개 · 다음: ${next.label || (next.kind === 'alarm' ? '알람' : '타이머')} (${next.left} 남음)`
+    : '타이머·알람 맞추기';
 }
 
 /**
@@ -2492,7 +2488,7 @@ function sessionItem(s) {
     s === active && 'active', visible.includes(s) && 'shown', s.waiting, tone && `tone-${tone}`,
     s.exited ? 'exited' : s.dormant ? 'dormant' : s.busy ? 'busy' : s.attention && 'attention',
   ].filter(Boolean).join(' '));
-  li.title = '끌기: 화면 가장자리에 놓으면 나눠 보기·순서 바꾸기·워크스페이스 옮기기 · 두 번 누르기: 별칭 · 오른쪽 클릭: 메뉴';
+  li.title = '드래그: 나눠 보기 · 오른쪽 클릭: 메뉴';
   if (s.color) li.style.borderLeftColor = s.color;
   li.onclick = (ev) => {
     if (ev.target.closest('input')) return; // 별칭을 고치는 중
@@ -2527,7 +2523,7 @@ function sessionItem(s) {
   // 화면 표시 토글: 오른쪽 화면에 보이기/숨기기(세션은 계속 실행된다). 항상 보이는 작은 단추.
   const shown = visible.includes(s);
   const eye = make('button', `eye${shown ? ' on' : ''}`, shown ? '◉' : '○');
-  eye.title = shown ? '화면에서 숨기기' : '화면에 보이기 (지금 창 자리에)';
+  eye.title = shown ? '화면에서 숨기기' : '화면에 보이기';
   eye.onclick = (ev) => { ev.stopPropagation(); toggleShown(s); };
   const buttons = make('span', 'row-buttons');
   if (s.agents.size) buttons.append(agentPill(s.agents.size, agentSummary(s)));
@@ -2542,7 +2538,7 @@ function sessionItem(s) {
   ].filter(Boolean).join(' · '));
   if (context >= CONTEXT_DANGER) badge.classList.add('danger');
   else if (context >= CONTEXT_WARN) badge.classList.add('warn');
-  if (context >= CONTEXT_WARN) badge.title = '컨텍스트가 거의 참 · /compact나 새 세션 권장';
+  if (context >= CONTEXT_WARN) badge.title = '컨텍스트가 거의 찼습니다 (/compact 권장)';
   // 돌고 있는 서브에이전트: 눈에 띄는 한 줄로 따로 보여 준다.
   const agents = make('span', 'agents-line');
   if (s.agents.size) {
@@ -2554,12 +2550,12 @@ function sessionItem(s) {
   // (이름 옆에 두면 좁은 사이드바에서 이름이 가려진다.)
   if (visible.includes(s)) {
     const chip = make('b', 'on-stage', s === active ? '보는 중' : '화면');
-    chip.title = s === active ? '지금 화면에서 보고 있는 항목 (입력이 여기로 갑니다)' : '화면에 나란히 보이는 항목';
+    chip.title = s === active ? '지금 보고 있는 항목' : '화면에 보이는 항목';
     sub.append(chip, ' ');
   }
   if (s.logPath) {
     const rec = make('b', 'recording', '● 기록');
-    rec.title = `출력을 파일로 기록하는 중: ${s.logPath}\n오른쪽 클릭 → 출력 기록 끄기`;
+    rec.title = `출력 기록 중: ${s.logPath}`;
     sub.append(rec, ' ');
   }
   // 요청을 처리하는 중이면 경과 시간을 앞에 보여 준다(승인을 기다리는 동안에는 대기 표시가 먼저다).
@@ -2572,7 +2568,7 @@ function sessionItem(s) {
   // 지금 쓰는 도구: 일하는 동안에는 터미널 제목 대신 보이고, 승인을 기다릴 때는 무엇을 승인하는지 알 수 있게 뒤에 붙는다.
   const running = s.exited || s.waiting === 'done' ? null : currentTool(s);
   const subText = s.exited ? '종료됨 (오른쪽 클릭: 다시 시작)'
-    : s.dormant ? (resumeOf(s) ? '쉬는 중 · 누르면 대화를 이어 재개' : s.ssh ? '쉬는 중 · 누르면 다시 접속' : '쉬는 중 · 누르면 재개')
+    : s.dormant ? (resumeOf(s) ? '일시 중지 · 누르면 재개' : s.ssh ? '일시 중지 · 누르면 다시 접속' : '일시 중지 · 누르면 재개')
     : s.waiting === 'done' && s.took >= 1000 ? `완료 · ${duration(s.took)} 걸림 · 다음 지시 대기`
     : WAITING_TEXT[s.waiting] || (s.heldStop && s.agents.size ? '서브에이전트가 끝나기를 기다리는 중' : running ? ''
       // 터미널이 아닌 항목은 그 화면이 내놓는 한 줄(할 일의 진행, 명령의 상태)을 보여 준다.
@@ -2612,7 +2608,7 @@ function sshItem(group, given) {
     'ssh-row', here && 'active', shown && 'shown',
     list.every((s) => s.exited) ? 'exited' : !alive.length ? 'dormant' : list.some((s) => s.busy) ? 'busy' : list.some((s) => s.attention) && 'attention',
   ].filter(Boolean).join(' '));
-  li.title = 'SSH는 워크스페이스마다 하나입니다(서버를 더 열면 이 안의 탭이 됩니다)\n누르기: SSH 창 열기 · 끌기: 화면 가장자리에 놓으면 나눠 보기·순서 바꾸기·워크스페이스 옮기기 · 오른쪽 클릭: 메뉴\n탭과 창은 SSH 창 안에서 끌어 옮깁니다(창 가장자리에 놓으면 나눠 보기, 다른 창의 탭 줄에 놓으면 그 창으로)';
+  li.title = '클릭: SSH 창 열기 · 오른쪽 클릭: 메뉴';
   li.dataset.key = given[0].key; // 순서를 옮길 때의 기준: 이 워크스페이스의 첫 SSH 세션
   li.dataset.room = group;
   li.onclick = (ev) => {
@@ -2632,35 +2628,35 @@ function sshItem(group, given) {
   const name = make('span', 'name');
   for (const s of list) if (s.mark) name.append(markBadge(s.mark));
   name.append(make('span', 'alias', 'SSH'), make('span', 'origin', `탭 ${list.length}개`));
-  name.title = `SSH — 워크스페이스 "${group}"\n${list.map((s) => `· ${tabName(s)}${s.exited ? ' (끝남)' : s.dormant ? ' (쉬는 중)' : loggingIn(s) ? ' (로그인 중)' : ''}`).join('\n')}`;
+  name.title = `SSH — 워크스페이스 "${group}"\n${list.map((s) => `· ${tabName(s)}${s.exited ? ' (종료됨)' : s.dormant ? ' (일시 중지)' : loggingIn(s) ? ' (로그인 중)' : ''}`).join('\n')}`;
   const add = make('button', 'close', '+');
-  add.title = '서버에 접속… (이 SSH의 새 탭으로)';
+  add.title = '서버에 접속…';
   add.onclick = (ev) => { ev.stopPropagation(); addSshTab(group); };
   const eye = make('button', `eye${shown ? ' on' : ''}`, shown ? '◉' : '○');
-  eye.title = shown ? 'SSH를 화면에서 숨기기 (세션은 계속 실행)' : 'SSH를 화면에 보이기 (지금 창 자리에)';
+  eye.title = shown ? '화면에서 숨기기' : '화면에 보이기';
   eye.onclick = (ev) => { ev.stopPropagation(); toggleRoom(group); };
   const close = make('button', 'close', '×');
-  close.title = 'SSH 세션 모두 닫기 (닫기 전에 묻습니다)';
+  close.title = 'SSH 세션 모두 닫기…';
   close.onclick = (ev) => { ev.stopPropagation(); closeRoom(group); };
   const buttons = make('span', 'row-buttons');
   buttons.append(add, eye, close);
 
   const dot = make('span', 'dot kind', '⇌');
-  dot.title = 'SSH (워크스페이스마다 하나)';
+  dot.title = 'SSH';
   const sub = make('span', 'sub');
   if (shown) {
     const chip = make('b', 'on-stage', here ? '보는 중' : '화면');
-    chip.title = here ? '지금 화면에서 보고 있는 SSH (입력이 여기로 갑니다)' : '화면에 나란히 보이는 SSH';
+    chip.title = here ? '지금 보고 있는 SSH' : '화면에 보이는 SSH';
     sub.append(chip, ' ');
   }
   const logging = list.filter((s) => s.logPath);
   if (logging.length) {
     const rec = make('b', 'recording', '● 기록');
-    rec.title = `출력을 파일로 기록하는 중:\n${logging.map((s) => `${tabName(s)} → ${s.logPath}`).join('\n')}`;
+    rec.title = `출력 기록 중:\n${logging.map((s) => `${tabName(s)} → ${s.logPath}`).join('\n')}`;
     sub.append(rec, ' ');
   }
   const names = list.map(tabName).join(' · ');
-  sub.append(list.every((s) => s.exited) ? `종료됨 · ${names}` : !alive.length ? `쉬는 중 · 누르면 다시 접속 · ${names}` : names);
+  sub.append(list.every((s) => s.exited) ? `종료됨 · ${names}` : !alive.length ? `일시 중지 · 누르면 다시 접속 · ${names}` : names);
   li.append(dot, name, buttons, sub);
   return li;
 }
@@ -2719,15 +2715,15 @@ function roomMenu(group, ev) {
   const panes = leavesOf(rooms.get(group) || null).length;
   // 쉬는 탭을 한꺼번에 다시 접속하는 길은 두지 않는다(동시 접속은 서버가 침입 시도로 본다). 탭을 하나씩 눌러 접속한다.
   showMenu(ev, [
-    { caption: `SSH · 워크스페이스 "${group}" · 탭 ${list.length}개${panes > 1 ? ` · 창 ${panes}개` : ''} (SSH는 워크스페이스마다 하나입니다)` },
-    { label: '서버에 접속… (새 탭으로)', action: () => addSshTab(group) },
+    { caption: `SSH · 워크스페이스 "${group}" · 탭 ${list.length}개${panes > 1 ? ` · 창 ${panes}개` : ''}` },
+    { label: '서버에 접속…', action: () => addSshTab(group) },
     ...list.map((s) => ({
-      label: `탭으로 가기: ${tabName(s)}${s.exited ? ' (끝남)' : s.dormant ? ' (쉬는 중 · 다시 접속)' : loggingIn(s) ? ' (로그인 중)' : ''}`,
+      label: `탭으로 이동: ${tabName(s)}${s.exited ? ' (종료됨)' : s.dormant ? ' (일시 중지 · 다시 접속)' : loggingIn(s) ? ' (로그인 중)' : ''}`,
       action: () => activate(s),
     })),
-    ...(!shown || visible.length > panes ? [{ label: 'SSH만 보기 (나머지는 화면에서 숨기기)', action: () => showRoomOnly(group) }] : []),
+    ...(!shown || visible.length > panes ? [{ label: 'SSH만 보기', action: () => showRoomOnly(group) }] : []),
     ...(shown ? [{ label: '화면에서 숨기기', action: () => toggleRoom(group) }] : []),
-    { caption: '탭 하나를 다루려면 SSH 창의 탭을 오른쪽 클릭하세요 (별칭·색·복제·닫기) · 탭을 끌면 SSH 창 안에서 옮기거나 나눠 봅니다' },
+    { caption: '탭 메뉴: SSH 창의 탭을 오른쪽 클릭' },
     { label: `SSH 세션 모두 닫기… (${list.length}개)`, action: () => closeRoom(group) },
   ]);
 }
@@ -2856,20 +2852,20 @@ function createGroup(name, path = '') {
  * 여기서 고른 폴더는 바꿀 수 없다. 취소하면 폴더 없이 만들어지고, 나중에 폴더 줄에서 한 번 정할 수 있다.
  */
 async function newGroup() {
-  const name = await ask('새 워크스페이스 이름 (세션과 항목은 워크스페이스 안에서만 만듭니다)', '예: 결제 개편');
+  const name = await ask('새 워크스페이스 이름', '예: 결제 개편');
   if (!name) return '';
   const fresh = !groupList.includes(name);
   createGroup(name);
-  if (!fresh) { setStatus(`워크스페이스 "${name}"은(는) 이미 있습니다. 워크스페이스 머리의 +로 세션·항목을 더하세요.`); return name; }
+  if (!fresh) { setStatus(`워크스페이스 "${name}"은(는) 이미 있습니다.`); return name; }
   const picked = await invoke('pick_folder', { start: startFolderHint(), title: `워크스페이스 "${name}"의 세션을 시작할 폴더 (한 번 정하면 바꿀 수 없습니다 · 취소: 나중에 정하기)` }).catch(() => null);
   if (picked && groupList.includes(name)) setGroupFolder(name, picked);
-  setStatus(`워크스페이스 "${name}"을(를) 만들었습니다${picked ? ` (폴더: ${picked} · 바꿀 수 없음)` : ' (폴더는 워크스페이스 이름 아래의 폴더 줄에서 한 번 정할 수 있습니다)'}. 워크스페이스 머리의 +로 세션·항목을 더하세요.`);
+  setStatus(`워크스페이스 "${name}"을(를) 만들었습니다${picked ? ` (폴더: ${picked})` : ''}. 이름 줄의 +로 세션·항목을 추가하세요.`);
   return name;
 }
 
 /** 세션·항목을 그 워크스페이스로 옮긴다. 워크스페이스 밖으로는 뺄 수 없다(이름이 비면 아무것도 하지 않는다). */
 function moveToGroup(list, name) {
-  if (!name) return setStatus('항목은 워크스페이스 안에만 둘 수 있습니다. 옮길 워크스페이스의 이름을 적어 주세요.');
+  if (!name) return setStatus('옮길 워크스페이스의 이름을 적어 주세요.');
   ensureGroup(name);
   // SSH 방과 탭 묶음은 한 워크스페이스 안의 것이다. 한 워크스페이스의 SSH를 통째로, SSH가 없는 워크스페이스로 옮기면
   // (워크스페이스 이름 바꾸기, SSH 줄을 끌어 옮기기) 방 안의 배치를 그대로 가져간다. 그 밖에는 옮기는 탭을 방에서 떼고,
@@ -2907,7 +2903,7 @@ function moveToGroup(list, name) {
 }
 
 async function askGroup(list, current = '') {
-  const name = await ask('옮길 워크스페이스 이름 (없는 이름이면 새 워크스페이스를 만듭니다)', groupList.length ? `있는 워크스페이스: ${groupList.join(', ')}` : '예: 결제 개편', current);
+  const name = await ask('옮길 워크스페이스 이름 (없으면 새로 만듦)', groupList.length ? `있는 워크스페이스: ${groupList.join(', ')}` : '예: 결제 개편', current);
   if (name) moveToGroup(list, name);
 }
 
@@ -2946,7 +2942,7 @@ async function deleteGroup(group) {
   const members = membersOf(group.name);
   if (members.length) {
     const running = members.filter((s) => isTerm(s) && !s.dormant && !s.exited).length;
-    if (!confirm(`워크스페이스 "${group.name}"에 세션·항목이 ${members.length}개 있습니다${running ? ` (실행 중인 세션 ${running}개)` : ''}.\n모두 닫고 워크스페이스를 삭제할까요?\n\n삭제한 워크스페이스의 기록(항목 목록과 메모·할 일의 글)은 3년 동안 보관합니다.`)) return false;
+    if (!confirm(`워크스페이스 "${group.name}"에 세션·항목이 ${members.length}개 있습니다${running ? ` (실행 중인 세션 ${running}개)` : ''}.\n모두 닫고 워크스페이스를 삭제할까요?\n\n기록은 3년 동안 보관합니다.`)) return false;
   }
   // 닫기 전에 기록을 적어 둔다(닫은 뒤에는 화면이 글과 상태를 내놓지 못한다). 처음 읽기가 끝난 뒤의 내용으로 만든다.
   await Promise.all(members.map((s) => Promise.resolve(s.view?.ready).catch(() => {})));
@@ -2965,7 +2961,7 @@ async function deleteGroup(group) {
     const left = membersOf(group.name).length;
     if (left) {
       if (kept) dropHistory(kept);
-      notice('워크스페이스를 지우지 않았습니다', `워크스페이스 "${group.name}"에 닫지 않은 항목이 ${left}개 남아 있습니다. 그 항목을 닫거나 다른 워크스페이스로 옮긴 뒤에 다시 지우세요.`);
+      notice('워크스페이스를 지우지 않았습니다', `워크스페이스 "${group.name}"에 닫지 않은 항목이 ${left}개 남아 있습니다. 항목을 닫은 뒤 다시 지우세요.`);
       return false;
     }
   }
@@ -2975,9 +2971,9 @@ async function deleteGroup(group) {
   localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
   rooms.delete(group.name);
   render();
-  const where = kept ? ' · 기록은 3년 동안 보관: 도구 → 삭제한 워크스페이스 기록' : '';
+  const where = kept ? ' · 기록: 도구 → 삭제한 워크스페이스 기록' : '';
   setStatus(members.length
-    ? `워크스페이스 "${group.name}"을(를) 지웠습니다 (세션·항목 ${members.length}개를 닫음 · 다시 열기: Ctrl+Shift+R${where}).`
+    ? `워크스페이스 "${group.name}"을(를) 지웠습니다 (다시 열기: Ctrl+Shift+R${where}).`
     : `워크스페이스 "${group.name}"을(를) 지웠습니다${where ? ` (${where.slice(3)})` : ''}.`);
   return true;
 }
@@ -3037,7 +3033,7 @@ async function restoreHistory(record, name) {
   createGroup(name);
   if (fresh && own && !/^[\\/]{2}/.test(own) && await groupFolderExists(own) && groupList.includes(name)) setGroupFolder(name, own);
   const result = await openTemplate({ items: usable }, { group: name, resting: true });
-  if (items.length > usable.length) result.skipped.push(`내용을 보관하지 않은 항목 ${items.length - usable.length}개(이미지 등)는 되살리지 않았습니다`);
+  if (items.length > usable.length) result.skipped.push(`내용을 보관하지 않은 항목 ${items.length - usable.length}개(이미지 등)는 복원하지 않았습니다`);
   return result;
 }
 
@@ -3065,10 +3061,10 @@ function addItems(group) {
     // SSH 세션은 접속할 곳을 고르는 창이 먼저 뜬다. SSH는 워크스페이스마다 하나라서, 이미 있으면 그 SSH의 탭으로 더한다.
     ...config.profiles.map((p) => ({
       label: !isSshProfile(p) ? `+ ${p.label} 세션`
-        : group.logical && sshOf(group.name).length ? `+ ${p.label}: 서버에 더 접속… (이 워크스페이스 SSH의 새 탭으로)` : `+ ${p.label} 세션… (서버에 접속 · 워크스페이스마다 하나)`,
+        : group.logical && sshOf(group.name).length ? `+ ${p.label}: 서버에 접속…` : `+ ${p.label} 세션…`,
       action: () => newSession(p.id, forSession),
     })),
-    ...Object.entries(KINDS).map(([kind, def]) => ({ label: kind === 'code' ? `+ ${def.label}… (볼 폴더를 고름)` : `+ ${def.label}`, action: () => createKind(kind, opts) })),
+    ...Object.entries(KINDS).map(([kind, def]) => ({ label: kind === 'code' ? `+ ${def.label}…` : `+ ${def.label}`, action: () => createKind(kind, opts) })),
   ];
 }
 
@@ -3162,7 +3158,7 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
   // 기록을 되살릴 때는 수를 줄이지 않는다: 빠진 항목은 다시 되살려도 돌아오지 않는다(기록 하나의 항목 수는 앱이 한도를 둔다).
   const items = resting ? all : all.slice(0, MAX_TEMPLATE_ITEMS);
   const skipped = [];
-  if (all.length > items.length) skipped.push(`한 번에 ${MAX_TEMPLATE_ITEMS}개까지만 펼칩니다`);
+  if (all.length > items.length) skipped.push(`한 번에 ${MAX_TEMPLATE_ITEMS}개까지만 만듭니다`);
   const folders = [...new Set(items.map((item) => item.cwd).filter((path) => typeof path === 'string' && path))];
   const exist = cwd ? [] : await invoke('dirs_exist', { paths: folders }).catch(() => folders.map(() => true));
   const missing = new Set(folders.filter((_, index) => exist[index] === false));
@@ -3180,7 +3176,7 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
     const known = term ? config.profiles.some((p) => p.id === item.profile) && (item.profile !== SSH || !!ssh) : !!KINDS[item.kind] && !!saved;
     const title = typeof item.name === 'string' ? item.name : '';
     if (!known) {
-      skipped.push(`${title || item.profile || item.kind}: 이 Cypher에서 펼칠 수 없는 종류입니다`);
+      skipped.push(`${title || item.profile || item.kind}: 이 Cypher에서 만들 수 없는 종류입니다`);
       continue;
     }
     const kept = typeof item.cwd === 'string' && item.cwd && !missing.has(item.cwd);
@@ -3216,18 +3212,18 @@ function groupMenu(group, ev) {
   const items = [];
   items.push(...addItems(group));
   const resting = wakeable(whole.list).length;
-  if (resting) items.push({ label: `쉬는 세션 ${resting}개 모두 재개${whole.list.some((s) => s.ssh && s.dormant) ? ' (SSH는 빼고)' : ''}`, action: () => wakeGroup(whole) });
-  if (all.length) items.push({ label: '이 워크스페이스를 틀로 저장… (같은 구성을 다시 펼칠 수 있게)', action: () => saveTemplate(whole) });
+  if (resting) items.push({ label: `일시 중지된 세션 ${resting}개 모두 재개${whole.list.some((s) => s.ssh && s.dormant) ? ' (SSH 제외)' : ''}`, action: () => wakeGroup(whole) });
+  if (all.length) items.push({ label: '템플릿으로 저장…', action: () => saveTemplate(whole) });
   if (group.logical) {
     // 워크스페이스 폴더: 이 워크스페이스에서 여는 세션이 시작될 폴더. 한 번 정하면 바꿀 수 없어, 정해 둔 워크스페이스에서는 탐색기로 열기만 한다.
     const own = groupFolderOf(group.name);
     items.push(own
-      ? { label: '워크스페이스 폴더 열기 (탐색기)', action: () => openGroupFolder(group.name) }
-      : { label: '워크스페이스 폴더 정하기… (세션이 시작될 폴더 · 한 번 정하면 바꿀 수 없음)', action: () => pickGroupFolder(group.name) });
+      ? { label: '워크스페이스 폴더 열기', action: () => openGroupFolder(group.name) }
+      : { label: '워크스페이스 폴더 정하기…', action: () => pickGroupFolder(group.name) });
     items.push({ label: '워크스페이스 이름 바꾸기', action: () => renameGroup(group) });
     // 순서는 머리를 끌어서도 바꾼다. 메뉴로는 한 칸씩 옮긴다.
     const at = groupList.indexOf(group.name);
-    if (at > 0) items.push({ label: '위로 옮기기 (머리를 끌어도 됩니다)', action: () => nudgeGroup(group.name, -1) });
+    if (at > 0) items.push({ label: '위로 옮기기', action: () => nudgeGroup(group.name, -1) });
     if (at >= 0 && at < groupList.length - 1) items.push({ label: '아래로 옮기기', action: () => nudgeGroup(group.name, 1) });
     items.push({ label: '워크스페이스 삭제', action: () => deleteGroup(whole) }); // 항목이 남아 있으면 물어보고 모두 닫은 뒤 지운다.
   } else {
@@ -3297,7 +3293,7 @@ document.addEventListener('mouseup', (ev) => {
   // SSH 탭은 SSH 창 안에서만 옮긴다: 사이드바(워크스페이스 머리, 다른 줄)에 놓으면 아무 일도 하지 않는다.
   // (탭 하나를 다른 워크스페이스로 보내는 것은 탭 오른쪽 클릭 → "워크스페이스 바꾸기…"로 한다.)
   if (dragged.tab && point?.closest?.('#sidebar')) {
-    setStatus('SSH 탭은 SSH 창 안에서만 옮깁니다. 다른 워크스페이스로 보내려면 탭을 오른쪽 클릭 → "워크스페이스 바꾸기…"를 쓰세요.');
+    setStatus('SSH 탭은 SSH 창 안에서만 옮길 수 있습니다. 다른 워크스페이스로는 탭 오른쪽 클릭 → "워크스페이스 바꾸기…"로 옮기세요.');
     return render();
   }
   // 옮길 것: 사이드바의 SSH 줄을 끌었으면 그 워크스페이스의 SSH 세션 전부(방 통째), 아니면 그 항목 하나.
@@ -3473,7 +3469,7 @@ function render() {
       'group', group.logical && 'logical', folded && 'folded', group.list.some((s) => s.attention || s.waiting) && 'attention',
     ].filter(Boolean).join(' '));
     const ownFolder = group.logical ? groupFolderOf(group.name) : '';
-    head.title = `${group.hint}\n${group.logical ? `워크스페이스 폴더: ${ownFolder ? `${ownFolder} (바꿀 수 없음)` : `정하지 않음 (기본 폴더 ${folder}에서 시작)`}\n` : ''}클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴${folded ? '(세션·항목 더하기 포함)' : ' · +: 세션·항목 더하기'} · 항목을 끌어다 놓기: 이 워크스페이스에 넣기${group.logical ? ' · 이 머리를 끌기: 워크스페이스 순서 바꾸기' : ''}`;
+    head.title = `${group.hint}\n클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴`;
     head.dataset.drop = group.logical ? 'logical' : 'folder';
     head.dataset.name = group.name;
     // 밖에서 끌어다 놓은 것을 이 묶음의 항목으로 만들 때 쓴다(drop.js).
@@ -3493,7 +3489,7 @@ function render() {
         return part ? { done: sum.done + part.done, total: sum.total + part.total } : sum;
       }, { done: 0, total: 0 });
       const progress = make('span', todo.total ? `todo-pill${todo.done === todo.total ? ' full' : ''}` : '', todo.total ? `${todo.done}/${todo.total}` : '');
-      if (todo.total) progress.title = `이 워크스페이스의 할 일: ${todo.total}개 가운데 ${todo.done}개 끝냄`;
+      if (todo.total) progress.title = `이 워크스페이스의 할 일: ${todo.total}개 가운데 ${todo.done}개 완료`;
       head.append(progress);
       // 묶음 안에서 돌고 있는 서브에이전트 수.
       const running = group.list.reduce((sum, s) => sum + s.agents.size, 0);
@@ -3502,12 +3498,12 @@ function render() {
       const resting = wakeable(group.list).length;
       const play = make(resting ? 'button' : 'span', resting ? 'close wake' : '', resting ? '▶' : '');
       if (resting) {
-        play.title = `쉬는 세션 ${resting}개 재개${group.list.some((s) => s.ssh && s.dormant) ? ' (SSH는 SSH 줄을 눌러 접속)' : ''}`;
+        play.title = `일시 중지된 세션 ${resting}개 재개${group.list.some((s) => s.ssh && s.dormant) ? ' (SSH 제외)' : ''}`;
         play.onclick = (ev) => { ev.stopPropagation(); wakeGroup(group); };
       }
       head.append(play);
       const add = make('button', 'close add', '+'); // 세션·항목을 만드는 길이므로 마우스를 올리지 않아도 늘 보인다.
-      add.title = '이 워크스페이스에 세션·항목 더하기';
+      add.title = '이 워크스페이스에 세션·항목 추가';
       add.onclick = (ev) => { ev.stopPropagation(); showMenu(ev, addItems(group)); };
       head.append(add);
       head.append(make('span', 'count', String(sidebarRows(group.list).length)));
@@ -3518,19 +3514,19 @@ function render() {
         // 오른쪽 정렬 말줄임에서 글자 순서가 뒤집히지 않도록 방향 표시 문자를 붙인다.
         const path = make('span', 'path', ownFolder ? '‎' + ownFolder : '폴더를 정하지 않음');
         path.title = ownFolder
-          ? `워크스페이스 "${group.name}"의 폴더: ${ownFolder}\n이 워크스페이스에서 여는 세션은 여기서 시작합니다. 이 폴더는 바꿀 수 없습니다.\n클릭: 탐색기에서 열기`
-          : `워크스페이스 "${group.name}"의 폴더를 정하지 않았습니다. 이 워크스페이스의 세션은 이 워크스페이스에 있는 항목의 폴더나 기본 폴더(${folder})에서 시작합니다.\n클릭·▾: 정하기 (한 번 정하면 바꿀 수 없습니다)`;
+          ? `${ownFolder}\n클릭: 탐색기에서 열기`
+          : '클릭: 폴더 정하기';
         row.onclick = (ev) => ev.stopPropagation(); // 폴더 줄을 눌러도 묶음이 접히지 않게
         if (ownFolder) {
           const open = make('button', '', '폴더');
-          open.title = `탐색기에서 이 폴더 열기: ${ownFolder}`;
+          open.title = '탐색기에서 열기';
           path.onclick = open.onclick = () => openGroupFolder(group.name);
           row.append(path, open);
         } else {
           const recent = make('button', '', '▾');
-          recent.title = '지금 항목의 폴더·최근 폴더에서 골라 이 워크스페이스의 폴더로 정하기 (한 번 정하면 바꿀 수 없습니다)';
+          recent.title = '최근 폴더에서 정하기';
           const pick = make('button', '', '폴더…');
-          pick.title = '이 워크스페이스의 폴더 정하기 (한 번 정하면 바꿀 수 없습니다)';
+          pick.title = '워크스페이스 폴더 정하기';
           path.onclick = recent.onclick = (ev) => groupFolderMenu(ev, group.name);
           pick.onclick = () => pickGroupFolder(group.name);
           row.append(path, recent, pick);
@@ -3559,8 +3555,7 @@ function render() {
   if (filterWaiting && !rows.length) rows.push(make('li', 'group', '대기 중인 세션이 없습니다.'));
   // 워크스페이스가 하나도 없으면 무엇부터 해야 하는지 알려 준다(세션과 항목은 워크스페이스 안에서만 만든다).
   if (!filterWaiting && !rows.length) {
-    const hint = make('li', 'group new', '워크스페이스가 없습니다 — 여기를 누르거나 위의 [+ 워크스페이스]로 워크스페이스를 만드세요');
-    hint.title = '세션과 항목은 워크스페이스 안에서만 만들 수 있습니다';
+    const hint = make('li', 'group new', '워크스페이스가 없습니다 — 눌러서 만들기');
     hint.onclick = () => newGroup();
     rows.push(hint);
   }
@@ -3592,16 +3587,16 @@ function render() {
     if (!s.headInfo) {
       // 나눠 볼 때만 쓰는 단추(한 창만 볼 때는 숨긴다)
       const only = make('button', 'pane-button split-only', '이 창만');
-      only.title = '이 창만 보기 (제목 줄 두 번 누르기)';
+      only.title = '이 창만 보기 (제목 줄 더블클릭)';
       only.onclick = (ev) => { ev.stopPropagation(); showOnly(s); };
       const hide = make('button', 'pane-button split-only', '숨기기');
-      hide.title = '이 창 숨기기 (세션은 계속 실행)';
+      hide.title = '이 창 숨기기';
       hide.onclick = (ev) => { ev.stopPropagation(); toggleShown(s); };
       s.headInfo = make('span', 'pane-info');
       s.head.replaceChildren(s.headInfo, only, hide);
       if (s.ssh) {
-        only.title = '이 창만 보기: SSH의 다른 창은 이 창의 탭으로 모으고 나머지 항목은 숨깁니다 (제목 줄 두 번 누르기)';
-        hide.title = '이 창 접기: 탭들은 옆 창의 탭 줄로 갑니다. SSH에 창이 하나뿐이면 SSH를 화면에서 숨깁니다 (세션은 계속 실행)';
+        only.title = '이 창만 보기 (제목 줄 더블클릭)';
+        hide.title = '이 창 접기';
         // SSH 세션은 한 창만 볼 때도 제목 줄을 보이고, 거기에 출력 기록·동시 입력 단추를 눈에 띄게 둔다.
         s.pane.classList.add('ssh');
         // 맨 왼쪽의 탭 줄: 이 창 자리의 SSH 탭들(계정@서버 ×). 탭이 넘치면 가로로 밀린다(휠로도 민다).
@@ -3627,9 +3622,9 @@ function render() {
         s.fontLabel = fontButton('', '', () => setSshFont(0));
         s.fontLabel.className = 'pane-font-size';
         fontBox.append(
-          fontButton('가−', 'SSH 글자 작게 (Ctrl+휠 아래로) · SSH 세션에만 적용', () => setSshFont(sshFontNow() - 1)),
+          fontButton('가−', 'SSH 글자 작게 (Ctrl+휠)', () => setSshFont(sshFontNow() - 1)),
           s.fontLabel,
-          fontButton('가+', 'SSH 글자 크게 (Ctrl+휠 위로) · SSH 세션에만 적용', () => setSshFont(sshFontNow() + 1)),
+          fontButton('가+', 'SSH 글자 크게 (Ctrl+휠)', () => setSshFont(sshFontNow() + 1)),
         );
         // 단추를 눌러도 입력 초점이 터미널에서 떠나지 않게 한다(누른 뒤 바로 이어서 칠 수 있게).
         fontBox.addEventListener('mousedown', (ev) => ev.preventDefault());
@@ -3760,14 +3755,13 @@ function showOnly(s) {
 /** 사이드바의 빈 곳을 오른쪽 클릭했을 때의 메뉴: 새 워크스페이스, 보기 방식. 세션과 항목은 워크스페이스 머리의 +(또는 워크스페이스 오른쪽 클릭)로 만든다. */
 function sidebarMenu(ev) {
   const items = [
-    { caption: '세션과 항목은 워크스페이스 안에서만 만듭니다 (워크스페이스 머리의 +)' },
     { label: '새 워크스페이스 만들기…', action: () => newGroup() },
   ];
   items.push({ label: '빠른 이동·명령 찾기…  (Ctrl+Shift+K)', action: showPalette });
   if (closedCount()) items.push({ label: '닫은 항목 다시 열기…  (Ctrl+Shift+R)', action: showClosed });
-  items.push({ label: '삭제한 워크스페이스 기록…  (3년 보관)', action: showHistory });
+  items.push({ label: '삭제한 워크스페이스 기록…', action: showHistory });
   if (visible.length > 1) {
-    items.push({ label: '분할 풀기 (지금 창만 보기)', action: () => active && showOnly(active) });
+    items.push({ label: '분할 해제', action: () => active && showOnly(active) });
   }
   items.push({
     label: filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기',
@@ -3798,7 +3792,7 @@ function paletteEntries() {
     // 재개되지 않게 한다. 쉬는 세션은 설명에 "쉬는 중"으로 보이고, 골라서 Enter를 누르면 재개한다.
     .sort((a, b) => !!a.dormant - !!b.dormant || (a === active) - (b === active) || (b.usedAt || 0) - (a.usedAt || 0))
     .map((s) => {
-      const state = !isTerm(s) ? '' : s.exited ? '종료됨' : s.dormant ? (s.ssh ? '쉬는 중 · 고르면 접속' : '쉬는 중 · 고르면 재개')
+      const state = !isTerm(s) ? '' : s.exited ? '종료됨' : s.dormant ? (s.ssh ? '일시 중지 · 선택하면 접속' : '일시 중지 · 선택하면 재개')
         : WAITING_TEXT[s.waiting] || (s.busy || s.workStart ? '작업 중' : '');
       return {
         icon: isTerm(s) ? '›' : KINDS[s.kind].icon,
@@ -3813,38 +3807,38 @@ function paletteEntries() {
   const command = (title, action, note = '명령') => ({ icon: '⌘', title, note, action });
   // 새로 만드는 것은 지금 보고 있는 항목의 워크스페이스에 들어간다(워크스페이스가 하나뿐이면 그 워크스페이스). 어느 워크스페이스인지 설명에 적는다.
   const into = viewedGroup() || (groupList.length === 1 ? groupList[0] : '');
-  const where = into ? `명령 · 워크스페이스 "${into}"에 만듦` : `명령 · ${groupList.length ? '워크스페이스의 항목을 보고 있을 때만(또는 워크스페이스 머리의 +)' : '먼저 워크스페이스를 만들어야 함'}`;
+  const where = into ? `명령 · 워크스페이스 "${into}"에 만듦` : `명령 · ${groupList.length ? '워크스페이스 항목을 볼 때만' : '워크스페이스가 필요함'}`;
   const commands = [
     ...config.profiles.map((p) => command(`새 ${p.label} 세션`, () => newSession(p.id), into ? `${where} · 폴더: ${groupFolderOf(into) || folder}` : where)),
     ...(offersWorktree() ? [command('새 워크트리 세션…', () => newWorktree('replace'), where)] : []),
     ...Object.entries(KINDS).map(([kind, def]) => command(`새 ${def.label}`, () => createKind(kind), where)),
     command('새 워크스페이스 만들기…', newGroup),
-    command('닫은 항목 다시 열기…', showClosed, '명령 · Ctrl+Shift+R: 가장 나중에 닫은 것'),
-    command('삭제한 워크스페이스 기록…', showHistory, '명령 · 3년 보관 · 메모·할 일의 글 보기 · 워크스페이스로 되살리기'),
+    command('닫은 항목 다시 열기…', showClosed, '명령 · Ctrl+Shift+R'),
+    command('삭제한 워크스페이스 기록…', showHistory, '명령 · 3년 보관'),
     command('알림 기록', showNotices, `명령 · Ctrl+Shift+A${unreadCount() ? ` · 새 알림 ${unreadCount()}개` : ''}`),
-    command('타이머·알람 맞추기…', showTimers, `명령 · 24시간 이내${nextTimer() ? ` · 다음 알림까지 ${nextTimer().left}` : ''}`),
-    command('워크스페이스 틀: 저장해 둔 구성 펼치기…', showTemplates),
-    ...(currentGroup() ? [command('지금 워크스페이스를 틀로 저장…', () => saveTemplate(currentGroup()), `명령 · ${currentGroup().name}`)] : []),
+    command('타이머·알람 맞추기…', showTimers, `명령${nextTimer() ? ` · 다음 알림까지 ${nextTimer().left}` : ''}`),
+    command('워크스페이스 템플릿…', showTemplates),
+    ...(currentGroup() ? [command('지금 워크스페이스를 템플릿으로 저장…', () => saveTemplate(currentGroup()), `명령 · ${currentGroup().name}`)] : []),
     command('다음 대기 세션으로', nextWaiting, '명령 · Ctrl+Shift+N'),
     command(filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기', () => { filterWaiting = !filterWaiting; render(); }),
-    command('변경 내용 옆 창 열기/닫기', () => toggleDiff(), '명령 · Ctrl+Shift+G'),
+    command('변경 내용 패널 열기/닫기', () => toggleDiff(), '명령 · Ctrl+Shift+G'),
     command('화면에서 찾기', openSearch, '명령 · Ctrl+Shift+F'),
-    command('자주 쓰는 지시', showSnippets, '명령 · Ctrl+Shift+P'),
+    command('자주 쓰는 프롬프트', showSnippets, '명령 · Ctrl+Shift+P'),
     command(broadcast ? '동시 입력 끄기' : '동시 입력 켜기', () => setBroadcast(!broadcast), '명령 · Ctrl+Shift+B'),
-    command(broadcast === SSH ? 'SSH 동시 입력 끄기' : 'SSH 동시 입력 켜기', () => setBroadcast(broadcast === SSH ? false : SSH), '명령 · 나란히 보이는 SSH 세션끼리만 함께 입력'),
-    ...(active?.ssh ? [command(`이 SSH 연결 복제 (${specLabel(active.ssh)})`, () => cloneSsh(active), '명령 · 바로 옆 탭으로 · 다시 인증하지 않음')] : []),
+    command(broadcast === SSH ? 'SSH 동시 입력 끄기' : 'SSH 동시 입력 켜기', () => setBroadcast(broadcast === SSH ? false : SSH), '명령 · 보이는 SSH 세션끼리'),
+    ...(active?.ssh ? [command(`이 SSH 연결 복제 (${specLabel(active.ssh)})`, () => cloneSsh(active), '명령')] : []),
     ...(isTerm(active) && (active.logPath || (!runsClaude(active) && !active.exited && !active.dormant))
-      ? [command(active.logPath ? '출력 기록 끄기' : '출력을 파일로 기록…', () => toggleLog(active), active.logPath ? `명령 · 기록 중: ${active.logPath}` : '명령 · 이 세션의 출력을 끌 때까지 파일에 적음')]
+      ? [command(active.logPath ? '출력 기록 끄기' : '출력을 파일로 기록…', () => toggleLog(active), active.logPath ? `명령 · 기록 중: ${active.logPath}` : '명령')]
       : []),
     command('프롬프트 편집기로 가기', focusComposer, '명령 · Ctrl+Shift+E'),
-    ...(visible.length > 1 && active ? [command('분할 풀기 (지금 창만 보기)', () => showOnly(active))] : []),
-    command('기억 내보내기·가져오기', () => showMemory()),
+    ...(visible.length > 1 && active ? [command('분할 해제', () => showOnly(active))] : []),
+    command('Claude 메모리 내보내기·가져오기', () => showMemory()),
     command('모양: 테마·글꼴·글자 크기', showLook, '설정'),
-    command(`끌어서 고른 글 바로 복사 ${copyOnSelect ? '끄기' : '켜기'}`, () => setCopyOnSelect(!copyOnSelect), `설정 · 지금: ${copyOnSelect ? '켬' : '끔'} · 터미널(Claude·셸·SSH)`),
+    command(`드래그로 선택한 텍스트 바로 복사 ${copyOnSelect ? '끄기' : '켜기'}`, () => setCopyOnSelect(!copyOnSelect), `설정 · 지금: ${copyOnSelect ? '켬' : '끔'}`),
     ...(active?.ssh ? [
-      command('SSH 글자 크게', () => setSshFont(sshFontNow() + 1), `명령 · 지금 ${sshFontNow()} · SSH 세션에만 적용 · Ctrl+휠`),
-      command('SSH 글자 작게', () => setSshFont(sshFontNow() - 1), `명령 · 지금 ${sshFontNow()} · SSH 세션에만 적용 · Ctrl+휠`),
-      command('SSH 글자 크기를 기본으로', () => setSshFont(0), '명령 · 앱의 터미널 글자 크기(설정 → 모양)를 따름'),
+      command('SSH 글자 크게', () => setSshFont(sshFontNow() + 1), `명령 · 지금 ${sshFontNow()} · Ctrl+휠`),
+      command('SSH 글자 작게', () => setSshFont(sshFontNow() - 1), `명령 · 지금 ${sshFontNow()} · Ctrl+휠`),
+      command('SSH 글자 크기를 기본으로', () => setSshFont(0), '명령'),
     ] : []),
     command('브라우저 시작 페이지 정하기…', askHomePage, `설정 · 지금: ${homePage || '빈 화면'}`),
     command('Claude 실행 명령 정하기…', askClaudeCommand, `설정 · 지금: ${claudeCommand || '기본값(claude)'}`),
@@ -3852,11 +3846,11 @@ function paletteEntries() {
     command('Claude 공통 설정 열기 (settings.json)', () => runMenu('claude-settings'), '설정'),
     command('Claude 공통 지침 열기 (CLAUDE.md)', () => runMenu('claude-memory'), '설정'),
     command('단축키 보기', showHelp, '도움말 · F1'),
-    command('Cypher 업데이트…', showUpdate, '도움말 · 단추를 눌렀을 때만 확인'),
+    command('Cypher 업데이트…', showUpdate, '도움말'),
     command('Cypher 정보', showAbout, '도움말 · 버전·GitHub 주소'),
     ...(viewedGroup() ? [groupFolderOf(viewedGroup())
-      ? command(`워크스페이스 "${viewedGroup()}"의 폴더 열기 (탐색기)`, () => openGroupFolder(viewedGroup()), `폴더 · ${groupFolderOf(viewedGroup())}`)
-      : command(`워크스페이스 "${viewedGroup()}"의 폴더 정하기…`, () => pickGroupFolder(viewedGroup()), '폴더 · 지금: 정하지 않음 · 한 번 정하면 바꿀 수 없음')] : []),
+      ? command(`워크스페이스 "${viewedGroup()}"의 폴더 열기`, () => openGroupFolder(viewedGroup()), `폴더 · ${groupFolderOf(viewedGroup())}`)
+      : command(`워크스페이스 "${viewedGroup()}"의 폴더 정하기…`, () => pickGroupFolder(viewedGroup()), '폴더 · 정하지 않음')] : []),
   ];
   // 쉬는 SSH 세션은 명령보다도 뒤에 둔다: 아무것도 치지 않았을 때의 첫 줄(열자마자 Enter)이 되면 본 적 없는 서버에 접속한다.
   // 이름을 쳐서 찾거나 아래로 내려 고르면 접속한다(접속은 사용자가 고른 것만).
@@ -3943,7 +3937,7 @@ async function startLog(s, given = null) {
   try {
     s.logPath = await invoke('session_log_start', { id: s.id, path, label: label(s) });
     try { localStorage.setItem('cypher.logDir', path.replace(/[\\/][^\\/]*$/, '')); } catch { /* 저장 공간 문제는 무시 */ }
-    setStatus(`출력을 기록합니다: ${s.logPath} (끌 때: ${s.ssh ? '창 위쪽의 [■ 기록 중 · 끄기]나 ' : ''}세션을 오른쪽 클릭 → 출력 기록 끄기)`);
+    setStatus(`출력을 기록합니다: ${s.logPath}`);
   } catch (err) {
     setStatus(String(err));
   }
@@ -3955,7 +3949,7 @@ async function stopLog(s) {
   const path = s.id != null ? await invoke('session_log_stop', { id: s.id }).catch(() => null) : null;
   s.lastLog = path || s.logPath;
   s.logPath = '';
-  setStatus(`출력 기록을 마쳤습니다: ${s.lastLog} (오른쪽 클릭 → 기록 파일을 문서 항목으로 보기)`);
+  setStatus(`출력 기록을 마쳤습니다: ${s.lastLog}`);
   render();
 }
 
@@ -3988,36 +3982,36 @@ function sessionMenu(s, ev) {
   showMenu(ev, [
     ...(s.ssh ? [{ caption: sshTabCaption(s) }] : []),
     { label: s.name ? `별칭 바꾸기… (지금: ${s.name})` : '별칭 붙이기…', action: () => rename(s) },
-    ...(s.name ? [{ label: '별칭 지우기 (원래 이름으로)', action: () => { s.name = ''; render(); saveState(); } }] : []),
+    ...(s.name ? [{ label: '별칭 지우기', action: () => { s.name = ''; render(); saveState(); } }] : []),
     { colors: COLORS, action: (color) => { s.color = color; render(); saveState(); } },
-    { caption: s.mark ? `북마크 ${s.mark} · Ctrl+${s.mark}로 바로 가기 (같은 숫자를 다시 누르면 풂)` : '북마크: 숫자를 고르면 Ctrl+숫자로 바로 갑니다' },
+    { caption: s.mark ? `북마크 ${s.mark} (Ctrl+${s.mark})` : '북마크 (Ctrl+숫자로 이동)' },
     { icons: MARKS.map((digit) => ({ node: make('b', '', digit), title: markTitle(s, digit), on: s.mark === digit, action: () => setMark(s, digit) })) },
-    { label: s.group ? `워크스페이스 바꾸기… (지금: ${s.group}${s.ssh ? ' · 옮겨 간 워크스페이스의 SSH 탭이 됩니다' : ''})` : '워크스페이스 지정…', action: () => askGroup([s], s.group) },
+    { label: s.group ? `워크스페이스 바꾸기… (지금: ${s.group})` : '워크스페이스 지정…', action: () => askGroup([s], s.group) },
     ...(s.ssh ? [
       // SSH 창: 방 안의 다른 창은 이 창의 탭으로 모으고, 다른 항목은 화면에서 숨긴다.
-      ...(visible.length > 1 || !visible.includes(s) ? [{ label: panes > 1 ? '이 창만 보기 (SSH의 다른 창은 이 창의 탭으로, 나머지는 숨기기)' : '이것만 보기 (나머지는 화면에서 숨기기)', action: () => showOnly(s) }] : []),
-      ...(visible.includes(s) ? [{ label: panes > 1 ? '이 창 접기 (탭들은 옆 창의 탭 줄로)' : 'SSH를 화면에서 숨기기', action: () => toggleShown(s) }] : []),
+      ...(visible.length > 1 || !visible.includes(s) ? [{ label: panes > 1 ? '이 창만 보기' : '이것만 보기', action: () => showOnly(s) }] : []),
+      ...(visible.includes(s) ? [{ label: panes > 1 ? '이 창 접기' : '화면에서 숨기기', action: () => toggleShown(s) }] : []),
     ] : [
-      ...(visible.length > 1 || !visible.includes(s) ? [{ label: '이것만 보기 (나머지는 화면에서 숨기기)', action: () => showOnly(s) }] : []),
+      ...(visible.length > 1 || !visible.includes(s) ? [{ label: '이것만 보기', action: () => showOnly(s) }] : []),
       // 화면에 올리는 것은 누르기(지금 창 자리), 나란히 놓는 것은 끌어다 놓기로만 한다.
       ...(visible.includes(s) ? [{ label: '화면에서 숨기기', action: () => toggleShown(s) }] : []),
     ]),
     ...(term ? [
       ...(s.dormant ? [{ label: resumeOf(s) ? '재개 (대화 이어 가기)' : '재개', action: () => activate(s) }] : []),
       ...(s.exited ? [{
-        label: resumeOf(s) ? '다시 시작 (대화 이어 가기)' : s.ssh ? '다시 접속' : '다시 시작 (같은 폴더에서)',
+        label: resumeOf(s) ? '다시 시작 (대화 이어 가기)' : s.ssh ? '다시 접속' : '다시 시작',
         action: () => restartSession(s),
       }] : []),
       ...(s.ssh ? [
-        { label: `세션 복제 (바로 옆 탭으로 · ${specLabel(s.ssh)})`, action: () => cloneSsh(s) },
+        { label: `세션 복제 (${specLabel(s.ssh)})`, action: () => cloneSsh(s) },
         // 쉬는 탭에서 고른 것이면 그 탭을 고르지 않는다(고르면 그 탭도 접속을 시작한다). 새 탭은 그 탭 바로 옆에 놓는다.
-        { label: '다른 서버에 접속… (이 창의 새 탭으로)', action: () => { if (!s.dormant) activate(s); showSsh({ ...besideOf(s), cwd: s.startCwd, show: 'replace', tabOf: s }); } },
+        { label: '다른 서버에 접속…', action: () => { if (!s.dormant) activate(s); showSsh({ ...besideOf(s), cwd: s.startCwd, show: 'replace', tabOf: s }); } },
         ...(savedHosts().some((host) => host.target === s.ssh.target && (host.port || 0) === (s.ssh.port || 0)) ? [] : [{
-          label: '이 서버를 저장해 두기 (접속 창에서 한 번에 접속)',
+          label: '이 서버 저장',
           action: () => { if (saveHost({ ...s.ssh, name: s.ssh.name || s.name })) setStatus(`SSH 서버를 저장했습니다: ${specLabel(s.ssh)}`); },
         }]),
         ...(visible.includes(s) && visible.filter((v) => v.ssh).length > 1 ? [{
-          label: broadcast === SSH ? 'SSH 동시 입력 끄기' : 'SSH 동시 입력 켜기 (나란히 보이는 SSH 세션에 함께 입력)',
+          label: broadcast === SSH ? 'SSH 동시 입력 끄기' : 'SSH 동시 입력 켜기',
           action: () => setBroadcast(broadcast === SSH ? false : SSH),
         }] : []),
       ] : [{
@@ -4025,20 +4019,19 @@ function sessionMenu(s, ev) {
         action: () => newSession(s.profile.id, { ...besideOf(s), show: 'replace' }),
       }]),
       { label: '변경 내용 보기', action: () => { activate(s); toggleDiff(true); } },
-      ...(s.exited || s.dormant ? [] : [{ label: '화면 다시 맞추기 (글자가 어긋나 보일 때)', action: () => realign(s) }]),
-      { label: '출력 저장… (지금까지 화면에 남은 것)', action: () => exportText(s) },
+      ...(s.exited || s.dormant ? [] : [{ label: '화면 다시 맞추기', action: () => realign(s) }]),
+      { label: '출력 저장…', action: () => exportText(s) },
       // 기록 중이면 Claude 세션이 됐어도(셸에서 claude를 띄움) 끌 수 있어야 한다. 새로 켜는 것은 Claude 세션이 아닐 때만.
       ...(s.logPath
         ? [{ label: `출력 기록 끄기 (${baseName(s.logPath)})`, action: () => stopLog(s) }]
-        : runsClaude(s) ? [] : [{ label: '출력을 파일로 기록… (파일을 고르면 그 뒤의 출력을 끌 때까지 적음)', action: () => startLog(s), disabled: s.exited || s.dormant }]),
-      ...(s.logPath || s.lastLog ? [{ label: `기록 파일을 문서 항목으로 보기 (${baseName(s.logPath || s.lastLog)})`, action: () => showLog(s) }] : []),
-      { label: '기억 내보내기·가져오기', action: () => showMemory(s) },
+        : runsClaude(s) ? [] : [{ label: '출력을 파일로 기록…', action: () => startLog(s), disabled: s.exited || s.dormant }]),
+      ...(s.logPath || s.lastLog ? [{ label: `기록 파일 보기 (${baseName(s.logPath || s.lastLog)})`, action: () => showLog(s) }] : []),
+      { label: 'Claude 메모리 내보내기·가져오기', action: () => showMemory(s) },
     ] : []),
     { label: '폴더를 탐색기에서 열기', action: () => openFolder(s) },
     { label: '폴더 경로 복사', action: () => invoke('clipboard_write', { text: s.cwd }).then(() => setStatus(`복사했습니다: ${s.cwd}`)).catch((err) => setStatus(String(err))) },
     // SSH 탭은 닫기 전에 묻는다(탭의 ×와 같다).
     { label: s.ssh ? '세션 닫기…' : term ? '세션 닫기' : `${KINDS[s.kind].label} 닫기`, action: () => (s.ssh ? askCloseTab(s) : closeSession(s)) },
-    ...(s.ssh ? [{ caption: '나란히 보려면 탭을 SSH 창의 가장자리로 끌어다 놓으세요 (탭은 SSH 창 안에서만 옮깁니다)' }] : []),
   ]);
 }
 
@@ -4104,7 +4097,7 @@ async function untilReady(s) {
 async function handoffSite(item, target) {
   if (!sessions.has(item.key)) return;
   // 같은 워크스페이스 안에서만 넘길 수 있다. 워크스페이스가 없는 사이트 항목은 어느 세션도 조작할 수 없다.
-  if (!item.group) return notice('브라우저', `"${label(item)}"은(는) 워크스페이스에 속해 있지 않아 Claude 세션에 넘길 수 없습니다. 먼저 워크스페이스에 넣으세요(사이드바에서 오른쪽 클릭 → 워크스페이스 지정).`);
+  if (!item.group) return notice('브라우저', `"${label(item)}"은(는) 워크스페이스에 없어 넘길 수 없습니다. 먼저 워크스페이스에 넣으세요.`);
   if (target && !(aliveClaude(target) && canControl(target, item))) {
     return notice('브라우저', `"${label(target)}"은(는) 이 브라우저와 같은 워크스페이스의 Claude 세션이 아니라 넘길 수 없습니다.`);
   }
@@ -4343,7 +4336,7 @@ async function showFile(s, { path, title }, kind, noun) {
     // 워크스페이스 없는 묶음에 이미 있는 항목은 건드리지 않는다(파일이 바뀌면 그 화면이 스스로 다시 그린다).
     return `이 파일을 보여 주는 ${noun} 항목 #${doc.key} "${label(doc)}"이 이미 있습니다. ${LATER_NEEDS_GROUP}`;
   }
-  announce(doc, s, fresh ? `${noun}를 놓았습니다` : `${noun}를 새로 읽었습니다`);
+  announce(doc, s, fresh ? `${noun}를 추가했습니다` : `${noun}를 새로 읽었습니다`);
   return fresh
     ? `${noun} 항목 #${doc.key} "${label(doc)}"을 놓았습니다(${placedIn(s)}). 파일이 바뀌면 화면이 스스로 다시 그립니다.`
     : `이 파일을 보여 주는 ${noun} 항목 #${doc.key} "${label(doc)}"이 이미 있어 새로 읽었습니다.`;
@@ -4363,7 +4356,7 @@ async function todoWrite(s, { item, title, text, replace }) {
     if (replace) target.view.setText(text); else target.view.append(text);
     if (name) target.name = name;
     saveState();
-    announce(target, s, replace ? '할 일을 바꿨습니다' : '할 일을 더했습니다');
+    announce(target, s, replace ? '할 일을 바꿨습니다' : '할 일을 추가했습니다');
     return `할 일 #${target.key} "${label(target)}"${replace ? '의 내용을 바꿨습니다' : '의 끝에 덧붙였습니다'}. ${listing(target)}`;
   }
   const made = await newItem('todo', { ...besideOf(s), saved: { text }, name, show: 'hidden' });
@@ -4575,7 +4568,7 @@ async function sweepPlaced(s) {
   }
   s.autoPlaced = alive();
   if (!removed.length || !sessions.has(s.key)) return;
-  const body = `만든 뒤에 지워진 파일의 항목 ${removed.length}개를 사이드바에서 걷었습니다: ${removed.slice(0, 5).join(', ')}${removed.length > 5 ? ' …' : ''}`;
+  const body = `만든 뒤에 지워진 파일의 항목 ${removed.length}개를 사이드바에서 뺐습니다: ${removed.slice(0, 5).join(', ')}${removed.length > 5 ? ' …' : ''}`;
   logNotice(s, 'item', label(s), body, false);
   setStatus(body);
 }
@@ -4603,7 +4596,7 @@ async function placeHeldNow(s, held) {
       if (item && ['reader', 'table', 'site'].includes(item.kind)) (s.autoPlaced ??= []).push({ item, path });
       if (item && sessions.has(s.key)) announce(item, s, '파일을 만들었습니다');
     } catch (err) {
-      setStatus(`만든 파일을 사이드바에 놓지 못했습니다(${baseName(path)}): ${err}`);
+      setStatus(`만든 파일을 사이드바에 추가하지 못했습니다(${baseName(path)}): ${err}`);
     }
   }
 }
@@ -4624,7 +4617,7 @@ function shouldPlace(s, path, kind, batch) {
   if (batch.placed >= MAX_PLACED) {
     batch.unplaced += 1;
     if (batch.unplaced === 1) {
-      const body = `이 요청에서 만든 파일이 많아 ${MAX_PLACED}개까지만 사이드바에 놓았습니다.`;
+      const body = `이 요청에서 만든 파일이 많아 ${MAX_PLACED}개까지만 사이드바에 추가했습니다.`;
       logNotice(s, 'item', label(s), body);
       if (config.notify.in_app) toast(s, label(s), body);
     }
@@ -4723,13 +4716,13 @@ function homeAddress(text) {
 
 /** 설정 → "브라우저 시작 페이지…": 새 사이트 항목과 "chrome" 엔진의 브라우저가 처음 여는 주소를 정한다. */
 async function askHomePage() {
-  const given = await ask('브라우저 시작 페이지 (새 사이트 항목이 처음 여는 주소 · 비우면 빈 화면)', '예: https://www.google.com', homePage);
+  const given = await ask('브라우저 시작 페이지 (비우면 빈 화면)', '예: https://www.google.com', homePage);
   if (given == null) return;
   const address = homeAddress(given);
-  if (address == null) return notice('브라우저 시작 페이지', `주소가 아닙니다: ${given} (예: https://www.google.com). 바꾸지 않았습니다.`);
+  if (address == null) return notice('브라우저 시작 페이지', `주소가 아닙니다: ${given} (예: https://www.google.com)`);
   homePage = address;
   try { localStorage.setItem('cypher.home', homePage); } catch { /* 저장 공간 문제는 무시 */ }
-  setStatus(homePage ? `브라우저 시작 페이지: ${homePage} — 이제부터 만드는 사이트 항목이 이 주소로 열립니다.` : '브라우저 시작 페이지를 비웠습니다. 새 사이트 항목은 빈 화면으로 열립니다.');
+  setStatus(homePage ? `브라우저 시작 페이지: ${homePage}` : '브라우저 시작 페이지를 비웠습니다.');
 }
 
 /**
@@ -4739,7 +4732,7 @@ async function askHomePage() {
  * 실행해 본다. 경로의 `%USERPROFILE%`·`~`를 풀고, 빈칸이 든 경로를 따옴표 없이 적어도 실제 파일까지를 프로그램으로 본다(cypher-pty, profile.rs).
  */
 async function askClaudeCommand() {
-  const given = await ask('Claude 실행 명령 ("+ Claude"로 여는 세션을 이 명령으로 띄웁니다 · 비우면 기본값 claude)', '예: claude --dangerously-skip-permissions', claudeCommand);
+  const given = await ask('Claude 실행 명령 (비우면 claude)', '예: claude --dangerously-skip-permissions', claudeCommand);
   if (given != null) setClaudeCommand(given);
 }
 
@@ -4751,8 +4744,8 @@ function setClaudeCommand(given) {
   claudeCommand = command;
   try { localStorage.setItem('cypher.claudeCommand', claudeCommand); } catch { /* 저장 공간 문제는 무시 */ }
   setStatus(claudeCommand
-    ? `Claude 실행 명령: ${claudeCommand} — 이제부터 여는 Claude 세션에 적용됩니다(열려 있는 세션은 그대로). 프로그램·배치 파일(.cmd)·PowerShell 스크립트(.ps1)와 PowerShell 프로필의 별칭·함수를 쓸 수 있습니다.`
-    : 'Claude 실행 명령을 비웠습니다. 기본 명령(claude)으로 띄웁니다.');
+    ? `Claude 실행 명령: ${claudeCommand} (새 세션부터 적용)`
+    : 'Claude 실행 명령을 비웠습니다(기본값 claude).');
   return true;
 }
 
@@ -4764,8 +4757,8 @@ async function openChrome() {
     // 처음 띄울 때만 시작 페이지로 연다(이미 떠 있는 브라우저는 보던 페이지를 그대로 둔다).
     const open = await invoke('browser_where', { profile }).catch(() => null);
     await invoke('browser_open', { url: open ? null : (homePage || null), profile });
-    setStatus(group ? `워크스페이스 "${group}"의 Chrome을 열었습니다. 이 워크스페이스의 Claude 세션만 조작할 수 있습니다.`
-      : '워크스페이스 없는 Chrome을 열었습니다. Claude 세션에 맡기려면 워크스페이스에 든 항목을 보고 있을 때 여세요.');
+    setStatus(group ? `워크스페이스 "${group}"의 Chrome을 열었습니다.`
+      : '워크스페이스 없이 Chrome을 열었습니다(Claude가 조작할 수 없음).');
   } catch (err) {
     notice('브라우저를 열지 못했습니다', String(err));
   }
@@ -4775,7 +4768,7 @@ async function openChrome() {
 async function handoffChrome(fresh) {
   // 넘기는 것은 지금 보고 있는 항목의 워크스페이스가 쓰는 Chrome이고, 넘겨받는 것은 그 워크스페이스의 Claude 세션이다.
   const from = viewing();
-  if (!from?.group) return notice('브라우저', 'Chrome은 워크스페이스마다 따로 뜨고 그 워크스페이스의 Claude 세션만 조작합니다. 워크스페이스에 든 항목을 보고 있을 때 넘기세요.');
+  if (!from?.group) return notice('브라우저', '워크스페이스의 항목을 보고 있을 때 넘기세요.');
   // 프로필이 아직 없는 워크스페이스는 Chrome을 띄운 적이 없다.
   const profile = profileOf(from);
   const url = profile ? await invoke('browser_where', { profile }).catch(() => null) : null;
@@ -5067,7 +5060,7 @@ async function pasteImageInComposer(forceFile) {
     if (clip.kind !== 'image') return asText();
     if (runsClaude(s) && !forceFile && !s.exited) {
       send(s, '\x1bv');
-      setStatus('그림을 세션 입력창에 붙였습니다. 편집기에 쓴 글은 [프롬프트]를 누르면 그 뒤에 들어갑니다. (Ctrl+Shift+V: 파일 경로로 넣기)');
+      setStatus('이미지를 세션 입력창에 붙였습니다. (Ctrl+Shift+V: 파일 경로로 넣기)');
     } else {
       asText();
     }
@@ -5090,10 +5083,10 @@ function syncComposer() {
   $('composer').hidden = !target;
   $('composer-send').disabled = !!target?.exited;
   $('composer-send').title = target?.exited
-    ? '종료된 세션 · 쓰던 글은 복사해 다른 세션에 쓸 수 있음'
+    ? '종료된 세션'
     : '세션 입력창에 넣기 (Ctrl+Enter)';
   if (target) {
-    $text.placeholder = `"${label(target)}"에 보낼 긴 프롬프트를 여기에 씁니다. [프롬프트] 또는 Ctrl+Enter를 누르면 세션 입력창에 들어갑니다. (Ctrl+Shift+E: 여기로 오기)`;
+    $text.placeholder = `"${label(target)}"에 보낼 프롬프트 (Ctrl+Enter: 넣기)`;
   }
 }
 
@@ -5141,15 +5134,15 @@ function recallPrompt(step) {
   if (promptAt === -1) promptDraft = $('composer-text').value;
   promptAt = next;
   setComposerText(next === -1 ? promptDraft : promptLog[promptLog.length - 1 - next]);
-  setStatus(next === -1 ? '쓰던 글로 돌아왔습니다.' : `보낸 프롬프트 ${next + 1}/${promptLog.length} (Alt+↑: 더 예전 것 · Alt+↓: 더 최근 것)`);
+  setStatus(next === -1 ? '쓰던 글로 돌아왔습니다.' : `보낸 프롬프트 ${next + 1}/${promptLog.length}`);
 }
 
 /** [기록] 단추: 최근에 보낸 프롬프트를 골라 편집기에 넣는다. */
 function promptMenu(ev) {
-  if (!promptLog.length) return setStatus('보낸 프롬프트 기록이 없습니다. 편집기에서 보낸 글이 여기에 쌓입니다.');
+  if (!promptLog.length) return setStatus('보낸 프롬프트 기록이 없습니다.');
   const brief = (text) => { const line = text.trim().split('\n')[0]; return line.length > 60 ? `${line.slice(0, 60)}…` : line; };
   showMenu(ev, [
-    { caption: '최근에 보낸 프롬프트 (누르면 편집기에 넣습니다 · Alt+↑/↓로도 넘깁니다)' },
+    { caption: '최근에 보낸 프롬프트 (Alt+↑/↓)' },
     ...promptLog.slice(-15).reverse().map((text) => ({ label: brief(text) + (text.includes('\n') ? '  ⏎' : ''), action: () => { promptAt = -1; setComposerText(text); } })),
     { label: '기록 지우기', action: () => { promptLog = []; localStorage.removeItem('cypher.prompts'); promptAt = -1; setStatus('보낸 프롬프트 기록을 지웠습니다.'); } },
   ]);
@@ -5163,9 +5156,9 @@ function sendPrompt() {
   const s = composerFor, $text = $('composer-text');
   const text = $text.value.replace(/\s+$/, '');
   if (!s || !text) return;
-  if (s.exited) return setStatus('이 세션은 종료됐습니다. 쓰던 글은 편집기에 그대로 있으니 복사해서 다른 세션에 쓰세요.');
+  if (s.exited) return setStatus('이 세션은 종료됐습니다. 쓰던 글은 편집기에 남아 있습니다.');
   // 재개하지 못해 쉬고 있는 세션에는 받을 프로세스가 없다(보내면 글만 사라진다).
-  if (s.dormant) return setStatus('이 세션은 재개하지 못해 쉬고 있습니다. 사이드바에서 세션을 눌러 재개한 뒤 보내세요. 쓰던 글은 편집기에 그대로 있습니다.');
+  if (s.dormant) return setStatus('일시 중지된 세션입니다. 사이드바에서 눌러 재개한 뒤 보내세요.');
   s.term.paste(text); // 여러 줄도 한 번의 붙여넣기로 들어간다.
   rememberPrompt(text);
   promptAt = -1;
@@ -5358,10 +5351,10 @@ async function restore({ docsOnly = false } = {}) {
   if (target) activate(target); else render();
   const resting = wakeable(restored.filter(Boolean)).length; // ▶로 한꺼번에 재개할 수 있는 것(SSH가 아닌 쉬는 세션)
   const sshResting = restored.some((s) => s?.ssh && s.dormant && sessions.has(s.key));
-  const sshNote =dropped.size ? ` SSH는 워크스페이스마다 탭 하나로 되살렸습니다(다른 탭 ${dropped.size}개는 닫음 · 접속한 뒤 탭을 복제하거나 +로 더 엽니다).` : '';
-  if (unrestored.length) setStatus(`지난 항목 ${unrestored.length}개를 되살리지 못했습니다. 다음에 켤 때 다시 되살려 봅니다.${sshNote}`);
-  else if (resting) setStatus(`지난 세션 ${resting}개는 쉬고 있습니다. 사이드바에서 세션을 누르거나 워크스페이스 머리의 ▶를 누르면 재개합니다${sshResting ? '(SSH는 SSH 줄을 누를 때만 접속)' : ''}.${sshNote}`);
-  else if (sshResting) setStatus(`SSH는 쉬고 있습니다. 사이드바의 SSH 줄을 누르면 접속합니다.${sshNote}`);
+  const sshNote =dropped.size ? ` SSH는 워크스페이스마다 탭 하나로 복원했습니다(다른 탭 ${dropped.size}개는 닫음).` : '';
+  if (unrestored.length) setStatus(`지난 항목 ${unrestored.length}개를 복원하지 못했습니다(다음 실행 때 다시 시도).${sshNote}`);
+  else if (resting) setStatus(`지난 세션 ${resting}개는 일시 중지 상태입니다. 사이드바에서 누르면 재개합니다.${sshNote}`);
+  else if (sshResting) setStatus(`SSH는 일시 중지 상태입니다. 사이드바의 SSH 줄을 누르면 접속합니다.${sshNote}`);
 }
 
 // ───────────────────────── 입력 ─────────────────────────
@@ -5902,8 +5895,8 @@ function setCopyOnSelect(on) {
   copyOnSelect = !!on;
   try { localStorage.setItem('cypher.copyOnSelect', copyOnSelect ? '1' : '0'); } catch { /* 저장 공간 문제는 무시 */ }
   setStatus(copyOnSelect
-    ? '끌어서 고른 글 바로 복사: 켬 — 터미널(Claude·셸·SSH)에서 끌어 고르면 바로 클립보드에 복사합니다.'
-    : '끌어서 고른 글 바로 복사: 끔 — 고른 뒤 Ctrl+C나 오른쪽 클릭으로 복사합니다.');
+    ? '드래그로 선택한 텍스트 바로 복사: 켬'
+    : '드래그로 선택한 텍스트 바로 복사: 끔');
 }
 
 /** 마우스를 놓았다: 터미널에서 끌어(또는 두 번·세 번 눌러) 고른 글이 있으면 클립보드에 복사한다. 고른 표시는 그대로 둔다. */
@@ -5918,7 +5911,7 @@ function copyPicked() {
     // 누르기 전과 고른 것이 그대로면(스크롤 막대를 끌었다 등) 복사하지 않는다.
     if (!text || (!held.changed && text === held.before)) return;
     invoke('clipboard_write', { text })
-      .then(() => setStatus(`복사했습니다 (${text.length.toLocaleString('ko-KR')}자) · 붙여넣기: Ctrl+V나 오른쪽 클릭`))
+      .then(() => setStatus(`복사했습니다 (${text.length.toLocaleString('ko-KR')}자)`))
       .catch((err) => setStatus(`복사 실패: ${err}`));
   }, 0);
 }

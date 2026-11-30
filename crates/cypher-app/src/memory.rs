@@ -156,10 +156,10 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 
 fn export(memory: &Path, dest: &Path) -> Result<Transfer, String> {
     if list_files(memory).is_empty() {
-        return Err("이 폴더에는 내보낼 기억이 없습니다".into());
+        return Err("이 폴더에는 내보낼 메모리가 없습니다".into());
     }
     if overlaps(memory, dest) {
-        return Err("기억 폴더 자신이나 그 안으로는 내보낼 수 없습니다".into());
+        return Err("메모리 폴더나 그 하위 폴더로는 내보낼 수 없습니다".into());
     }
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let copied = copy_tree(memory, dest, false).map_err(|e| e.to_string())?;
@@ -170,13 +170,13 @@ fn import(memory: &Path, source: &Path) -> Result<Transfer, String> {
     // 기억 파일(.md)만 가져온다. 저장소 폴더처럼 엉뚱한 폴더를 골랐을 때 그 안의 모든 파일이 기억 폴더로 들어가지 않게 한다.
     let markdown = list_files(source).iter().filter(|p| is_markdown(p)).count();
     if markdown == 0 {
-        return Err("기억 파일(.md)이 없는 폴더입니다".into());
+        return Err("메모리 파일(.md)이 없는 폴더입니다".into());
     }
     if markdown > MAX_IMPORT_FILES {
-        return Err(format!("기억 폴더로 보이지 않습니다(.md 파일 {markdown}개). 내보낸 기억이 든 폴더를 골라 주세요"));
+        return Err(format!("메모리 폴더로 보이지 않습니다(.md 파일 {markdown}개). 내보낸 메모리가 든 폴더를 선택해 주세요"));
     }
     if overlaps(memory, source) {
-        return Err("기억 폴더 자신에서는 가져올 수 없습니다".into());
+        return Err("메모리 폴더 자체에서는 가져올 수 없습니다".into());
     }
     // 기존 기억이 있으면 통째로 백업해 둔다.
     let mut backup = None;

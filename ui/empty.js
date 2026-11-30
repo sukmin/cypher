@@ -32,7 +32,7 @@ export function emptyZone(make, { title, hint, pick, path }) {
     const input = make('input', 'empty-path');
     Object.assign(input, { placeholder: path.placeholder, spellcheck: false, autocomplete: 'off' });
     const go = make('button', '', '열기');
-    go.title = '적은 경로의 파일 열기 (Enter)';
+    go.title = 'Enter';
     const submit = () => {
       const given = cleanPath(input.value);
       if (given) path.action(given); else input.focus();

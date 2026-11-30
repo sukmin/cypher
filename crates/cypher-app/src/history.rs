@@ -90,7 +90,7 @@ fn modified_ms(path: &Path) -> u64 {
 }
 
 fn read_record(path: &Path) -> Result<Value, String> {
-    let size = fs::metadata(path).map_err(|_| "기록이 없습니다(보관 기간 3년이 지났거나 지워졌습니다)".to_string())?.len();
+    let size = fs::metadata(path).map_err(|_| "기록이 없습니다(보관 기간 3년이 지났거나 삭제되었습니다)".to_string())?.len();
     if size > MAX_BYTES {
         return Err("기록 파일이 너무 큽니다".into());
     }

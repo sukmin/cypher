@@ -87,9 +87,9 @@ export function showPalette() {
   const { make, openPopup } = api;
   const entries = api.entries();
   const input = make('input', 'palette-input');
-  Object.assign(input, { spellcheck: false, autocomplete: 'off', placeholder: '항목 이름·워크스페이스·폴더, 또는 할 일을 치세요 (초성도 됩니다: ㄱㅈ → 결제)' });
+  Object.assign(input, { spellcheck: false, autocomplete: 'off', placeholder: '항목·워크스페이스·폴더 이름이나 명령 (초성 가능: ㄱㅈ → 결제)' });
   const list = make('div', 'palette-list');
-  const hint = make('p', 'note palette-hint', '↑/↓: 고르기 · Enter: 가기 · Esc: 닫기');
+  const hint = make('p', 'note palette-hint', '↑/↓: 선택 · Enter: 이동 · Esc: 닫기');
   let hits = [];
   let chosen = 0;
 
