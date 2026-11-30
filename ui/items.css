@@ -1221,6 +1221,27 @@ textarea.s3-text { resize: none; background: var(--field); border: none; outline
 .ssh-buttons .s3-danger { color: var(--dead); border-color: var(--dead); }
 .s3-value { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 
+/* 접속 정보 창의 접속 테스트: 단추는 왼쪽에, 결과는 단추 줄 위에. */
+.ssh-buttons .s3-test { margin-right: auto; }
+.ssh-buttons .s3-test:disabled { opacity: 0.6; }
+.s3-test-result { margin: 2px 0; padding: 6px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; user-select: text; }
+.s3-test-result.ok { border-color: var(--accent); }
+.s3-test-result.bad { border-color: var(--dead); }
+.s3-test-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.s3-test-result.bad .s3-test-line { color: var(--dead); }
+.s3-test-meta { margin-top: 2px; color: var(--dim); overflow-wrap: anywhere; }
+.s3-test-result .s3-history { margin: 6px 0 0; }
+.s3-test-result .s3-ex-text { padding-left: 10px; }
+
+/* 설정 JSON 고치기 창 */
+.s3-json { height: min(52vh, 520px); min-height: 160px; margin: 0 2px; padding: 8px 10px; font: 12px/1.5 var(--mono-font); color: var(--text); white-space: pre; tab-size: 2; resize: vertical; background: var(--field); border: 1px solid var(--line); border-radius: 4px; outline: none; user-select: text; }
+.s3-json:focus { border-color: var(--accent); }
+.s3-json-note { margin: 4px 10px 6px; font-size: 12px; }
+.s3-json-note > div { overflow-wrap: anywhere; }
+.s3-json-note > div + div { margin-top: 3px; }
+.s3-json-note > div:first-child { color: var(--text); user-select: text; }
+.s3-json-problem { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 /* 요청 이력 창: 한 줄에 요청 하나, 누르면 헤더가 펴진다. */
 #popup.s3-wide { width: 920px; }
 .s3-history { margin: 0 2px; font: 12px/1.5 var(--mono-font); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }

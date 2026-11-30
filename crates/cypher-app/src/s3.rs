@@ -324,7 +324,7 @@ impl Client {
         Ok(Client {
             history: Mutex::default(),
             endpoint: opened.endpoint,
-            region: opened.info.region.clone(),
+            region: opened.region,
             signature: opened.signature,
             keys: opened.keys,
             agent: agent(60),
@@ -700,6 +700,85 @@ pub async fn s3_conns() -> Result<Vec<vault::ConnInfo>, String> {
 #[tauri::command]
 pub async fn s3_conn_save(conn: vault::ConnInput) -> Result<vault::ConnInfo, String> {
     blocking(move || vault::save_at(&vault::vault_path(), &conn)).await
+}
+
+/// [접속 테스트]의 결과.
+#[derive(Debug, Serialize)]
+pub struct TestResult {
+    /// 저장소가 목록(버킷 목록이나, 들어갈 버킷의 첫 줄)을 주었는지.
+    ok: bool,
+    /// 결과를 적은 글(통했으면 무엇을 읽었는지, 아니면 까닭).
+    text: String,
+    /// 서명에 넣은 지역(V2 서명은 지역을 쓰지 않아 빈 글).
+    region: String,
+    /// 보낸 요청과 받은 답(키와 서명은 가린 것. 요청 이력의 한 줄과 같은 모양). 요청을 보내지 못했으면 없다.
+    exchange: Option<Exchange>,
+}
+
+/// 테스트가 실패한 까닭에, 무엇을 고쳐 볼지 덧붙인다. `bucket`은 물어본 버킷(버킷 목록을 물었으면 빈 글).
+fn test_fail_text(fail: &Fail, bucket: &str) -> String {
+    let hint = match fail.code.as_str() {
+        "AccessDenied" | "AllAccessDisabled" if bucket.is_empty() => {
+            "저장소에 닿았고 서명도 통한 것으로 보이지만, 이 키로는 버킷 목록을 볼 수 없다는 답입니다. 정해진 버킷만 쓰는 키라면 버킷 칸에 그 버킷 이름을 적어 보세요(접속하면 그 버킷으로 바로 들어갑니다)."
+        }
+        "AccessDenied" | "AllAccessDisabled" => "저장소에 닿았고 서명도 통한 것으로 보이지만, 이 키로는 그 버킷의 목록을 볼 수 없다는 답입니다.",
+        "AuthorizationHeaderMalformed" | "PermanentRedirect" => "저장소가 바라는 지역을 답에 적어 주었으면(expecting 뒤의 이름) 그 이름을 지역 칸에 적어 보세요.",
+        "SignatureDoesNotMatch" => "주소와 지역이 따로인 저장소라면 지역 칸에 그 지역을 적어야 합니다.",
+        _ => return fail.text.clone(),
+    };
+    format!("{}\n{hint}", fail.text)
+}
+
+/// 접속 정보 창에 적은 그대로 저장소에 한 번 물어본다(저장하지 않는다). 접속한 뒤 처음 읽는 곳을 묻는다:
+/// 들어갈 버킷을 적지 않았으면 버킷 목록을, 적었으면 그 버킷의 목록을 한 줄만(버킷 목록을 볼 권한이 없는 키도 테스트할 수 있게).
+/// 요청은 누를 때마다 꼭 한 번만 보내고, 실패해도 다시 보내지 않는다. 그래서 버킷의 목록은 선택 인자(`delimiter`·`encoding-type`)
+/// 없이 묻고 답의 내용은 읽지 않는다(그 인자를 모르는 저장소에서 `list`처럼 인자를 빼고 다시 묻지 않게. 통했는지만 본다).
+/// 풀어 쓴 키는 끝나면 버린다. 결과의 글은 저장소가 되돌려 적은 접근 키를 가려서 준다.
+fn test_conn(path: &Path, conn: &vault::ConnInput, unlock: Option<&str>) -> Result<TestResult, String> {
+    let opened = vault::draft_at(path, conn, unlock)?;
+    let region = if opened.signature == Signature::V4 { opened.region.clone() } else { String::new() };
+    let bucket = opened.info.bucket.clone();
+    let client = Client::new(opened)?;
+    let result = if bucket.is_empty() {
+        client.buckets().map(|buckets| format!("저장소가 답했습니다: 버킷 {}개", buckets.len()))
+    } else {
+        let request = Request { method: "GET", bucket: Some(bucket.clone()), query: api::list_query("", false, 1, None, false), ..Request::default() };
+        client.send(&request, Body::None).map(|_| format!("저장소가 답했습니다: 버킷 {bucket:?}의 목록을 읽을 수 있습니다"))
+    };
+    let exchange = client.history.lock().unwrap_or_else(|e| e.into_inner()).1.back().cloned();
+    Ok(match result {
+        Ok(text) => TestResult { ok: true, text, region, exchange },
+        Err(fail) => TestResult { ok: false, text: api::mask_body(&test_fail_text(&fail, &bucket), &client.keys.access), region, exchange },
+    })
+}
+
+/// 접속 정보 창의 [접속 테스트]. 사용자가 단추를 눌렀을 때만 부른다. 적은 것을 저장하지 않고, 접속을 남기지도 않는다.
+/// 고치는 중에 키를 비워 두었으면 저장해 둔 키로 물어본다: 잠금 암호로 잠근 키면 `unlock`(지금의 잠금 암호)이 있어야 한다.
+#[tauri::command]
+pub async fn s3_conn_test(conn: vault::ConnInput, unlock: Option<String>) -> Result<TestResult, String> {
+    blocking(move || {
+        let mut unlock = unlock;
+        let result = test_conn(&vault::vault_path(), &conn, unlock.as_deref());
+        // 받은 잠금 암호는 쓰자마자 지운다.
+        if let Some(unlock) = unlock.as_mut() {
+            unlock.zeroize();
+        }
+        result
+    })
+    .await
+}
+
+/// [설정 JSON 고치기]에 줄 글: 접속 정보 파일을 지금 판의 모양으로 적은 것(키는 암호화한 덩어리로만 들어 있다).
+#[tauri::command]
+pub async fn s3_vault_text() -> Result<vault::VaultText, String> {
+    blocking(|| vault::text_at(&vault::vault_path())).await
+}
+
+/// [설정 JSON 고치기]에서 고친 글을 접속 정보 파일로 저장한다. `base`는 화면이 고치기 시작할 때 받은 글이다
+/// (그 사이 파일이 바뀌었으면 저장하지 않는다). 이미 접속해 있는 항목은 접속할 때의 것을 그대로 쓴다.
+#[tauri::command]
+pub async fn s3_vault_write(text: String, base: String) -> Result<Vec<vault::ConnInfo>, String> {
+    blocking(move || vault::write_text_at(&vault::vault_path(), &text, &base)).await
 }
 
 #[tauri::command]
@@ -2034,6 +2113,81 @@ mod tests {
     }
 
     #[test]
+    fn 접속_테스트는_적은_그대로_한_번_물어보고_저장하지_않는다() {
+        let fake = Fake::start();
+        fake.put("b", "a.txt", b"1");
+        // 주소만으로는 지역을 알 수 없는 저장소: 서명에 넣은 지역이 다르면 거절한다.
+        fake.set_region("kr-standard");
+        let path = test_dir("s3-conn-test").join("connections.json");
+        let conn = |region: &str, secret: &str, signature: &str| -> vault::ConnInput {
+            serde_json::from_value(serde_json::json!({
+                "name": "시험", "endpoint": format!("http://127.0.0.1:{}", fake.port), "region": region, "signature": signature, "access": ACCESS, "secret": secret,
+            }))
+            .unwrap()
+        };
+        // 지역을 적지 않으면 주소를 보고 정한 지역(us-east-1)으로 서명한다: 저장소가 거절하고, 까닭과 고칠 곳을 알린다.
+        let result = test_conn(&path, &conn("", SECRET, "v4"), None).unwrap();
+        assert!(!result.ok && result.region == "us-east-1");
+        assert!(result.text.contains("expecting 'kr-standard'") && result.text.contains("지역 칸"), "{}", result.text);
+        // 주소와 따로 지역을 적으면 통한다. 보낸 요청은 키와 서명을 가려서 돌려준다.
+        let result = test_conn(&path, &conn("kr-standard", SECRET, "v4"), None).unwrap();
+        assert!(result.ok && result.text.contains("버킷 1개") && result.region == "kr-standard", "{}", result.text);
+        let exchange = result.exchange.unwrap();
+        assert_eq!((exchange.method.as_str(), exchange.status), ("GET", 200));
+        let authorization = &exchange.request_headers.iter().find(|(name, _)| name == "authorization").unwrap().1;
+        assert!(authorization.contains("/kr-standard/s3/aws4_request") && !authorization.contains(ACCESS), "{authorization}");
+        // 예전 서명(V2)은 지역을 쓰지 않는다.
+        let result = test_conn(&path, &conn("", SECRET, "v2"), None).unwrap();
+        assert!(result.ok && result.region.is_empty(), "{}", result.text);
+        // 틀린 키는 서명이 맞지 않는다는 답을 받는다.
+        let result = test_conn(&path, &conn("kr-standard", "틀린 비밀 키", "v4"), None).unwrap();
+        assert!(!result.ok && result.text.contains("서명이 맞지 않습니다") && result.exchange.unwrap().status == 403);
+        // 테스트 한 번에 요청은 한 번만 갔고, 접속 정보 파일도 접속도 남지 않았다.
+        assert_eq!(fake.count("GET /"), 4);
+        assert!(!path.exists());
+        // 적은 것을 읽을 수 없으면 요청을 보내지 않는다.
+        assert!(test_conn(&path, &conn("a/b", SECRET, "v4"), None).unwrap_err().contains("지역 이름"));
+        assert!(test_conn(&path, &conn("kr-standard", "", "v4"), None).unwrap_err().contains("둘 다"));
+        assert_eq!(fake.count("GET /"), 4);
+
+        // 저장해 둔 것을 고치는 중: 키를 비워 두면 저장해 둔 키로 물어본다(잠금 암호로 잠근 키면 그 암호가 있어야 한다).
+        let mut locked = conn("", SECRET, "v4");
+        locked.password = "잠금 암호 1234".into();
+        let saved = vault::save_at(&path, &locked).unwrap();
+        let mut edit = conn("kr-standard", "", "v4");
+        edit.id = Some(saved.id.clone());
+        edit.access.clear();
+        assert!(test_conn(&path, &edit, None).unwrap_err().contains("필요합니다"));
+        assert!(test_conn(&path, &edit, Some("틀린 암호")).unwrap_err().contains("맞지 않습니다"));
+        assert_eq!(fake.count("GET /"), 4);
+        assert!(test_conn(&path, &edit, Some("잠금 암호 1234")).unwrap().ok);
+        // 테스트는 저장해 둔 것을 바꾸지 않는다(칸에 적은 지역은 저장해야 남는다).
+        assert_eq!(vault::list_at(&path).unwrap()[0].region, "");
+
+        // 들어갈 버킷을 적으면 버킷 목록 대신 그 버킷의 맨 위 층을 한 줄만 물어본다(버킷 목록을 볼 권한이 없는 키도 테스트할 수 있게).
+        let before = fake.log().len();
+        let mut scoped = conn("kr-standard", SECRET, "v4");
+        scoped.bucket = " s3://b/ ".into();
+        let result = test_conn(&path, &scoped, None).unwrap();
+        assert!(result.ok && result.text.contains("버킷 \"b\"의 목록"), "{}", result.text);
+        let sent = fake.log()[before..].to_vec();
+        // 꼭 한 번, 선택 인자 없이 묻는다(인자를 모르는 저장소에서 다시 묻는 일이 없게).
+        assert!(sent.len() == 1 && sent[0].starts_with("GET /b/?") && sent[0].contains("max-keys=1") && !sent[0].contains("delimiter") && !sent[0].contains("encoding-type"), "{sent:?}");
+        scoped.bucket = "nope".into();
+        let result = test_conn(&path, &scoped, None).unwrap();
+        assert!(!result.ok && result.text.contains("그런 버킷이 없습니다"), "{}", result.text);
+        scoped.bucket = "b/folder".into();
+        assert!(test_conn(&path, &scoped, None).unwrap_err().contains("버킷 이름만"));
+
+        // 닿지 못하는 주소는 요청을 보내지 못한 까닭을 알린다.
+        let mut away = conn("", SECRET, "v4");
+        away.endpoint = "http://127.0.0.1:1".into();
+        let result = test_conn(&path, &away, None).unwrap();
+        assert!(!result.ok && result.text.contains("닿지 못했습니다"), "{}", result.text);
+        assert_eq!(result.exchange.unwrap().status, 0);
+    }
+
+    #[test]
     fn 예전_모양으로_답하는_저장소의_목록도_끝까지_읽는다() {
         let fake = Fake::start();
         fake.set_v1_only(true);
@@ -2927,8 +3081,8 @@ mod tests {
     fn 실제_저장소에_남은_시험의_옛_판을_치운다() {
         let env = |name: &str| std::env::var(format!("CYPHER_S3_LIVE_{name}")).unwrap_or_else(|_| panic!("환경 변수 CYPHER_S3_LIVE_{name}이 없다"));
         let endpoint = Endpoint::parse(&env("ENDPOINT"), std::env::var("CYPHER_S3_LIVE_VHOST").is_err()).unwrap();
-        let info = vault::ConnInfo { id: String::new(), name: String::new(), endpoint: env("ENDPOINT"), region: env("REGION"), path_style: true, signature: "v4".into(), insecure: false, locked: false };
-        let opened = vault::Opened { info, endpoint, signature: Signature::V4, keys: vault::Keys { access: env("ACCESS"), secret: env("SECRET") } };
+        let info = vault::ConnInfo { id: String::new(), name: String::new(), endpoint: env("ENDPOINT"), region: env("REGION"), region_used: env("REGION"), bucket: String::new(), path_style: true, signature: "v4".into(), insecure: false, locked: false, has_keys: true };
+        let opened = vault::Opened { info, endpoint, region: env("REGION"), signature: Signature::V4, keys: vault::Keys { access: env("ACCESS"), secret: env("SECRET") } };
         let client = Client::new(opened).unwrap();
         eprintln!("{}", sweep_versions(&client, &env("BUCKET"), "cypher-live-").unwrap());
     }

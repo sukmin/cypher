@@ -3,6 +3,8 @@
 // 저장소에 닿는 일은 모두 앱(Rust의 s3 모듈)이 한다. 이 화면은 무엇을 할지 정하고 결과를 보여 준다.
 //
 // - 접속 정보(저장소 주소, 접근 키, 비밀 키)는 앱이 암호화해 저장한다. 키는 저장할 때 한 번 넘길 뿐, 화면으로 돌아오지 않는다.
+//   지역과 들어갈 버킷은 선택 칸이다: 지역을 비우면 앱이 주소를 보고 정하고, 버킷을 비우면 접속했을 때 버킷 목록을 연다.
+//   [접속 테스트]는 적은 그대로(저장하지 않고) 한 번 물어보고, [설정 JSON 고치기]는 저장해 둔 파일을 글로 고친다(키는 암호화한 덩어리로만 보인다).
 // - 접속은 사용자가 [접속]을 눌렀을 때만 한다. Cypher를 다시 켜면 항목은 "접속 안 함" 상태로 되살아나고 아무 요청도 보내지 않는다.
 // - 목록은 그 층만, 한 쪽(500개)씩 읽는다. 다음 쪽은 끝까지 내렸을 때나 [더 불러오기]를 눌렀을 때만 읽고,
 //   한 번 읽은 폴더는 기억해 두어 뒤로·앞으로·위로 갈 때 다시 읽지 않는다(새로 읽으려면 새로 고침, F5).
@@ -111,6 +113,9 @@ function dateText(given) {
 
 const count = (n) => Number(n || 0).toLocaleString('ko-KR');
 
+/** 접속 정보의 주소와, 서명에 넣는 지역(예전 서명 방식은 지역을 쓰지 않는다), 접속하면 들어갈 버킷(적어 두었으면). */
+const placeText = (conn) => `${conn.endpoint || ''}${conn.region_used && conn.signature !== 'v2' ? ` · 지역 ${conn.region_used}` : ''}${conn.bucket ? ` · 버킷 ${conn.bucket}` : ''}`;
+
 /** 지금 있는 곳의 주소(`s3://버킷/폴더/`). 버킷 목록은 `s3://`. "그 글로 시작하는 것"만 보는 중이면 끝에 `*`를 붙인다. */
 export const addressOf = (at) => `s3://${at.bucket ? `${at.bucket}/${at.prefix || ''}${at.starts ? `${at.starts}*` : ''}` : ''}`;
 
@@ -214,8 +219,14 @@ export function showConnForm(fill, done) {
   const editing = !!fill?.id;
   const name = field('이름', '(선택) 사이드바에 보일 이름 · 예: 사내 저장소', fill?.name);
   const endpoint = field('주소', '전체 주소를 적습니다 · 예: https://kr.ncloudstorage.com', fill?.endpoint, '저장소의 주소(엔드포인트). http://나 https://를 적지 않으면 https로 봅니다.\nNcloud Storage: https://kr.ncloudstorage.com · VPC의 사설망에서는 https://kr-private.ncloudstorage.com\n버킷 이름은 적지 않습니다.');
-  const access = field('Access key', editing ? '(그대로 두려면 비움)' : '접근 키', '', '접근 키(Access key). 저장할 때 암호화합니다.', 'password');
-  const secret = field('Secret key', editing ? '(그대로 두려면 비움)' : '비밀 키', '', '비밀 키(Secret key). 저장할 때 암호화합니다.', 'password');
+  // 지역은 주소와 따로 적을 수 있다(주소만으로는 지역을 알 수 없는 저장소). 비워 두면 앱이 주소를 보고 정한다.
+  const region = field('지역', '(선택) 비우면 주소를 보고 정합니다 · 예: kr-standard', fill?.region, '요청의 서명에 넣는 지역(region) 이름. 주소와 지역이 따로인 저장소에서 적습니다.\n비워 두면 주소를 보고 정합니다: Ncloud Storage는 주소의 지역 코드(kr), 예전 Object Storage는 kr-standard 같은 이름, 그 밖의 저장소는 us-east-1.\n예전 서명 방식(V2)은 지역을 쓰지 않습니다.');
+  // 들어갈 버킷도 미리 적어 둘 수 있다(버킷 목록을 볼 권한이 없는 키). 비워 두면 접속했을 때 버킷 목록을 연다.
+  const bucket = field('버킷', '(선택) 접속하면 바로 들어갈 버킷 이름 · 비우면 버킷 목록', fill?.bucket, '접속하면 버킷 목록 대신 이 버킷으로 바로 들어갑니다. 버킷 이름만 적습니다.\n버킷 목록을 볼 권한이 없는 키(정해진 버킷만 쓰는 키)로 접속할 때 적어 둡니다. [접속 테스트]도 이 버킷을 물어봅니다.\n같은 항목으로 다시 접속하면 지난번에 보던 곳을 엽니다. 들어간 뒤에는 주소 줄로 다른 곳에도 갈 수 있습니다.');
+  // 저장해 둔 키가 있을 때만 "비우면 그대로"다(설정 JSON으로 더한 접속 정보는 키를 적기 전까지 없다).
+  const keeps = editing && fill.has_keys !== false;
+  const access = field('Access key', keeps ? '(그대로 두려면 비움)' : '접근 키', '', '접근 키(Access key). 저장할 때 암호화합니다.', 'password');
+  const secret = field('Secret key', keeps ? '(그대로 두려면 비움)' : '비밀 키', '', '비밀 키(Secret key). 저장할 때 암호화합니다.', 'password');
   const lock = field('잠금 암호', editing ? '(선택) 8자 이상 · 키를 다시 적을 때만 정할 수 있음' : '(선택) 8자 이상 · 정하면 접속할 때마다 묻습니다', '', '키를 한 번 더 잠그는 암호. 어디에도 저장하지 않고 접속할 때마다 묻습니다.\n정해 두면 이 PC와 Windows 계정이 통째로 넘어가도 이 암호 없이는 키를 풀 수 없습니다.', 'password');
   const lockAgain = field('암호 확인', '잠금 암호를 한 번 더', '', '', 'password');
   const pathStyle = check('경로 방식 주소 (서버/버킷/키)', fill ? fill.path_style !== false : true, '켜면 https://서버/버킷/키, 끄면 https://버킷.서버/키로 부릅니다.\nNcloud Storage는 둘 다 됩니다(이름에 점이 든 버킷은 경로 방식만 됩니다). 켜 두면 됩니다.');
@@ -227,17 +238,76 @@ export function showConnForm(fill, done) {
     input.addEventListener('blur', () => { input.type = 'password'; });
   }
   const problem = make('p', 'form-problem', '');
-  const read = () => {
+  /** 칸에 적은 것을 읽는다. `forSave`가 아니면(테스트) 잠금 암호 칸은 보지 않는다. */
+  const read = (forSave = true) => {
     problem.textContent = '';
     if (!endpoint.input.value.trim()) { problem.textContent = '저장소 주소를 적어 주세요.'; endpoint.input.focus(); return null; }
-    if (lock.input.value !== lockAgain.input.value) { problem.textContent = '잠금 암호와 암호 확인이 다릅니다.'; lockAgain.input.focus(); return null; }
+    if (forSave && lock.input.value !== lockAgain.input.value) { problem.textContent = '잠금 암호와 암호 확인이 다릅니다.'; lockAgain.input.focus(); return null; }
     return {
       id: fill?.id || null,
-      name: name.input.value, endpoint: endpoint.input.value,
+      name: name.input.value, endpoint: endpoint.input.value, region: region.input.value, bucket: bucket.input.value,
       path_style: pathStyle.input.checked, signature: v2.input.checked ? 'v2' : 'v4', insecure: insecure.input.checked,
-      access: access.input.value, secret: secret.input.value, password: lock.input.value,
+      access: access.input.value, secret: secret.input.value, password: forSave ? lock.input.value : '',
     };
   };
+
+  // ── 접속 테스트 ──
+  // 적은 그대로(저장하지 않고) 저장소에 한 번 물어본다: 접속한 뒤 처음 보내는 요청과 같은 것(버킷 목록, 버킷을 적었으면 그 버킷의 목록)이다.
+  // 사용자가 눌렀을 때만, 누를 때마다 한 번만 보낸다. 고치는 중에 키를 비워 두었으면 저장해 둔 키로 물어본다.
+  const unlock = field('지금 암호', '저장해 둔 키를 풀 잠금 암호 · 테스트에만 씁니다', '', '저장해 둔 키가 잠금 암호로 잠겨 있어, 그 키로 테스트하려면 지금의 잠금 암호가 필요합니다.\n테스트에만 쓰고 저장하지 않습니다.', 'password');
+  unlock.row.hidden = true;
+  const $result = make('div', 's3-test-result');
+  $result.hidden = true;
+  const $test = make('button', 's3-test', '접속 테스트');
+  $test.title = '적은 그대로(저장하지 않고) 저장소에 한 번 물어봅니다: 버킷 칸을 비웠으면 버킷 목록을, 적었으면 그 버킷의 목록 한 줄을.\n누를 때만 요청을 보냅니다.';
+  let testing = false;
+  let edits = 0; // 칸을 고친 횟수(테스트하는 사이 칸이 바뀌었는지 본다)
+  const test = async () => {
+    if (testing) return;
+    const conn = read(false);
+    if (!conn) return;
+    const asked = edits;
+    const stored = editing && !conn.access && !conn.secret;
+    if (stored && fill.locked && !unlock.input.value) {
+      unlock.row.hidden = false;
+      problem.textContent = '저장해 둔 키가 잠금 암호로 잠겨 있습니다. "지금 암호" 칸에 잠금 암호를 적고 다시 눌러 주세요(테스트에만 씁니다).';
+      unlock.input.focus();
+      return;
+    }
+    testing = true;
+    $test.disabled = true;
+    $test.textContent = '테스트 중…';
+    $result.hidden = true;
+    try {
+      const result = await invoke('s3_conn_test', { conn, unlock: stored && fill.locked ? unlock.input.value : null });
+      if (!form.isConnected) return;
+      // 테스트하는 사이 칸을 고쳤으면 이 결과는 지금 적힌 것의 결과가 아니다: 보여 주지 않는다.
+      if (edits !== asked) { problem.textContent = '테스트하는 사이 칸이 바뀌어 결과를 버렸습니다. 다시 눌러 주세요.'; return; }
+      const meta = [];
+      if (result.region) meta.push(`서명에 넣은 지역: ${result.region}${conn.region.trim() ? '' : ' (주소를 보고 정함)'}`);
+      if (result.exchange) meta.push(`${count(result.exchange.millis)}ms`);
+      if (result.ok) meta.push('저장하지는 않았습니다');
+      if (result.exchange) meta.push('아래 줄을 누르면 보낸 요청과 받은 답이 펴집니다(키와 서명은 가림)');
+      $result.className = `s3-test-result ${result.ok ? 'ok' : 'bad'}`;
+      $result.replaceChildren(make('div', 's3-test-line', `${result.ok ? '✔' : '✖'} ${result.text}`), make('div', 's3-test-meta', meta.join(' · ')));
+      if (result.exchange) {
+        const box = make('div', 's3-history');
+        box.append(exchangeNode(result.exchange));
+        $result.append(box);
+      }
+      $result.hidden = false;
+    } catch (err) {
+      // 요청을 보내기 전에 막힌 것(주소·지역을 읽을 수 없음, 키 없음, 잠금 암호 틀림).
+      if (form.isConnected) problem.textContent = String(err);
+    } finally {
+      testing = false;
+      $test.disabled = false;
+      $test.textContent = '접속 테스트';
+    }
+  };
+  $test.onclick = test;
+  unlock.input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); test(); } });
+
   let saving = false;
   const save = async (thenConnect) => {
     const conn = read();
@@ -249,7 +319,7 @@ export function showConnForm(fill, done) {
     try {
       const info = await invoke('s3_conn_save', { conn });
       // 칸에 남은 키와 암호를 지운다.
-      for (const input of [access.input, secret.input, lock.input, lockAgain.input]) input.value = '';
+      for (const input of [access.input, secret.input, lock.input, lockAgain.input, unlock.input]) input.value = '';
       // 저장하는 사이(잠금 암호를 쓰면 시간이 걸린다) 이 창을 닫았으면, 그 자리에 뜬 다른 창(겹침 물음 등)을 닫지 않는다.
       if (form.isConnected) close();
       setStatus(`S3 접속 정보를 저장했습니다: ${info.name} (키는 암호화해 저장${info.locked ? ' · 잠금 암호로도 잠금' : ''})`);
@@ -265,14 +335,18 @@ export function showConnForm(fill, done) {
   const only = make('button', '', '저장만');
   only.onclick = () => save(false);
   const buttons = make('div', 'ssh-buttons');
-  buttons.append(go, only);
+  buttons.append($test, go, only);
   const checks = make('div', 's3-checks');
   checks.append(pathStyle.row, v2.row, insecure.row);
   const form = make('div', 'ssh-form');
-  form.append(name.row, endpoint.row, access.row, secret.row, checks, lock.row, lockAgain.row, problem, buttons);
+  form.append(name.row, endpoint.row, region.row, bucket.row, access.row, secret.row, checks, lock.row, lockAgain.row, unlock.row, $result, problem, buttons);
   form.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'checkbox') { ev.preventDefault(); go.click(); }
   });
+  // 칸을 고치면 앞선 테스트의 결과는 지금 적힌 것의 결과가 아니다: 치운다.
+  const stale = (ev) => { if (ev.target !== unlock.input) { edits += 1; $result.hidden = true; } };
+  form.addEventListener('input', stale);
+  form.addEventListener('change', stale);
   const close = openPopup(editing ? `S3 접속 정보 고치기 — ${fill.name}` : 'S3 접속 정보 더하기', [
     form,
     make('p', 'note', 'Access key와 Secret key는 암호화해서 이 PC에 저장합니다(%APPDATA%\\cypher\\s3). 파일에는 원문이 적히지 않고, 저장한 뒤에는 이 창에도 다시 보이지 않습니다. '
@@ -286,10 +360,134 @@ export function showConnForm(fill, done) {
   const dialog = document.getElementById('popup');
   const wipe = () => {
     if (dialog.open && form.isConnected) { dialog.addEventListener('close', wipe, { once: true }); return; }
-    for (const input of [access.input, secret.input, lock.input, lockAgain.input]) input.value = '';
+    for (const input of [access.input, secret.input, lock.input, lockAgain.input, unlock.input]) input.value = '';
   };
   dialog.addEventListener('close', wipe, { once: true });
   (editing ? name : endpoint).input.focus();
+}
+
+// ───────────────────────── 설정 JSON 고치기 ─────────────────────────
+
+/** 설정 JSON의 글에서 접속 정보의 번호와 이름, 키(`secret`)가 있는지를 읽는다(읽을 수 없거나 `connections`가 없으면 null). */
+function vaultEntries(text) {
+  try {
+    const list = JSON.parse(text)?.connections;
+    return Array.isArray(list)
+      ? list.filter((conn) => conn && typeof conn === 'object').map((conn) => ({ id: String(conn.id ?? ''), name: String(conn.name ?? ''), keys: !!String(conn.secret ?? '').trim() }))
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 저장해 둔 접속 정보 파일(connections.json)을 글로 고치는 창. 저장하면 `done(접속 정보들)`을 부른다.
+ * 이 PC의 파일만 읽고 쓴다(저장소에는 아무것도 보내지 않는다). 키는 암호화한 덩어리(`secret`)로만 들어 있고,
+ * 키 원문은 여기에 적을 수 없다(앱이 받지 않는다). 글을 읽고 다듬어 저장하는 일은 앱(s3_vault.rs)이 한다.
+ */
+export async function showVaultEditor(done) {
+  const { invoke, make, openPopup, setStatus } = api;
+  let got;
+  try { got = await invoke('s3_vault_text'); } catch (err) { setStatus(String(err)); return false; }
+  const area = make('textarea', 's3-json');
+  Object.assign(area, { value: got.text, spellcheck: false, autocomplete: 'off', wrap: 'off' });
+  // 글 칸은 줄 끝을 다듬으므로(CRLF → LF), 고쳤는지는 칸에 넣은 직후의 값과 견준다.
+  const first = area.value;
+  const before = vaultEntries(got.text);
+  const problem = make('p', 'form-problem s3-json-problem', got.problem ? `${got.problem}\n파일에 든 그대로 보여 줍니다. 고쳐서 저장하면 다시 읽을 수 있습니다.` : '');
+  const note = make('div', 'note s3-json-note');
+  for (const line of [
+    `저장해 둔 S3 접속 정보입니다: ${got.path}`,
+    '고칠 수 있는 칸: name(이름) · endpoint(주소) · region(지역. ""면 주소를 보고 정함) · bucket(접속하면 들어갈 버킷. ""면 버킷 목록) · path_style(경로 방식 주소) · signature("v4"나 "v2") · insecure(인증서 확인 안 함) · 접속 정보의 차례',
+    'id와 secret(암호화한 키)은 짝이라 그대로 둡니다. 한쪽만 바꾸면 키를 풀 수 없어 저장하지 않습니다. locked는 secret에서 읽으므로 고쳐도 따르지 않습니다.',
+    '새 접속 정보는 id와 secret 없이 적으면 키 없이 더해집니다. 키 원문은 여기에 적을 수 없고, 접속 정보 고치기 창에서 적습니다. 접속 정보를 지우면 저장해 둔 키도 함께 지워집니다.',
+    '이미 접속해 있는 항목은 다음에 접속할 때부터 고친 것을 씁니다. 저장: Ctrl+S',
+  ]) note.append(make('div', '', line));
+  const save = make('button', 'ssh-go', '저장');
+  const cancel = make('button', '', '취소');
+  const buttons = make('div', 'ssh-buttons');
+  buttons.append(save, cancel);
+  let saving = false;
+  let closing = false; // 저장했거나 [취소]로 닫는 중(버릴지 다시 묻지 않는다)
+  const dirty = () => area.value !== first;
+  save.onclick = async () => {
+    if (saving) return;
+    problem.textContent = '';
+    const text = area.value;
+    if (!dirty() && !got.problem) { closing = true; close(); setStatus('바뀐 것이 없어 저장하지 않았습니다.'); return; }
+    // 접속 정보를 빼거나 secret을 비우면 저장해 둔 키가 사라진다: 한 번 묻는다(읽을 수 없는 글이나 connections가 없는 글은
+    // 앱이 까닭을 알리고 저장하지 않는다).
+    const after = vaultEntries(text);
+    if (before && after) {
+      const names = (list) => list.map((conn) => conn.name || conn.id).join(', ');
+      const gone = before.filter((old) => old.id && !after.some((now) => now.id === old.id));
+      const emptied = before.filter((old) => old.id && old.keys && after.some((now) => now.id === old.id && !now.keys));
+      const lines = [];
+      if (gone.length) lines.push(`접속 정보 ${gone.length}개가 빠졌습니다: ${names(gone)}`);
+      if (emptied.length) lines.push(`접속 정보 ${emptied.length}개의 secret(암호화한 키)을 비웠습니다: ${names(emptied)}`);
+      if (lines.length && !confirm(`${lines.join('\n')}\n\n저장하면 저장해 둔 키가 지워집니다(저장소의 내용은 그대로입니다). 저장할까요?`)) return;
+    }
+    saving = true;
+    save.disabled = true;
+    try {
+      const list = await invoke('s3_vault_write', { text, base: got.text });
+      closing = true;
+      if (area.isConnected) close();
+      setStatus(`S3 설정을 저장했습니다: 접속 정보 ${count(list.length)}개`);
+      done?.(list);
+    } catch (err) {
+      problem.textContent = String(err);
+    } finally {
+      saving = false;
+      save.disabled = false;
+    }
+  };
+  area.addEventListener('keydown', (ev) => {
+    if (ev.ctrlKey && !ev.altKey && (ev.key === 's' || ev.key === 'S' || ev.key === 'Enter')) { ev.preventDefault(); ev.stopPropagation(); save.click(); return; }
+    // Tab은 칸을 떠나지 않고 들여쓴다(Shift+Tab은 칸을 떠난다).
+    if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end'); }
+  });
+  const dialog = document.getElementById('popup');
+  const closeButton = document.getElementById('popup-close');
+  const close = openPopup('S3 설정 JSON 고치기', [note, area, problem, buttons]);
+  cancel.onclick = () => { if (!dirty() || confirm('고친 것을 저장하지 않고 닫을까요?')) { closing = true; close(); } };
+  // 고친 글이 있는데 Esc나 ×로 닫으려 하면 버릴지 한 번 묻는다.
+  const guard = (ev) => {
+    if (!area.isConnected) { release(); return; }
+    // 막을 수 없게 온 닫기(브라우저가 강제로 닫는 경우)는 물어도 소용이 없다.
+    if (closing || !dirty() || ev.cancelable === false || confirm('고친 것을 저장하지 않고 닫을까요?')) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  };
+  // Esc는 글쇠를 여기서 받아 직접 닫는다. 브라우저의 닫기 알림(cancel)을 막는 것으로는 모자라다: 한 번 막고 나면
+  // 다음 Esc의 닫기는 막을 수 없게 와서, "닫지 않음"을 골라도 창이 닫히고 고친 글을 잃는다.
+  const onEscape = (ev) => {
+    if (ev.key !== 'Escape' || ev.isComposing) return;
+    if (!area.isConnected) { release(); return; }
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (closing || !dirty() || confirm('고친 것을 저장하지 않고 닫을까요?')) { closing = true; close(); }
+  };
+  const release = () => {
+    dialog.removeEventListener('cancel', guard);
+    dialog.removeEventListener('keydown', onEscape, true);
+    closeButton.removeEventListener('click', guard, true);
+  };
+  dialog.addEventListener('cancel', guard);
+  dialog.addEventListener('keydown', onEscape, true);
+  closeButton.addEventListener('click', guard, true);
+  // 글이 길어 창을 넓게 쓴다. 닫히면 원래 너비로(닫힘 알림은 늦게 올 수 있어, 이 창이 아직 떠 있으면 다음 알림을 기다린다).
+  dialog.classList.add('s3-wide');
+  const tidy = () => {
+    if (dialog.open && area.isConnected) { dialog.addEventListener('close', tidy, { once: true }); return; }
+    dialog.classList.remove('s3-wide');
+    release();
+  };
+  dialog.addEventListener('close', tidy, { once: true });
+  area.focus();
+  area.setSelectionRange(0, 0);
+  area.scrollTop = 0;
+  return true;
 }
 
 // ───────────────────────── 항목 화면 ─────────────────────────
@@ -306,6 +504,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   let past = null;                // 끊기 전 접속의 요청 이력 { name, list }(끊을 때 받아 둔 것. 키와 서명은 가려져 있다)
   let resume =typeof saved.path === 'string' ? saved.path : ''; // 접속하면 열 곳(지난번에 보던 곳)
   let resumeConn = conn?.id || '';                               // 그 자리가 어느 접속 정보의 것인지(다른 저장소를 고르면 쓰지 않는다)
+  // 그 자리를 적어 둘 때 접속 정보에 적혀 있던 "들어갈 버킷". 그 뒤에 버킷 칸이 바뀌었으면(어느 화면에서 바꿨든, 다시 켠 뒤든)
+  // 보던 곳 대신 새 버킷으로 들어간다.
+  let resumeBucket = typeof saved.bucket === 'string' ? saved.bucket : '';
   let at = { bucket: '', prefix: '', starts: '' };
   let rows = [], next = null, loadedAt = 0, listError = '';
   let busy = false;
@@ -418,7 +619,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const box = make('div', 's3-gate-box');
     const exists = conn && known.some((other) => other.id === conn.id);
     if (conn && exists) {
-      box.append(make('div', 'empty-title', `⛁ ${conn.name || 'S3 저장소'}`), make('div', 'empty-hint', conn.endpoint || ''));
+      box.append(make('div', 'empty-title', `⛁ ${conn.name || 'S3 저장소'}`), make('div', 'empty-hint', placeText(conn)));
       const row = make('div', 'empty-actions');
       let password = null;
       if (conn.locked) {
@@ -446,6 +647,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         })),
         // 고르는 화면은 저장해 둔 접속 정보를 다시 읽어 보여 준다(다른 S3 항목에서 더하거나 지운 것이 보이게. 이 PC의 파일만 읽는다).
         button('다른 접속 정보…', '다른 저장소 고르기', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
+        button('설정 JSON 고치기…', '저장해 둔 접속 정보 파일을 글(JSON)로 고치기 (이 PC의 파일만 읽고 씁니다)', () => editVault()),
       );
       box.append(others, make('div', 'empty-hint s3-quiet', 'Cypher는 스스로 접속하지 않습니다(다시 켠 뒤에도). [접속]을 눌렀을 때만 저장소에 요청을 보냅니다.'));
     } else {
@@ -456,8 +658,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       for (const other of known) {
         const row = make('div', 'row');
         const use = make('button', 'row-title', `⛁ ${other.name}`);
-        use.append(make('span', 'template-summary', `${other.endpoint}${other.locked ? ' · 잠금 암호' : ''}`));
-        use.title = `${other.name}\n${other.endpoint}\n클릭: ${other.locked ? '고르기(잠금 암호를 묻습니다)' : '접속'}`;
+        // 지역은 따로 적어 둔 것만 보인다(적지 않은 것은 주소로 정하므로 줄을 늘리지 않는다. 풍선말에는 쓰는 지역이 나온다).
+        use.append(make('span', 'template-summary', `${other.endpoint}${other.region ? ` · 지역 ${other.region}` : ''}${other.bucket ? ` · 버킷 ${other.bucket}` : ''}${other.locked ? ' · 잠금 암호' : ''}${other.has_keys === false ? ' · 키 없음' : ''}`));
+        use.title = `${other.name}\n${placeText(other)}\n클릭: ${other.locked ? '고르기(잠금 암호를 묻습니다)' : '접속'}`;
         use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (other.locked) drawGate(); else connect(null); };
         const edit = make('button', 'close', '✎');
         edit.title = '이 접속 정보 고치기';
@@ -482,11 +685,14 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         gateProblem = '';
         onChange();
         loadKnown().then(() => { if (thenConnect && !info.locked) connect(null); });
-      })));
+      })), button('설정 JSON 고치기…', '저장해 둔 접속 정보 파일을 글(JSON)로 고치기 (이 PC의 파일만 읽고 씁니다)', () => editVault()));
       box.append(row);
     }
     $gate.replaceChildren(box);
   }
+
+  /** 설정 JSON 고치기 창을 띄운다. 저장하면 접속 정보 목록을 다시 읽는다(접속해 있으면 그 접속은 그대로 쓴다). */
+  const editVault = () => showVaultEditor(() => { gateProblem = ''; loadKnown(); });
 
   /** 접속한다(사용자가 눌렀을 때만 부른다). 키를 푼 뒤 지난번에 보던 곳(없으면 버킷 목록)을 연다. */
   async function connect(password = null) {
@@ -504,9 +710,14 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       drawGate();
       drawBar();
       onChange();
-      // 같은 저장소에 다시 접속하면 보던 곳을, 처음이거나 다른 저장소면 버킷 목록을 연다.
-      const first = (resumeConn === conn.id && resume) || 's3://';
+      // 같은 저장소에 다시 접속하면 보던 곳을, 처음이거나 다른 저장소면 접속 정보에 적어 둔 버킷(없으면 버킷 목록)을 연다.
+      // 다만 버킷 칸이 보던 곳을 적어 둔 뒤에 바뀌었으면 새 버킷으로 들어가고, 버킷을 적어 둔 접속 정보에서 보던 곳이
+      // 버킷 목록이면(버킷 목록을 볼 권한이 없는 키로 위로 올라갔다 끊은 경우) 적어 둔 버킷으로 들어간다.
+      const entry = conn.bucket ? `s3://${conn.bucket}/` : 's3://';
+      const keep = resumeConn === conn.id && resume && resumeBucket === (conn.bucket || '') && !(conn.bucket && !parseAddress(resume)?.bucket);
+      const first = keep ? resume : entry;
       resumeConn = conn.id;
+      resumeBucket = conn.bucket || '';
       await openAddress(first, { record: false });
       focus();
       return true;
@@ -527,6 +738,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     if (ask && !leavePreview()) return false;
     resume = addressOf(at);
     resumeConn = conn.id;
+    resumeBucket = conn.bucket || '';
     dropAsks(view);
     // 요청 이력은 끊은 뒤에도 볼 수 있게 받아 둔다(가려진 채로 온다). 받고 나면(받지 못해도) 앱의 접속을 버린다.
     const own = handle, name = conn.name;
@@ -557,9 +769,10 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   function connMenu(ev) {
     if (!connected()) return;
     showMenu(ev, [
-      { caption: `${conn.name} · ${conn.endpoint}` },
+      { caption: `${conn.name} · ${placeText(conn)}` },
       { label: '접속 끊기', action: () => disconnect() },
       { label: '이 주소 복사 (s3://…)', action: () => copyText(addressOf(at)) },
+      { label: '설정 JSON 고치기…', action: () => editVault() },
     ]);
   }
 
@@ -1614,7 +1827,12 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     focus,
     title,
     /** 다시 만들 때 쓸 것: 접속 정보의 번호와 이름, 보던 곳. 키는 여기에 없다. */
-    state: () => ({ conn: conn?.id || '', name: conn?.name || '', path: connected() ? addressOf(at) : (conn && resumeConn === conn.id ? resume : '') }),
+    state: () => ({
+      conn: conn?.id || '', name: conn?.name || '',
+      path: connected() ? addressOf(at) : (conn && resumeConn === conn.id ? resume : ''),
+      // 보던 곳을 적어 둘 때의 "들어갈 버킷"(접속해 있으면 그 접속의 것).
+      bucket: connected() ? (conn.bucket || '') : resumeBucket,
+    }),
     async close() {
       const running = [...jobs.values()].filter((job) => !job.finished).length;
       if (running && !confirm(`S3 "${title()}"에서 진행 중인 작업 ${running}개를 멈추고 닫을까요?`)) return false;
@@ -1662,6 +1880,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     answer: (job, value) => invoke('s3_job_answer', { job, answer: value }),
     history: () => (connected() ? invoke('s3_history', { handle }) : Promise.resolve(past?.list || [])),
     showHistory,
+    editVault,
     busy: () => busy,
     problem: () => listError || gateProblem,
     more: () => !!next,

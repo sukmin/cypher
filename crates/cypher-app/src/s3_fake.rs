@@ -37,6 +37,8 @@ struct State {
     /// 복사를 모르는 저장소 흉내: 복사 요청을 본문 없는 쓰기로 받아 빈 객체를 만들고 빈 답을 준다.
     blind_copy: bool,
     deny: Option<String>,
+    /// 지역을 따지는 저장소 흉내: 서명(V4)에 넣은 지역이 이 이름이 아니면 거절한다.
+    region: Option<String>,
     counter: u32,
 }
 
@@ -207,6 +209,11 @@ impl Fake {
     pub fn set_deny(&self, method: &str) {
         self.lock().deny = Some(method.to_string());
     }
+
+    /// 지역을 따지는 저장소처럼 굴게 한다: 서명(V4)에 넣은 지역이 그 이름이 아니면 거절한다(V2 서명은 지역이 없어 따지지 않는다).
+    pub fn set_region(&self, region: &str) {
+        self.lock().region = Some(region.to_string());
+    }
 }
 
 fn serve(stream: TcpStream, state: &Mutex<State>) {
@@ -243,7 +250,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         let reply = {
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             state.log.push(format!("{} {}", incoming.method, target));
-            match verify(&incoming) {
+            match verify(&incoming).and_then(|()| check_region(&incoming, state.region.as_deref())) {
                 Err(reply) => reply,
                 Ok(()) if state.deny.as_deref() == Some(incoming.method.as_str()) => error(403, "AccessDenied", "Access Denied"),
                 Ok(()) => handle(&mut state, &incoming),
@@ -263,6 +270,17 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         }
         let _ = out.flush();
     }
+}
+
+/// 서명(V4)에 넣은 지역이 저장소의 지역과 같은지 본다(지역을 따지는 저장소일 때만).
+fn check_region(incoming: &Incoming, wanted: Option<&str>) -> Result<(), Reply> {
+    let (Some(wanted), Some(rest)) = (wanted, incoming.header("authorization").strip_prefix("AWS4-HMAC-SHA256 ")) else { return Ok(()) };
+    // Credential=키/날짜/지역/s3/aws4_request
+    let given = rest.split(',').map(str::trim).find_map(|part| part.strip_prefix("Credential=")).and_then(|scope| scope.split('/').nth(2)).unwrap_or("");
+    if given == wanted {
+        return Ok(());
+    }
+    Err(error(400, "AuthorizationHeaderMalformed", &format!("The authorization header is malformed; the region '{given}' is wrong; expecting '{wanted}'")))
 }
 
 /// 서명을 저장소처럼 다시 계산해 견준다.
