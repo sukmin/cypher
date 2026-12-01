@@ -244,8 +244,11 @@ pub fn session_create(
     ssh: Option<cypher_core::ssh::SshTarget>,
     clone_of: Option<u32>,
     group: Option<String>,
+    password: Option<String>,
     on_output: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
+    // SSH 접속 창에 저장하지 않고 적은 비밀번호(이번 접속에 한 번만 쓴다). 받은 글은 바로 지울 수 있게 감싼다.
+    let password = password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new);
     let profile = state.config.profile(&profile).ok_or("알 수 없는 프로필입니다")?;
     // SSH 세션: 앱의 기본 `ssh` 프로필. 사용자가 설정 파일에서 같은 번호로 인자까지 적어 둔 프로필(예전부터 쓰던 것)은
     // 그 인자대로 띄우는 보통 프로필로 둔다(접속할 곳을 덧붙이면 그것이 원격 명령으로 실행된다).
@@ -258,7 +261,8 @@ pub fn session_create(
     let log = Log::default();
 
     // 내장 SSH: 이 앱이 직접 접속한다. 다루지 못하는 접속(~/.ssh/config의 ProxyJump 등)이면 아래에서 OpenSSH(ssh.exe)로 띄운다.
-    // 화면은 주소와 포트만 넘긴다: 사용자 이름·비밀번호는 어느 쪽이든 세션 화면에서 묻는다.
+    // 화면은 주소·포트와 저장한 사용자 이름을 넘긴다. 저장한 비밀번호는 화면을 거치지 않고 여기서 금고 파일에서 꺼낸다
+    // (주소·포트·사용자 이름이 저장한 것과 같을 때만). 모르는 것은 어느 쪽이든 세션 화면에서 묻는다.
     let ssh_env = is_ssh.then(|| crate::sshc::SshEnv::system(state.config.ssh.keepalive));
     if let Some(env) = ssh_env.clone() {
         let target = ssh.as_ref().ok_or("접속할 주소가 없습니다. 워크스페이스 이름 줄의 + → \"+ SSH 세션\"으로 접속하세요.")?;
@@ -269,6 +273,11 @@ pub fn session_create(
             let scope = group.unwrap_or_default();
             // 연결 복제: 그 세션의 연결이 살아 있으면 채널만 하나 더 연다(다시 인증하지 않는다).
             let share = clone_of.and_then(|other| session(&state, other).ok()).and_then(|term| term.connection());
+            // 저장한 계정의 비밀번호: 사용자 이름을 넘겨받았을 때만 찾는다(연결 복제는 다시 인증하지 않으므로 찾지 않는다).
+            let saved = match (share.is_some(), target.given_user()) {
+                (false, Some(user)) => password.or_else(|| crate::ssh_vault::password_for(&crate::ssh_vault::vault_path(), &target.target, target.port.unwrap_or(0), user)),
+                _ => None,
+            };
             let id = state.next_id.fetch_add(1, Ordering::Relaxed);
             let (tee, exit_log, exit_app, ready_app) = (log.clone(), log.clone(), app.clone(), app.clone());
             // 등록이 끝나기 전에 종료 알림이 먼저 지우려 들지 않도록 잠근 채로 띄운다.
@@ -278,6 +287,7 @@ pub fn session_create(
                 env,
                 share,
                 scope,
+                saved,
                 (cols, rows),
                 move |bytes| {
                     tee.feed(bytes);

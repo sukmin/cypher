@@ -87,6 +87,16 @@ pub fn clipboard_write(text: String) -> Result<(), String> {
     arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)).map_err(|e| e.to_string())
 }
 
+/// 비밀(접속 정보 내보내기의 암호화 토큰)을 복사한다: Windows의 클립보드 기록과 클라우드 동기화에는 남기지 않는다.
+#[tauri::command]
+pub fn clipboard_write_secret(text: String) -> Result<(), String> {
+    use arboard::SetExtWindows;
+    let mut text = zeroize::Zeroizing::new(text);
+    arboard::Clipboard::new()
+        .and_then(|mut cb| cb.set().exclude_from_history().exclude_from_cloud().text(std::mem::take(&mut *text)))
+        .map_err(|e| e.to_string())
+}
+
 fn save_png(width: u32, height: u32, rgba: &[u8]) -> Result<PathBuf, String> {
     let dir = paste_dir().ok_or("저장 폴더를 찾지 못했습니다")?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

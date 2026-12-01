@@ -1,8 +1,10 @@
 //! 내장 SSH: Cypher가 직접 SSH로 서버에 접속해 터미널 세션 하나를 연다.
 //!
-//! - 화면은 주소와 포트만 넘긴다. 접속·인증에 필요한 물음(사용자 이름, 처음 보는 서버의 키, 키 파일의 암호, 비밀번호,
-//!   서버가 묻는 2단계 인증)은 그 세션의 화면에서 묻고 그 화면에서 친 글로 답한다. 어느 것도 저장하지 않는다.
+//! - 화면은 주소·포트와, 저장한 서버면 그 사용자 이름을 넘긴다. 접속·인증에 필요한 물음(사용자 이름, 처음 보는 서버의 키,
+//!   키 파일의 암호, 비밀번호, 서버가 묻는 2단계 인증)은 그 세션의 화면에서 묻고 그 화면에서 친 글로 답한다.
 //!   `~/.ssh/config`에 User를 적어 둔 호스트는 그 사용자로 접속한다(묻지 않는다).
+//! - 저장한 서버에 비밀번호를 저장해 두었으면(`ssh_vault`) 앱이 그것을 받아, 서버가 비밀번호를 물을 때 한 번만 대신 답한다.
+//!   틀리면 지금처럼 화면에서 묻는다(같은 비밀번호로 거듭 시도하지 않는다).
 //! - 인증을 마친 연결은 세션끼리 나눠 쓸 수 있다: "연결 복제"는 같은 연결에 채널을 하나 더 열어, 다시 인증하지 않는다.
 //!   같은 서버에 같은 사용자로 인증을 마친 연결이 있으면 새 세션도 사용자 이름을 받은 뒤 그 연결을 같이 쓴다.
 //!   연결은 그 연결을 쓰는 마지막 세션이 끝날 때 닫는다.
@@ -18,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
+use zeroize::Zeroizing;
 
 /// 접속에 쓰는 이 컴퓨터의 값. 시험에서는 사용자의 `~/.ssh` 대신 시험 폴더를 준다.
 #[derive(Clone, Debug)]
@@ -103,9 +106,12 @@ pub fn unsupported(spec: &SshTarget, env: &SshEnv) -> Option<String> {
     settings.proxy.or(settings.unsupported).map(|what| format!("~/.ssh/config의 {what}"))
 }
 
-/// 묻지 않고도 아는 사용자 이름: 접속할 곳에 적힌 것(`사용자@호스트`), 없으면 `~/.ssh/config`의 User.
+/// 묻지 않고도 아는 사용자 이름: 저장한 서버의 사용자 이름, 접속할 곳에 적힌 것(`사용자@호스트`), `~/.ssh/config`의 User 차례.
 /// 모르면 None(세션 화면에서 묻는다).
 pub fn login_user(spec: &SshTarget, env: &SshEnv) -> Option<String> {
+    if let Some(user) = spec.given_user() {
+        return Some(user.to_string());
+    }
     let (given, alias) = rules::split_target(&spec.target);
     known_user(given, &env.settings(alias))
 }
@@ -286,12 +292,14 @@ impl SshTerm {
     /// `share`가 살아 있는 연결이면 그 연결에 채널만 연다(다시 인증하지 않는다). 로그인을 마치고 셸이 열리면 `on_ready`가
     /// 로그인한 사용자 이름을 받아, 끝나면 `on_exit`가 한 번 불린다.
     /// `scope`는 이 세션이 든 워크스페이스다: 연결은 같은 워크스페이스의 세션끼리만 같이 쓴다.
+    /// `saved`는 저장한 서버의 비밀번호다(`spec`의 사용자로 접속할 때 서버가 비밀번호를 물으면 한 번만 대신 답한다).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         spec: SshTarget,
         env: SshEnv,
         share: Option<Arc<Conn>>,
         scope: String,
+        saved: Option<Zeroizing<String>>,
         size: (u16, u16),
         on_output: impl Fn(&[u8]) + Send + Sync + 'static,
         on_ready: impl FnOnce(&str) + Send + 'static,
@@ -307,7 +315,7 @@ impl SshTerm {
         let output: Output = Arc::new(on_output);
         tauri::async_runtime::spawn(async move {
             let mut io = Io { input: input_rx, output, killed: killed_rx, size, ready: Some(Box::new(on_ready)) };
-            let code = run(&mut io, spec, env, share, held, paused_rx, slot).await;
+            let code = run(&mut io, spec, env, share, held, saved, paused_rx, slot).await;
             on_exit(code);
         });
         SshTerm { input, paused, killed, conn, scope }
@@ -491,12 +499,14 @@ enum Step {
 }
 
 /// 접속하고(또는 나눠 쓸 연결에 붙고) 셸을 열어 끝날 때까지 잇는다. 종료 코드를 돌려준다.
+#[allow(clippy::too_many_arguments)]
 async fn run(
     io: &mut Io,
     spec: SshTarget,
     env: SshEnv,
     share: Option<Arc<Conn>>,
     scope: Arc<Mutex<String>>,
+    saved: Option<Zeroizing<String>>,
     paused: watch::Receiver<bool>,
     slot: Arc<Mutex<Option<Arc<Conn>>>>,
 ) -> Option<u32> {
@@ -516,7 +526,7 @@ async fn run(
     }
     let conn = match shared {
         Some(conn) => conn,
-        None => match login(io, &spec, &env, &scope).await {
+        None => match login(io, &spec, &env, &scope, saved).await {
             Some((conn, with)) => {
                 entered = with;
                 conn
@@ -574,27 +584,38 @@ async fn join(io: &mut Io, conn: Arc<Conn>, scope: &str) -> Result<Option<Arc<Co
     }
 }
 
-/// 사용자 이름을 정하고 로그인한다. 사용자 이름을 모르면(화면은 주소와 포트만 넘긴다) 세션 화면에서 묻는다.
+/// 사용자 이름을 정하고 로그인한다. 저장한 서버의 사용자 이름이 있으면 그것으로 먼저 해 보고(`saved`는 그 계정의 비밀번호),
+/// 사용자 이름을 모르면 세션 화면에서 묻는다.
 /// 같은 워크스페이스에서 같은 서버에 같은 사용자로 인증을 마친 연결이 있으면 그것을 같이 쓴다
 /// (다른 워크스페이스의 연결은 같이 쓰지 않고 새로 접속한다). 워크스페이스는 사용자 이름을 받은 뒤에 읽는다:
 /// 사용자 이름을 묻는 동안 세션을 다른 워크스페이스로 옮겼으면 옮겨 간 워크스페이스의 연결을 찾아야 한다.
 /// 연결과, 그 연결에 들 때 적은 워크스페이스를 돌려준다.
-/// 물어서 정한 사용자로 로그인하지 못했으면(비밀번호가 틀림, 비밀번호를 묻는 중에 Ctrl+C) 사용자 이름부터 다시 묻는다.
+/// 저장한 사용자 이름이나 물어서 정한 사용자로 로그인하지 못했으면(비밀번호가 틀림, 비밀번호를 묻는 중에 Ctrl+C) 사용자 이름부터 다시 묻는다
+/// (`~/.ssh/config`의 User로 접속하는 호스트는 다시 묻지 않고 그만둔다).
 /// 사용자 이름을 묻는 데서 Ctrl+C·Ctrl+D를 치거나 접속 자체가 안 되면(주소, 서버 키) 그만둔다.
-async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String>) -> Option<(Arc<Conn>, String)> {
+async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String>, saved: Option<Zeroizing<String>>) -> Option<(Arc<Conn>, String)> {
     let (given, alias) = rules::split_target(&spec.target);
     let settings = env.settings(alias);
     let known = known_user(given, &settings);
-    if known.is_none() {
+    // 저장한 서버의 사용자 이름: 처음 한 번 쓴다(로그인하지 못하면 다음부터는 묻는다).
+    let mut preset = spec.given_user().map(str::to_string);
+    let mut saved = saved;
+    if known.is_none() && preset.is_none() {
         let (host, port) = endpoint(spec, &settings, alias);
         io.note(&format!("[내장 SSH로 {}에 접속합니다]", host_port(&host, port)));
     }
     loop {
-        let user = match &known {
-            Some(user) => user.clone(),
-            None => ask_user(io).await?,
+        let from_preset = preset.is_some();
+        let user = match (preset.take(), &known) {
+            (Some(user), _) => user,
+            (None, Some(user)) => user.clone(),
+            (None, None) => ask_user(io).await?,
         };
         let plan = plan(spec, env, &user);
+        // 저장한 비밀번호는 저장한 사용자 이름으로 처음 접속할 때만 쓴다.
+        if from_preset {
+            *plan.saved.lock().unwrap() = saved.take();
+        }
         let scope = scope.lock().unwrap().clone();
         let scope = scope.as_str();
         match live_conn(&plan.host, plan.port, &plan.user, scope) {
@@ -808,9 +829,16 @@ struct Plan {
     strict: bool,
     hash: bool,
     timeout: Duration,
+    /// 저장한 비밀번호(한 번만 쓴다: 서버가 비밀번호를 처음 물을 때 꺼내 답하고 나면 비운다).
+    saved: Mutex<Option<Zeroizing<String>>>,
 }
 
 impl Plan {
+    /// 저장한 비밀번호를 꺼낸다(한 번만 나온다).
+    fn take_saved(&self) -> Option<Zeroizing<String>> {
+        self.saved.lock().unwrap().take()
+    }
+
     /// known_hosts에 이 서버에 대해 적혀 있는 키의 종류들.
     fn known_algorithms(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -889,7 +917,17 @@ fn plan(spec: &SshTarget, env: &SshEnv, user: &str) -> Plan {
         strict: settings.strict_host_key_checking.as_deref() == Some("yes"),
         hash: settings.hash_known_hosts.unwrap_or(false),
         timeout: Duration::from_secs(settings.connect_timeout.unwrap_or(15).clamp(1, 300)),
+        saved: Mutex::new(None),
     }
+}
+
+/// 서버가 키보드 대화식으로 묻는 것이 비밀번호인지(저장한 비밀번호로 대신 답해도 되는지). 새 비밀번호·확인·일회용 번호는 아니다.
+fn asks_password(prompt: &str) -> bool {
+    // 계정·서버 이름(`user@host`, `host's`)에 든 낱말(newton, tokenhost …)로 판단하지 않게 그 부분은 뺀다.
+    let lower: String = prompt.to_lowercase().split_whitespace().filter(|word| !word.contains('@') && !word.contains("'s")).collect::<Vec<_>>().join(" ");
+    let password = lower.contains("password") || lower.contains("비밀번호") || lower.contains("암호");
+    let other = ["new", "again", "retype", "confirm", "새 ", "다시", "확인", "otp", "code", "token"].iter().any(|word| lower.contains(word));
+    password && !other
 }
 
 /// 접속해 본 결과.
@@ -1269,6 +1307,13 @@ async fn keyboard(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Plan)
                     } else {
                         shown
                     };
+                    if !prompt.echo && asks_password(&prompt.prompt) {
+                        if let Some(saved) = plan.take_saved() {
+                            io.say(&format!("{shown}{GRAY}(저장한 비밀번호){RESET}\n"));
+                            answers.push(saved.to_string());
+                            continue;
+                        }
+                    }
                     let Some(answer) = io.ask(&shown, prompt.echo).await else { return Outcome::Abort };
                     answers.push(answer);
                 }
@@ -1286,14 +1331,25 @@ async fn keyboard(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Plan)
 }
 
 async fn password(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Plan) -> Outcome {
-    let Some(secret) = io.ask(&format!("{}@{}의 비밀번호: ", plan.user, plan.host), false).await else { return Outcome::Abort };
+    let prompt = format!("{}@{}의 비밀번호: ", plan.user, plan.host);
+    let saved = plan.take_saved();
+    let secret = match &saved {
+        Some(saved) => {
+            io.say(&format!("{prompt}{GRAY}(저장한 비밀번호){RESET}\n"));
+            saved.to_string()
+        }
+        None => {
+            let Some(secret) = io.ask(&prompt, false).await else { return Outcome::Abort };
+            secret
+        }
+    };
     match handle.authenticate_password(plan.user.clone(), secret).await {
         Ok(russh::client::AuthResult::Success) => Outcome::Done,
         Ok(russh::client::AuthResult::Failure { remaining_methods, partial_success }) => {
             if partial_success {
                 return Outcome::Partial(methods_of(&remaining_methods));
             }
-            io.fail("비밀번호가 맞지 않습니다.");
+            io.fail(if saved.is_some() { "저장한 비밀번호가 맞지 않습니다. 직접 입력하세요." } else { "비밀번호가 맞지 않습니다." });
             Outcome::More(methods_of(&remaining_methods))
         }
         Err(err) => {
@@ -1565,17 +1621,28 @@ mod tests {
 
         /// 그 워크스페이스(`scope`)의 세션으로 연다.
         fn open_in(scope: &str, target: &str, port: u16, env: &SshEnv, share: Option<Arc<Conn>>) -> Probe {
+            let spec = SshTarget { target: target.into(), port: Some(port), user: None };
+            Probe::launch(scope, spec, env, share, None)
+        }
+
+        /// 저장한 서버처럼 연다: 사용자 이름과 저장한 비밀번호를 준다.
+        fn saved(target: &str, port: u16, user: &str, password: Option<&str>, env: &SshEnv) -> Probe {
+            let spec = SshTarget { target: target.into(), port: Some(port), user: Some(user.into()) };
+            Probe::launch("일", spec, env, None, password.map(|p| Zeroizing::new(p.to_string())))
+        }
+
+        fn launch(scope: &str, spec: SshTarget, env: &SshEnv, share: Option<Arc<Conn>>, saved: Option<Zeroizing<String>>) -> Probe {
             let seen = Arc::new(Mutex::new(String::new()));
             let exit = Arc::new(Mutex::new(None));
             let (out, done) = (seen.clone(), exit.clone());
             let ready = Arc::new(Mutex::new(None));
             let opened = ready.clone();
-            let spec = SshTarget { target: target.into(), port: Some(port) };
             let term = SshTerm::start(
                 spec,
                 env.clone(),
                 share,
                 scope.to_string(),
+                saved,
                 (80, 24),
                 move |bytes| out.lock().unwrap().push_str(&String::from_utf8_lossy(bytes)),
                 move |user: &str| *opened.lock().unwrap() = Some(user.to_string()),
@@ -1878,6 +1945,82 @@ mod tests {
         });
     }
 
+    /// 이미 아는 서버로 적어 둔 시험용 홈.
+    fn known_env(name: &str, port: u16, public: &PublicKey) -> SshEnv {
+        let env = test_env(name);
+        let blob = public.to_openssh().unwrap().split_whitespace().nth(1).unwrap().to_string();
+        std::fs::write(env.home.join(".ssh").join("known_hosts"), format!("{}\n", rules::known_host_line("127.0.0.1", port, "ssh-ed25519", &blob))).unwrap();
+        env
+    }
+
+    #[test]
+    fn 저장한_계정은_묻지_않고_저장한_비밀번호로_한_번_해_본다() {
+        tauri::async_runtime::block_on(async {
+            // 비밀번호 방식: 저장한 사용자 이름과 비밀번호로 묻지 않고 들어간다.
+            let (port, public, auths) = serve().await;
+            let env = known_env("saved", port, &public);
+            let probe = Probe::saved("127.0.0.1", port, "tester", Some("secret"), &env);
+            probe.wait_for("welcome").await;
+            let seen = probe.seen.lock().unwrap().clone();
+            assert!(!seen.contains("사용자 이름: ") && seen.contains("(저장한 비밀번호)") && !seen.contains("secret"), "{seen}");
+            assert_eq!(probe.user().as_deref(), Some("tester"));
+            assert_eq!(auths.load(Ordering::SeqCst), 1);
+            probe.term.kill();
+            probe.wait_exit().await;
+
+            // 저장한 비밀번호가 틀리면 한 번만 해 보고 화면에서 묻는다.
+            let probe = Probe::saved("127.0.0.1", port, "tester", Some("old-secret"), &env);
+            probe.wait_for("저장한 비밀번호가 맞지 않습니다").await;
+            probe.wait_for("tester@127.0.0.1의 비밀번호: ").await;
+            probe.term.write(b"secret\r");
+            probe.wait_for("welcome").await;
+            assert_eq!(probe.seen.lock().unwrap().matches("(저장한 비밀번호)").count(), 1);
+            probe.term.kill();
+            probe.wait_exit().await;
+
+            // 사용자 이름만 저장했으면 비밀번호만 묻는다. 로그인하지 못하면 사용자 이름부터 다시 묻는다.
+            let probe = Probe::saved("127.0.0.1", port, "nobody-here", None, &env);
+            probe.wait_for("nobody-here@127.0.0.1의 비밀번호: ").await;
+            assert!(!probe.seen.lock().unwrap().contains("사용자 이름: "));
+            for _ in 0..3 {
+                probe.term.write(b"x\r");
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            probe.wait_for("사용자 이름: ").await;
+            probe.term.write(b"tester\r");
+            probe.wait_for("tester@127.0.0.1의 비밀번호: ").await;
+            probe.term.write(b"secret\r");
+            probe.wait_for("welcome").await;
+            assert_eq!(probe.user().as_deref(), Some("tester"));
+            probe.term.kill();
+            probe.wait_exit().await;
+            let _ = std::fs::remove_dir_all(&env.home);
+
+            // 키보드 대화식: 비밀번호 칸만 저장한 비밀번호로 답하고, 일회용 번호는 묻는다.
+            let (port, public, auths) = serve_with(true).await;
+            let env = known_env("saved-kbd", port, &public);
+            let probe = Probe::saved("127.0.0.1", port, "tester", Some("secret"), &env);
+            probe.wait_for("일회용 번호: ").await;
+            assert!(probe.seen.lock().unwrap().contains("(저장한 비밀번호)"));
+            probe.term.write(b"123456\r");
+            probe.wait_for("welcome").await;
+            assert_eq!(auths.load(Ordering::SeqCst), 1);
+            probe.term.kill();
+            probe.wait_exit().await;
+            let _ = std::fs::remove_dir_all(&env.home);
+        });
+    }
+
+    #[test]
+    fn 비밀번호를_묻는_칸만_저장한_비밀번호로_답한다() {
+        for yes in ["Password: ", "tester@host's password:", "비밀번호: ", "암호:", "(ops@newton.corp) Password:", "deploy@tokenhost's password:"] {
+            assert!(asks_password(yes), "{yes}");
+        }
+        for no in ["New password: ", "Retype new password:", "Verification code:", "일회용 번호: ", "새 비밀번호: ", "OTP password:"] {
+            assert!(!asks_password(no), "{no}");
+        }
+    }
+
     #[test]
     fn 서버_키가_바뀌었으면_접속하지_않는다() {
         tauri::async_runtime::block_on(async {
@@ -1994,7 +2137,7 @@ mod tests {
         assert_eq!(web.identities, [env.home.join(".ssh").join("web_key")]);
         assert_eq!(web.learn, Some(env.home.join(".ssh").join("known_hosts")));
         // 적어 준 포트가 설정 파일보다 먼저다.
-        let given = plan(&SshTarget { target: "web".into(), port: Some(22) }, &env, "root");
+        let given = plan(&SshTarget { target: "web".into(), port: Some(22), user: None }, &env, "root");
         assert_eq!((given.user.as_str(), given.port), ("root", 22));
         // Include한 파일의 값, 기본 키 파일
         let db = plan(&spec("db"), &env, "물은사람");

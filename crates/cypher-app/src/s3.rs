@@ -1166,6 +1166,8 @@ pub struct JobEvent {
     skipped: u64,
     /// 저장소(내려받기에서는 이 PC)에 바뀐 것이 있는지
     changed: bool,
+    /// 화면이 시작하지 않은 작업(탐색기로 끌어다 놓기): 화면은 끝나면 스스로 정리한다.
+    detached: bool,
 }
 
 type Sink = Box<dyn Fn(&JobEvent) + Send>;
@@ -2025,6 +2027,24 @@ pub fn s3_copy(app: AppHandle, handle: u32, plan: CopyPlan) -> Result<u32, Strin
     let client = client(handle)?;
     let title = if plan.rename.is_some() { "이름 바꾸기" } else if plan.remove { "옮기기" } else { "복사" };
     Ok(start_job(handle, title, sink_of(app), move |run| copy(&client, &plan, run)))
+}
+
+// ── 탐색기로 끌어다 놓기 ──
+
+#[path = "s3_drag.rs"]
+mod drag;
+
+/// 고른 객체·폴더를 탐색기로 끌기 시작한다(화면이 줄을 끌기 시작할 때 부른다). 놓인 폴더에 탐색기가 내려받고,
+/// 그 진행은 작업 줄에 "탐색기로 다운로드"로 보인다. 끌기가 끝나면 `s3-drag`로 알린다.
+/// 비동기 명령으로 둔다: 동기 명령은 웹뷰의 요청 처리 안에서 본창의 줄로 돌아, 끌기(모달 루프)가 그 처리 안에 겹친다.
+/// 비동기면 `run_on_main_thread`가 끌기를 이벤트 루프에 넣는다.
+#[tauri::command]
+pub async fn s3_drag_out(app: AppHandle, handle: u32, bucket: String, base: String, items: Vec<Item>) -> Result<(), String> {
+    let client = client(handle)?;
+    if items.is_empty() || bucket.is_empty() {
+        return Err("끌어 놓을 것이 없습니다.".into());
+    }
+    drag::start(app, handle, client, bucket, base, items)
 }
 
 #[cfg(test)]

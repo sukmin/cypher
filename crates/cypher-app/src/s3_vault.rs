@@ -34,7 +34,7 @@ const MAGIC: &[u8; 4] = b"CYS1";
 const PBKDF2_ROUNDS: u32 = 600_000;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
-const MAX_CONNECTIONS: usize = 200;
+pub const MAX_CONNECTIONS: usize = 200;
 /// 잠금 암호의 가장 짧은 길이.
 const MIN_PASSWORD: usize = 8;
 /// 금고 파일의 판. 2부터 `region`은 사용자가 적은 지역이다(비어 있으면 주소를 보고 정한다).
@@ -43,7 +43,7 @@ const VERSION: u32 = 2;
 /// 지역 이름과 접속 정보 번호의 가장 긴 길이.
 const MAX_LABEL: usize = 64;
 /// 글 파일의 맨 앞에 붙기도 하는 표(UTF-8 BOM).
-const BOM: &str = "\u{feff}";
+pub(crate) const BOM: &str = "\u{feff}";
 
 /// 금고 파일을 읽고 쓰는 동안 잡는다(읽고 → 고치고 → 쓰는 사이에 다른 저장이 끼지 않게).
 static LOCK: Mutex<()> = Mutex::new(());
@@ -219,7 +219,7 @@ extern "system" {
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
 
 /// Windows 계정 잠금(DPAPI)을 걸거나 푼다. `entropy`는 같은 값으로 풀어야 하는 덧붙임 값이다.
-fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     let len = |bytes: &[u8]| u32::try_from(bytes.len()).map_err(|_| "너무 큰 값입니다.".to_string());
     let input = Blob { len: len(data)?, data: data.as_ptr() as *mut u8 };
     let extra = Blob { len: len(entropy)?, data: entropy.as_ptr() as *mut u8 };
@@ -250,7 +250,7 @@ fn dpapi(data: &[u8], entropy: &[u8], protect: bool) -> Result<Vec<u8>, String> 
     Ok(bytes)
 }
 
-fn random(buffer: &mut [u8]) -> Result<(), String> {
+pub(crate) fn random(buffer: &mut [u8]) -> Result<(), String> {
     ring::rand::SystemRandom::new().fill(buffer).map_err(|_| "난수를 만들지 못했습니다.".to_string())
 }
 
@@ -604,7 +604,7 @@ struct EditedVault {
 }
 
 /// JSON을 읽지 못한 까닭을 줄·칸과 함께 적는다. 자주 나는 것은 우리말로 옮긴다.
-fn json_problem(error: &serde_json::Error) -> String {
+pub(crate) fn json_problem(error: &serde_json::Error) -> String {
     let text = error.to_string();
     // serde_json은 까닭 끝에 " at line N column M"을 붙인다: 떼고 앞에 우리말로 적는다.
     let message = text.rsplit_once(" at line ").map_or(text.as_str(), |(head, _)| head);
@@ -743,6 +743,203 @@ pub fn write_text_at(path: &Path, text: &str, base: &str) -> Result<Vec<ConnInfo
     let vault = Vault { version: VERSION, connections };
     store(path, &vault)?;
     Ok(vault.connections.iter().map(ConnInfo::from).collect())
+}
+
+// ───────────────────────── 내보내기·가져오기 ─────────────────────────
+// 다른 PC로 옮기거나 백업하려고 접속 정보를 내보내고 가져온다(`conn_io.rs`). 여기서는 키를 풀어 꺼내고(내보내기) 받은 키를 다시 암호화해 저장한다(가져오기).
+// 꺼낸 키는 디스크에 그대로 쓰지 않는다: `conn_io`가 내보낼 때 무작위 암호화 토큰으로 암호화한다(파일과 토큰이 함께 있어야 열린다).
+
+/// 내보내는 접속 정보의 S3 접속 정보 하나(키는 원문. 내보낼 때 암호화 토큰으로 통째로 암호화한다: conn_io.rs).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainConn {
+    #[serde(default)]
+    pub name: String,
+    pub endpoint: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub region: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bucket: String,
+    #[serde(default = "yes")]
+    pub path_style: bool,
+    #[serde(default)]
+    pub signature: String,
+    #[serde(default)]
+    pub insecure: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub access_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub secret_key: String,
+}
+
+impl Drop for PlainConn {
+    fn drop(&mut self) {
+        self.access_key.zeroize();
+        self.secret_key.zeroize();
+    }
+}
+
+/// 저장해 둔 접속 정보를 내보낼 모양으로 꺼낸다(키는 풀어서). `unlock`은 잠금 비밀번호로 잠근 접속 정보의 번호 → 잠금 비밀번호다.
+/// 잠금 비밀번호를 주지 않은 것과 풀 수 없는 것(다른 Windows 계정에서 저장한 것)은 키 없이 내보내고 이름을 함께 돌려준다.
+/// 준 잠금 비밀번호가 틀리면 내보내지 않는다(잘못 친 것을 모르고 키 없는 파일을 만들지 않게).
+pub fn export_at(path: &Path, unlock: &HashMap<String, String>) -> Result<(Vec<PlainConn>, Vec<String>), String> {
+    let connections = {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        load(path)?.connections
+    };
+    let mut out = Vec::with_capacity(connections.len());
+    let mut missing = Vec::new();
+    for stored in connections {
+        let given = unlock.get(&stored.id).map(String::as_str).filter(|p| !p.is_empty());
+        let keys = if stored.secret.trim().is_empty() || (stored.locked && given.is_none()) {
+            None
+        } else {
+            match open(&stored.id, &stored.secret, given) {
+                Ok(keys) => Some(keys),
+                Err(why) if stored.locked && why.contains("맞지 않습니다") => return Err(format!("\"{}\": {why}", stored.name)),
+                Err(_) => None,
+            }
+        };
+        if keys.is_none() {
+            missing.push(stored.name.clone());
+        }
+        let (access_key, secret_key) = keys.as_ref().map(|k| (k.access.clone(), k.secret.clone())).unwrap_or_default();
+        out.push(PlainConn {
+            name: stored.name.clone(),
+            endpoint: stored.endpoint.clone(),
+            region: stored.region.clone(),
+            bucket: stored.bucket.clone(),
+            path_style: stored.path_style,
+            signature: stored.signature.clone(),
+            insecure: stored.insecure,
+            access_key,
+            secret_key,
+        });
+    }
+    Ok((out, missing))
+}
+
+/// 가져올 접속 정보 하나를 다듬은 것.
+struct Checked {
+    name: String,
+    endpoint: String,
+    region: String,
+    bucket: String,
+    path_style: bool,
+    signature: String,
+    insecure: bool,
+}
+
+fn checked(list: &[PlainConn]) -> Result<Vec<Checked>, String> {
+    let mut out = Vec::with_capacity(list.len());
+    for (index, conn) in list.iter().enumerate() {
+        let at = |why: String| format!("S3 {}번째 접속 정보: {why}", index + 1);
+        let endpoint = Endpoint::parse(&conn.endpoint, conn.path_style).map_err(at)?;
+        let region = check_region(&conn.region).map_err(at)?;
+        let bucket = check_bucket(&conn.bucket).map_err(at)?;
+        let signature = match conn.signature.trim().to_ascii_lowercase().as_str() {
+            "" | "v4" => "v4",
+            "v2" => "v2",
+            other => return Err(at(format!("signature는 \"v4\"나 \"v2\"로 적습니다(\"{other}\"는 알 수 없는 값입니다)."))),
+        };
+        if conn.access_key.trim().is_empty() != conn.secret_key.trim().is_empty() {
+            return Err(at("access_key와 secret_key는 둘 다 적거나 둘 다 뺍니다.".into()));
+        }
+        let name = match conn.name.trim() {
+            "" => endpoint.host.clone(),
+            name => name.chars().take(80).collect(),
+        };
+        out.push(Checked { name, endpoint: endpoint.display(), region, bucket, path_style: conn.path_style, signature: signature.into(), insecure: conn.insecure });
+    }
+    Ok(out)
+}
+
+/// 이미 있는 접속 정보 가운데 가져올 것과 같은 것: 이름과 주소가 같은 것.
+fn same_conn(stored: &Stored, conn: &Checked) -> bool {
+    stored.name == conn.name && stored.endpoint == conn.endpoint
+}
+
+/// 가져올 접속 정보 하나를 미리 본 것.
+#[derive(Debug, Serialize)]
+pub struct ConnPreview {
+    pub name: String,
+    pub endpoint: String,
+    pub keys: bool,
+    /// 이름과 주소가 같은 접속 정보가 이미 있어 그것을 고치게 되는지.
+    pub replaces: bool,
+    /// 잠금 비밀번호로 잠가 둔 것을 키가 든 줄로 덮어써, 잠금 비밀번호가 풀리게 되는지.
+    pub unlocks: bool,
+    /// 서버 인증서를 확인하지 않는 설정인지.
+    pub insecure: bool,
+}
+
+pub fn preview_at(path: &Path, list: &[PlainConn]) -> Result<Vec<ConnPreview>, String> {
+    let rows = checked(list)?;
+    let existing = {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        load(path)?.connections
+    };
+    Ok(rows
+        .into_iter()
+        .zip(list)
+        .map(|(conn, plain)| {
+            let keys = !plain.access_key.trim().is_empty();
+            let old = existing.iter().find(|stored| same_conn(stored, &conn));
+            ConnPreview {
+                replaces: old.is_some(),
+                unlocks: keys && old.is_some_and(|old| old.locked),
+                insecure: conn.insecure,
+                keys,
+                name: conn.name,
+                endpoint: conn.endpoint,
+            }
+        })
+        .collect())
+}
+
+/// 미리 확인만 한다(가져오기 전에 S3·SSH를 모두 확인해, 한쪽만 들어가는 일이 없게).
+pub fn validate(list: &[PlainConn]) -> Result<(), String> {
+    checked(list).map(drop)
+}
+
+/// 가져온다: 이름과 주소가 같은 접속 정보가 있으면 그것을 고치고, 없으면 더한다. 키가 든 것은 이 Windows 계정으로 다시 암호화한다
+/// (잠금 비밀번호는 걸지 않는다: 필요하면 접속 정보 편집 창에서 키를 다시 적으며 정한다). 키가 없는 것은 있던 키를 그대로 둔다.
+/// (더한 수, 고친 수)를 돌려준다.
+pub fn import_at(path: &Path, list: &[PlainConn]) -> Result<(usize, usize), String> {
+    let rows = checked(list)?;
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut vault = load(path)?;
+    let (mut added, mut replaced) = (0, 0);
+    for (conn, plain) in rows.into_iter().zip(list) {
+        let keys = (!plain.access_key.trim().is_empty()).then(|| Keys { access: plain.access_key.trim().to_string(), secret: plain.secret_key.trim().to_string() });
+        let at = vault.connections.iter().position(|stored| same_conn(stored, &conn));
+        let id = match at {
+            Some(at) => vault.connections[at].id.clone(),
+            None => new_id()?,
+        };
+        let (secret, locked) = match (&keys, at) {
+            (Some(keys), _) => (seal(&id, keys, None)?, false),
+            (None, Some(at)) => (vault.connections[at].secret.clone(), vault.connections[at].locked),
+            (None, None) => (String::new(), false),
+        };
+        let stored = Stored { id, name: conn.name, endpoint: conn.endpoint, region: conn.region, bucket: conn.bucket, path_style: conn.path_style, signature: conn.signature, insecure: conn.insecure, locked, secret };
+        match at {
+            Some(at) => {
+                vault.connections[at] = stored;
+                replaced += 1;
+            }
+            None => {
+                if vault.connections.len() >= MAX_CONNECTIONS {
+                    return Err(format!("S3 접속 정보는 {MAX_CONNECTIONS}개까지 저장합니다. 지금 {}개가 있어 더 가져올 수 없습니다.", vault.connections.len()));
+                }
+                vault.connections.push(stored);
+                added += 1;
+            }
+        }
+    }
+    vault.version = VERSION;
+    store(path, &vault)?;
+    Ok((added, replaced))
 }
 
 #[cfg(test)]
@@ -1128,5 +1325,56 @@ mod tests {
         assert!(save_at(&path, &input("a", "b", "")).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ 깨진 파일");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn 내보내면_키를_풀고_가져오면_다시_암호화한다() {
+        let path = test_file("s3-vault-export");
+        let plain = save_at(&path, &input("a-access", "a-secret", "")).unwrap();
+        let mut locked_input = input("b-access", "b-secret", "잠금 비밀번호 1");
+        locked_input.name = "잠근 것".into();
+        let locked = save_at(&path, &locked_input).unwrap();
+
+        // 잠금 비밀번호를 주지 않은 것은 키 없이 내보내고 알린다. 틀린 잠금 비밀번호면 내보내지 않는다.
+        let (out, missing) = export_at(&path, &HashMap::new()).unwrap();
+        assert_eq!(out.iter().map(|c| (c.name.as_str(), c.access_key.as_str(), c.secret_key.as_str())).collect::<Vec<_>>(), vec![("사내 저장소", "a-access", "a-secret"), ("잠근 것", "", "")]);
+        assert_eq!(missing, vec!["잠근 것".to_string()]);
+        assert!(export_at(&path, &HashMap::from([(locked.id.clone(), "틀림".to_string())])).err().unwrap().contains("맞지 않습니다"));
+        let (out, missing) = export_at(&path, &HashMap::from([(locked.id.clone(), "잠금 비밀번호 1".to_string())])).unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(out[1].secret_key, "b-secret");
+        // 같은 곳에 다시 가져오면 잠금 비밀번호로 잠가 둔 것이 풀린다는 것을 미리 보기에 알린다.
+        let again = preview_at(&path, &out).unwrap();
+        assert_eq!(again.iter().map(|p| (p.replaces, p.unlocks, p.insecure)).collect::<Vec<_>>(), vec![(true, false, false), (true, true, false)]);
+
+        // 다른 곳(빈 금고)에 가져오면 키가 다시 암호화되어 들어간다.
+        let other = test_file("s3-vault-import");
+        let preview = preview_at(&other, &out).unwrap();
+        assert!(preview.iter().all(|p| p.keys && !p.replaces));
+        assert_eq!(import_at(&other, &out).unwrap(), (2, 0));
+        let text = std::fs::read_to_string(&other).unwrap();
+        assert!(!text.contains("b-secret"), "키가 파일에 그대로 적혔다");
+        let imported = list_at(&other).unwrap();
+        assert!(imported.iter().all(|c| !c.locked && c.has_keys));
+        assert_eq!(open_at(&other, &imported[1].id, None).unwrap().keys.secret, "b-secret");
+
+        // 같은 이름·주소를 다시 가져오면 고친다. 키가 없는 줄은 있던 키를 둔다.
+        let mut again = out.clone();
+        again[0].access_key.clear();
+        again[0].secret_key.clear();
+        again[1].bucket = "logs".into();
+        assert!(preview_at(&other, &again).unwrap().iter().all(|p| p.replaces));
+        assert_eq!(import_at(&other, &again).unwrap(), (0, 2));
+        let imported = list_at(&other).unwrap();
+        assert_eq!((imported.len(), imported[1].bucket.as_str()), (2, "logs"));
+        assert_eq!(open_at(&other, &imported[0].id, None).unwrap().keys.access, "a-access");
+        let _ = plain;
+
+        // 잘못된 줄이 있으면 아무것도 가져오지 않는다.
+        let mut bad = out.clone();
+        bad[1].secret_key.clear();
+        assert!(import_at(&other, &bad).unwrap_err().contains("2번째"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
     }
 }

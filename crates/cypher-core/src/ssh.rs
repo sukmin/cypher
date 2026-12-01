@@ -4,12 +4,13 @@
 //! (접속할 곳 나누기, 설정 파일에서 그 호스트에 걸리는 값 고르기, known_hosts에서 호스트 키 찾기)을 다룬다.
 //! 설정의 `[ssh] engine = "openssh"`이거나 `~/.ssh/config`에 내장 SSH가 다루지 못하는 설정(ProxyJump 등)이 있으면
 //! Windows의 OpenSSH(`ssh.exe`)를 가상 터미널에 띄운다(`ssh_args`, 사용자 이름을 모르면 `login_script`로 먼저 묻는다).
-//! 접속할 곳은 주소와 포트만 받는다: 사용자 이름·비밀번호 등은 접속할 때마다 세션 화면에서 묻고, Cypher가 저장하지 않는다.
+//! 접속할 곳은 주소·포트와, 저장한 서버면 그 사용자 이름을 받는다. 사용자 이름을 모르면 접속할 때 세션 화면에서 묻는다.
+//! 비밀번호는 여기에 담지 않는다(저장한 서버의 비밀번호는 앱이 금고 파일에서 직접 꺼내 쓴다: `ssh_vault`).
 
 use serde::{Deserialize, Serialize};
 
-/// 접속할 곳: 주소와 포트만. 화면이 세션을 만들 때 넘기고, 세션을 되살릴 때 쓰려고 그대로 적어 둔다.
-/// 사용자 이름은 담지 않는다(접속할 때 세션 화면에서 묻는다). 예전 기록에 있던 키 파일·추가 옵션 칸은 읽지 않고 버린다.
+/// 접속할 곳: 주소·포트와 사용자 이름(저장한 서버에 적어 둔 것). 화면이 세션을 만들 때 넘기고, 세션을 되살릴 때 쓰려고 그대로 적어 둔다.
+/// 사용자 이름이 없으면 접속할 때 세션 화면에서 묻는다. 예전 기록에 있던 키 파일·추가 옵션 칸은 읽지 않고 버린다.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SshTarget {
     /// 호스트(이름이나 IP) 또는 `~/.ssh/config`에 적어 둔 이름. 화면은 보내지 않지만 `사용자@호스트`도 읽는다.
@@ -17,6 +18,16 @@ pub struct SshTarget {
     /// 포트(비우면 설정 파일의 값이나 22).
     #[serde(default)]
     pub port: Option<u16>,
+    /// 사용자 이름(저장한 서버에 적어 둔 것). 없으면 묻는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+}
+
+impl SshTarget {
+    /// 적어 둔 사용자 이름(앞뒤 빈칸을 뗀 것). 비었으면 None.
+    pub fn given_user(&self) -> Option<&str> {
+        self.user.as_deref().map(str::trim).filter(|user| !user.is_empty())
+    }
 }
 
 /// 접속할 곳을 `ssh`에 넘길 인자로 바꾼다. 대상이 비었거나 옵션처럼 보이면(`-`로 시작) 오류다.
@@ -30,6 +41,14 @@ pub fn ssh_args(spec: &SshTarget) -> Result<Vec<String>, String> {
         return Err(format!("접속할 주소가 올바르지 않습니다: {target} (공백 없이 주소만 적으세요)"));
     }
     let mut args = Vec::new();
+    // 사용자 이름은 `-l`의 값으로 넘긴다(`-`로 시작하거나 제어 문자가 든 것은 받지 않는다).
+    if let Some(user) = spec.given_user() {
+        if user.starts_with('-') || user.chars().any(char::is_control) {
+            return Err(format!("사용자 이름이 올바르지 않습니다: {user}"));
+        }
+        args.push("-l".into());
+        args.push(user.to_string());
+    }
     if let Some(port) = spec.port.filter(|port| *port != 0) {
         args.push("-p".into());
         args.push(port.to_string());
@@ -634,16 +653,20 @@ Include never
     fn 접속할_곳을_ssh_인자로_바꾼다() {
         assert_eq!(ssh_args(&spec("example.com")).unwrap(), ["example.com"]);
         assert_eq!(ssh_args(&spec("  web1  ")).unwrap(), ["web1"]);
-        assert_eq!(ssh_args(&SshTarget { target: "10.0.0.5".into(), port: Some(2222) }).unwrap(), ["-p", "2222", "10.0.0.5"]);
+        assert_eq!(ssh_args(&SshTarget { target: "10.0.0.5".into(), port: Some(2222), user: None }).unwrap(), ["-p", "2222", "10.0.0.5"]);
         // 포트 0은 없는 것과 같다.
-        assert_eq!(ssh_args(&SshTarget { target: "h".into(), port: Some(0) }).unwrap(), ["h"]);
+        assert_eq!(ssh_args(&SshTarget { target: "h".into(), port: Some(0), user: None }).unwrap(), ["h"]);
+        // 저장한 사용자 이름은 -l로 넘긴다. 옵션처럼 보이는 이름은 받지 않는다.
+        assert_eq!(ssh_args(&SshTarget { target: "h".into(), port: None, user: Some(" deploy ".into()) }).unwrap(), ["-l", "deploy", "h"]);
+        assert_eq!(ssh_args(&SshTarget { target: "h".into(), port: None, user: Some(String::new()) }).unwrap(), ["h"]);
+        assert!(ssh_args(&SshTarget { target: "h".into(), port: None, user: Some("-oProxyCommand=calc".into()) }).is_err());
         // 대상 자리에 옵션이나 빈칸이 든 것은 받지 않는다.
         for bad in ["", "   ", "-oProxyCommand=calc", "host -p 22", "a\tb", "a\nb"] {
             assert!(ssh_args(&spec(bad)).is_err(), "{bad:?}");
         }
         // 예전 기록의 키 파일·추가 옵션 칸은 읽지 않는다(사용자 이름·옵션은 저장하지 않는다).
         let old: SshTarget = toml::from_str("target = 'h'\nport = 22\nidentity = 'C:\\k'\noptions = '-J gate'\nname = '웹'\n").unwrap();
-        assert_eq!(old, SshTarget { target: "h".into(), port: Some(22) });
+        assert_eq!(old, SshTarget { target: "h".into(), port: Some(22), user: None });
     }
 
     #[test]

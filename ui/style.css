@@ -388,6 +388,9 @@ body.resizing-col, body.resizing-col * { cursor: row-resize !important; user-sel
 .pane-tool:disabled:hover { color: var(--text); background: var(--control); }
 .pane-tool.rec.on { color: var(--on-accent); background: var(--dead); border-color: var(--dead); }
 .pane-tool.cast.on { color: var(--on-accent); background: var(--busy); border-color: var(--busy); }
+/* SSH 창의 [선택] 토글: 동시 입력을 받는 창이면 켜진 모양, 골라 두었지만 지금 받지 못하는 창(로그인 중 등)은 테두리만. */
+.pane-tool.pick.on { color: var(--on-accent); background: var(--busy); border-color: var(--busy); }
+.pane-tool.pick.held { color: var(--busy); border-color: var(--busy); border-style: dashed; }
 .pane.active .pane-head { color: var(--text); border-bottom-color: var(--accent); }
 /* 동시 입력을 받는 창(나란히 보이는 모든 세션, 또는 SSH 동시 입력이면 SSH 세션만) */
 .pane.casting .pane-head { border-bottom-color: var(--busy); }

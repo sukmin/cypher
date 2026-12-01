@@ -5,6 +5,7 @@
 // - 접속 정보(저장소 주소, 접근 키, 비밀 키)는 앱이 암호화해 저장한다. 키는 저장할 때 한 번 넘길 뿐, 화면으로 돌아오지 않는다.
 //   지역과 들어갈 버킷은 선택 칸이다: 지역을 비우면 앱이 주소를 보고 정하고, 버킷을 비우면 접속했을 때 버킷 목록을 연다.
 //   [접속 테스트]는 적은 그대로(저장하지 않고) 한 번 물어보고, [설정 JSON 고치기]는 저장해 둔 파일을 글로 고친다(키는 암호화한 덩어리로만 보인다).
+//   [가져오기]·[내보내기]는 SSH 서버와 함께 다른 PC로 옮긴다(conns.js: 암호화된 파일과 암호화 토큰 두 가지가 함께 있어야 열린다).
 // - 접속은 사용자가 [접속]을 눌렀을 때만 한다. Cypher를 다시 켜면 항목은 "접속 안 함" 상태로 되살아나고 아무 요청도 보내지 않는다.
 // - 목록은 그 층만, 한 쪽(500개)씩 읽는다. 다음 쪽은 끝까지 내렸을 때나 [더 불러오기]를 눌렀을 때만 읽고,
 //   한 번 읽은 폴더는 기억해 두어 뒤로·앞으로·위로 갈 때 다시 읽지 않는다(새로 읽으려면 새로 고침, F5).
@@ -12,6 +13,10 @@
 // - 고치거나 지우는 일(삭제, 이름 바꾸기, 옮기기, 덮어쓰기, 글 고쳐 저장)은 확인을 받고 한다. 새로 더하는 일(올리기, 새 폴더,
 //   복사해 붙여넣기)은 묻지 않되, 이미 있는 것을 덮어쓰게 되면 그때 묻는다.
 // - 주소는 `s3://버킷/폴더/` 모양이다(다른 S3 도구에 그대로 붙여 쓸 수 있다). 주소 줄을 누르면 글로 고칠 수 있다.
+// - 줄을 끌어 탐색기(폴더 창, 바탕 화면)에 놓으면 그 자리에 다운로드한다(s3_drag.rs: Windows의 가상 파일 끌기). 끌기는 웹뷰의
+//   끌기 대신 Windows의 끌기로 하므로, 끄는 동안 Cypher 창 안에 놓은 것은 받지 않는다(drop.js가 `data-drag-out`을 본다).
+
+import { exportConnections, importConnections, onConnsImported } from './conns.js';
 
 const PAGE = 500;          // 한 번에 읽는 목록의 줄 수
 const CACHE_MAX = 60;      // 기억해 두는 폴더 수
@@ -27,6 +32,22 @@ let clip = null;
 export function initS3(given) {
   api = given;
   api.listen('s3-job', ({ payload }) => live.get(payload.handle)?.(payload));
+  // 탐색기로 끌기가 끝났다(놓았든 그만뒀든): 창 안에 놓은 것을 다시 받는다.
+  api.listen('s3-drag', ({ payload }) => {
+    endDragOut();
+    if (payload.error) api.setStatus(`S3: ${payload.error}`);
+  });
+}
+
+/** 탐색기로 끄는 중이라고 표시한다(끄는 동안 창 안에 놓은 것은 받지 않는다: drop.js). */
+function beginDragOut() {
+  document.documentElement.dataset.dragOut = '1';
+  // 끝 알림을 받지 못했어도(앱이 끌기를 시작하지 못함) 다음에 누를 때 표시를 거둔다.
+  document.addEventListener('pointerdown', endDragOut, { once: true, capture: true });
+}
+
+function endDragOut() {
+  delete document.documentElement.dataset.dragOut;
 }
 
 // ───────────────────────── 겹침 물음 ─────────────────────────
@@ -642,6 +663,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         // 고르는 화면은 저장해 둔 접속 정보를 다시 읽어 보여 준다(다른 S3 항목에서 더하거나 지운 것이 보이게. 이 PC의 파일만 읽는다).
         button('다른 접속 정보…', '', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
         button('설정 JSON 편집…', '', () => editVault()),
+        button('내보내기…', 'S3·SSH 접속 정보를 암호화된 파일로 내보내기', () => exportConnections()),
       );
       box.append(others, make('div', 'empty-hint s3-quiet', '[접속]을 누를 때만 저장소에 연결합니다.'));
     } else {
@@ -680,10 +702,17 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         onChange();
         loadKnown().then(() => { if (thenConnect && !info.locked) connect(null); });
       })), button('설정 JSON 편집…', '', () => editVault()));
-      box.append(row);
+      const io = make('div', 'empty-actions');
+      io.append(
+        button('가져오기…', '암호화된 파일과 토큰으로 S3·SSH 접속 정보 가져오기', () => importConnections()),
+        button('내보내기…', 'S3·SSH 접속 정보를 암호화된 파일로 내보내기', () => exportConnections()),
+      );
+      box.append(row, io);
     }
     $gate.replaceChildren(box);
   }
+
+  const offImported = onConnsImported(() => { if (!disposed) loadKnown(); });
 
   /** 설정 JSON 고치기 창을 띄운다. 저장하면 접속 정보 목록을 다시 읽는다(접속해 있으면 그 접속은 그대로 쓴다). */
   const editVault = () => showVaultEditor(() => { gateProblem = ''; loadKnown(); });
@@ -767,6 +796,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       { label: '접속 끊기', action: () => disconnect() },
       { label: '이 주소 복사', action: () => copyText(addressOf(at)) },
       { label: '설정 JSON 편집…', action: () => editVault() },
+      { label: '접속 정보 내보내기…', action: () => exportConnections() },
     ]);
   }
 
@@ -1031,6 +1061,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     $body.replaceChildren(...list.map((row) => {
       const tr = make('tr', selected.has(row.key) ? 'sel' : '');
       tr.dataset.key = row.key;
+      // 버킷 안의 줄은 끌어 탐색기에 놓으면 다운로드한다.
+      tr.draggable = !!at.bucket && !row.bucket;
       if (clip?.cut && clip.conn === conn?.id && clip.bucket === at.bucket && clip.items.some((other) => other.key === row.key)) tr.classList.add('cut');
       const name = make('td', 's3-name');
       name.append(make('span', `s3-ico ${row.bucket ? 'bucket' : row.folder ? 'folder' : 'file'}`), make('span', '', row.name));
@@ -1149,6 +1181,21 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   $body.addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr');
     if (tr) clickRow(tr.dataset.key, ev);
+  });
+  // 줄 끌기: 웹뷰의 끌기를 막고 Windows의 끌기(앱)로 고른 것을 탐색기로 끈다. 고르지 않은 줄을 끌면 그 줄만 고른다.
+  $body.addEventListener('dragstart', (ev) => {
+    ev.preventDefault();
+    const tr = ev.target.closest?.('tr');
+    if (!tr || !connected() || !at.bucket) return;
+    if (!selected.has(tr.dataset.key)) { anchor = cursor = tr.dataset.key; setSelection([tr.dataset.key]); }
+    const chosen = picked();
+    if (!chosen.length) return;
+    const own = handle;
+    beginDragOut();
+    invoke('s3_drag_out', { handle: own, bucket: at.bucket, base: at.prefix, items: itemsOf(chosen) }).catch((err) => {
+      endDragOut();
+      setStatus(String(err));
+    });
   });
   $body.addEventListener('dblclick', (ev) => {
     const tr = ev.target.closest('tr');
@@ -1294,6 +1341,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   function onJob(event) {
     const job = jobs.get(event.job) || {};
     job.event = event;
+    // 앱이 스스로 시작한 작업(탐색기로 끌어다 놓기)은 기다리는 화면이 없다: 끝나면 여기서 알리고 정리한다.
+    if (event.detached && !job.after) job.after = () => {};
     jobs.set(event.job, job);
     if (event.state === 'conflict' && !job.asking) askConflict(event, job);
     if (ENDED.includes(event.state)) {
@@ -1830,6 +1879,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     },
     dispose() {
       disposed = true;
+      offImported();
       dropAsks(view);
       for (const job of jobs.values()) clearTimeout(job.timer);
       if (handle != null) { invoke('s3_disconnect', { handle }).catch(() => {}); live.delete(handle); handle = null; }

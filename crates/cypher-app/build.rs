@@ -21,7 +21,7 @@ const MAIN: &[&str] = &[
     "site_open", "site_bounds", "site_navigate", "site_action", "site_close", "site_capture", "site_profile",
     "image_import", "image_pick", "image_paste", "image_store", "image_fetch", "image_read", "image_info",
     "image_remove", "image_export", "image_copy", "drop_classify",
-    "clipboard_read", "paste_preview", "clipboard_write",
+    "clipboard_read", "paste_preview", "clipboard_write", "clipboard_write_secret",
     "browser_open", "browser_where", "browser_capture", "browser_engine_info", "browser_latest_version",
     "mcp_reply", "mindmap_read", "mindmap_write", "mindmap_remove", "mindmap_export", "mindmap_pdf",
     "erd_read", "erd_write", "erd_remove",
@@ -30,12 +30,13 @@ const MAIN: &[&str] = &[
     "update_current", "update_check", "update_install", "update_restart", "app_ready",
     "http_files", "http_read", "http_save", "http_run_at",
     "created_final", "created_gone", "ssh_hosts", "wake_after",
+    "ssh_saved", "ssh_saved_save", "ssh_saved_remove", "ssh_saved_migrate", "conns_export", "conns_import_pick", "conns_import_open", "conns_import_apply",
     "code_list", "code_files", "code_outline", "code_defs", "code_usages", "code_search", "code_symbols", "code_index", "code_index_rebuild", "code_subtypes",
     "code_index_touch", "code_index_state", "code_index_close",
     "s3_conns", "s3_conn_save", "s3_conn_remove", "s3_connect", "s3_disconnect", "s3_buckets", "s3_list", "s3_head", "s3_exists",
     "s3_preview", "s3_put_text", "s3_mkdir", "s3_bucket_create", "s3_bucket_remove", "s3_upload", "s3_download", "s3_delete", "s3_copy",
     "s3_job_cancel", "s3_job_answer", "s3_pick_files", "s3_history", "s3_history_clear",
-    "s3_conn_test", "s3_vault_text", "s3_vault_write",
+    "s3_conn_test", "s3_vault_text", "s3_vault_write", "s3_drag_out",
 ];
 
 fn permissions(commands: &[&str]) -> String {

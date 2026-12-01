@@ -7,6 +7,7 @@ mod clipboard;
 mod closed;
 mod code;
 mod commands;
+mod conn_io;
 mod created;
 mod drops;
 mod engine;
@@ -24,6 +25,7 @@ mod erd;
 mod mindmap;
 mod site;
 mod sshc;
+mod ssh_vault;
 mod terms;
 mod monitor;
 mod paths;
@@ -420,7 +422,16 @@ fn main() {
             s3::s3_pick_files,
             s3::s3_history,
             s3::s3_history_clear,
+            s3::s3_drag_out,
             commands::ssh_hosts,
+            ssh_vault::ssh_saved,
+            ssh_vault::ssh_saved_save,
+            ssh_vault::ssh_saved_remove,
+            ssh_vault::ssh_saved_migrate,
+            conn_io::conns_export,
+            conn_io::conns_import_pick,
+            conn_io::conns_import_open,
+            conn_io::conns_import_apply,
             commands::wake_after,
             commands::link_detect,
             commands::link_open,
@@ -485,6 +496,7 @@ fn main() {
             clipboard::clipboard_read,
             clipboard::paste_preview,
             clipboard::clipboard_write,
+            clipboard::clipboard_write_secret,
             http::http_files,
             http::http_read,
             http::http_save,

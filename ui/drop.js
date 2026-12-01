@@ -34,6 +34,8 @@ export function initDrop(given) {
   });
   let source = null; // 끌기를 시작한 요소
   document.addEventListener('dragstart', (ev) => { internal = true; source = ev.target; }, true);
+  // 끌기를 막은 것(S3 줄: 웹뷰 대신 Windows의 끌기로 탐색기에 끈다)은 이 화면 안의 끌기가 아니다(dragend가 오지 않는다).
+  document.addEventListener('dragstart', (ev) => { if (ev.defaultPrevented) { internal = false; source = null; } });
   document.addEventListener('dragend', () => { internal = false; source = null; clearMarks(); }, true);
   // 끌던 요소가 끄는 도중 문서에서 떨어지면(파일이 바뀌어 다시 그린 문서 등) dragend가 오지 않아 "안에서 시작한 끌기" 표시가
   // 켜진 채 남고, 그 뒤 탐색기에서 끌어 온 파일이 모두 무시된다. 그런 뒤 창 밖에서 들어오는 끌기는 새 끌기로 본다.
@@ -84,7 +86,11 @@ function clearMarks() {
   for (const node of document.querySelectorAll('#sessions li.group.drop, .pane.dropping')) node.classList.remove('drop', 'dropping');
 }
 
+/** S3 줄을 탐색기로 끄는 중인지(s3.js). 그동안 이 창에 놓은 것은 받지 않는다(놓아도 앱이 놓지 않은 것으로 한다). */
+const draggingOut = () => !!document.documentElement.dataset.dragOut;
+
 function onOver(ev) {
+  if (draggingOut()) { clearMarks(); return; }
   const place = placeOf(ev);
   if (place.zone === 'field' || place.zone === 'none') return clearMarks();
   ev.preventDefault();
@@ -113,6 +119,7 @@ function snapshot(dt) {
 }
 
 async function onDrop(ev) {
+  if (draggingOut()) { ev.preventDefault(); clearMarks(); return; }
   const place = placeOf(ev);
   clearMarks();
   if (place.zone === 'field' || place.zone === 'none') return;

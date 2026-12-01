@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "cypher"
-version = "0.25.1"
+version = "0.26.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1029,17 +1029,18 @@ dependencies = [
  "ureq",
  "webpki-roots 0.26.11",
  "webview2-com",
+ "windows 0.62.2",
  "windows-core 0.62.2",
  "zeroize",
 ]
 
 [[package]]
 name = "cypher-bridge"
-version = "0.25.1"
+version = "0.26.0"
 
 [[package]]
 name = "cypher-core"
-version = "0.25.1"
+version = "0.26.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -1055,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "cypher-pty"
-version = "0.25.1"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "portable-pty",

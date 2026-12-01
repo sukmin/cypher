@@ -20,7 +20,8 @@ import { initTodo, createTodo } from './todo.js';
 import { initRun, createRun } from './run.js';
 import { initTable, createTable } from './table.js';
 import { setPty, windowsPty, matchWidths } from './widths.js';
-import { initSsh, showSsh, cleanSpec, specLabel, saveHost, savedHosts } from './ssh.js';
+import { initSsh, showSsh, cleanSpec, specLabel, saveHost, savedHosts, isSaved } from './ssh.js';
+import { initConns, exportConnections, importConnections } from './conns.js';
 import { initTimer, showTimers, nextTimer, addTimer, removeTimer, timers } from './timer.js';
 import { initCode, createCode } from './code.js';
 import { initHex, createHex } from './hex.js';
@@ -116,7 +117,8 @@ const SHOW_WORKTREE = false;
 const offersWorktree = () => SHOW_WORKTREE && config.profiles.some((p) => p.id === 'claude');
 let folder = '';
 let lastProfile = 'claude';
-let broadcast = false;          // 동시 입력: false(꺼짐) | 'all'(나란히 보이는 모든 세션) | 'ssh'(나란히 보이는 SSH 세션끼리)
+let broadcast = false;          // 동시 입력: false(꺼짐) | 'all'(나란히 보이는 모든 세션) | 'ssh'(나란히 보이는 SSH 세션끼리) | 'pick'(SSH 창에서 선택한 세션끼리)
+const PICK = 'pick';      // 선택 동시 입력: SSH 창의 [선택] 토글로 고른 세션끼리(s.castPick)
 let closing = false;
 let limits = null;              // 계정 사용 한도(어느 Claude 세션이든 마지막으로 알려 준 값)
 let filterWaiting = false;      // 대기 중인 세션만 목록에 보이기
@@ -254,6 +256,8 @@ async function init() {
   });
   initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
+  // 접속 정보(S3·SSH) 내보내기·가져오기. SSH 접속 창과 S3 화면이 함께 쓴다.
+  initConns({ invoke, make, openPopup, setStatus });
   // SSH 접속 창에서 고르거나 적은 곳으로 세션을 연다.
   initSsh({ invoke, make, openPopup, setStatus, connect: (spec, opts) => newSession(SSH, { ...opts, ssh: spec }) });
   initTemplate({
@@ -684,7 +688,8 @@ async function newSession(profileId, opts = {}) {
     startCwd: cwd, cwd, project: '', worktree: opts.worktree || '',
     name: opts.name || '', color: opts.color || '', mark: freeMark(opts.mark),
     group,
-    ssh,               // SSH 세션이면 접속할 곳 { target(주소), port?, name? } — 사용자 이름은 담지 않는다(세션 화면에서 묻는다)
+    ssh,               // SSH 세션이면 접속할 곳 { target(주소), port?, name?, user?(저장한 사용자 이름. 없으면 세션 화면에서 묻는다) }
+    oncePassword: opts.password || '', // SSH 접속 창에 저장하지 않고 적은 비밀번호(처음 접속할 때 한 번만 넘기고 지운다)
     cloneOf: opts.cloneOf ?? null, // 연결 복제: 이 세션 번호의 연결을 같이 쓴다(처음 띄울 때만)
     logPath: '',       // 출력을 기록하고 있는 파일(기록하지 않으면 빈 글)
     title: '', model: '', effort: '', context: null, cost: 0,
@@ -737,6 +742,13 @@ async function newSession(profileId, opts = {}) {
   return s;
 }
 
+/** 접속 창에 저장하지 않고 적은 비밀번호를 꺼낸다(한 번만 나온다: 다시 접속할 때는 저장한 것을 쓰거나 묻는다). */
+function takeOncePassword(s) {
+  const password = s.oncePassword || null;
+  s.oncePassword = '';
+  return password;
+}
+
 /** 세션의 프로세스를 띄워 터미널에 잇는다. Claude 세션은 이어갈 대화가 있으면 그 대화를 잇는다. */
 async function startProcess(s, worktree = null) {
   const { term } = s;
@@ -765,8 +777,9 @@ async function startProcess(s, worktree = null) {
   // 기본 Claude 프로필은 사용자가 정해 둔 실행 명령으로 띄운다. 그 명령으로 띄우지 못하거나 뜨자마자 끝나면 어디서 고치는지 알려 준다.
   const command = s.profile.id === 'claude' && claudeCommand ? claudeCommand : null;
   s.launch = { command, at: Date.now() };
-  // 같은 서버에 이미 접속해 있는 연결을 같이 쓸지는 앱이 정한다: 접속할 곳에는 주소와 포트만 있고 사용자 이름은 세션 화면에서
+  // 같은 서버에 이미 접속해 있는 연결을 같이 쓸지는 앱이 정한다: 사용자 이름은 저장해 두지 않았으면 세션 화면에서
   // 물어야 알기 때문이다(같은 사용자일 때만 같이 쓴다). 여기서는 연결 복제(cloneOf)만 넘긴다.
+  // 저장한 비밀번호는 화면을 거치지 않는다(앱이 금고 파일에서 꺼낸다). 접속 창에 저장하지 않고 적은 비밀번호만 한 번 넘긴다.
   // SSH 세션은 셸이 열렸다는 알림(session-ready)이 올 때까지 로그인 중으로 본다(동시 입력에서 뺀다).
   // 다시 접속하면 다른 사용자로 로그인할 수 있으니 탭의 사용자 이름도 셸이 열릴 때까지 비운다.
   if (s.ssh) Object.assign(s, { sshReady: false, sshUser: '', sshBuiltin: false });
@@ -776,7 +789,7 @@ async function startProcess(s, worktree = null) {
     s.id = await invoke('session_create', {
       profile: s.profile.id, cwd: s.startCwd, cols: size.cols, rows: size.rows,
       resume: resumeOf(s) || null, worktree: worktree || null, onOutput: channel,
-      command, ssh: s.ssh || null, cloneOf: s.cloneOf ?? null, group: scope,
+      command, ssh: s.ssh || null, cloneOf: s.cloneOf ?? null, group: scope, password: takeOncePassword(s),
     });
     if (s.ssh) s.scopeSent = scope; // 앱이 알고 있는 이 세션의 워크스페이스(syncSshScopes)
     s.cloneOf = null; // 다시 시작할 때는 새로 접속한다.
@@ -1846,11 +1859,35 @@ function focusPane(step) {
 /**
  * 동시 입력을 켜거나 끈다. 켜면 한 세션에 친 글쇠가 나란히 보이는 다른 세션에도 함께 들어간다.
  * `on`: 참(나란히 보이는 모든 터미널 세션) | 'ssh'(나란히 보이는 SSH 세션끼리만 — 여러 서버에 같은 명령을 넣을 때) | 거짓(끔)
+ * 선택해 둔 세션(SSH 창의 [선택] 토글)은 이것으로 켜거나 끄면 모두 풀린다.
  */
 function setBroadcast(on) {
   broadcast = on === SSH ? SSH : on ? 'all' : false;
+  for (const s of sessions.values()) s.castPick = false;
   markBroadcast();
   focusItem(active);
+}
+
+/**
+ * SSH 창의 [선택] 토글: 이 세션을 동시 입력을 받을 세션으로 고르거나 뺀다. 고른 세션이 있으면 고른 세션끼리만 동시 입력이 된다
+ * (고른 세션 가운데 하나에 치면 고른 세션 모두에 들어가고, 고르지 않은 창에 친 것은 그 창에만 들어간다).
+ * 나란히 보이는 모든 SSH 창에 넣는 중([≫ 동시 입력])에 누르면, 지금 받는 SSH 세션을 모두 고른 것으로 바꾼 뒤 이 창만 뺀다.
+ * 고른 세션도 화면에 보이는 동안만 입력을 받는다(탭을 바꿔 가려진 세션에는 들어가지 않는다). 마지막 하나를 빼면 동시 입력이 꺼진다.
+ */
+function togglePick(s) {
+  if (!s.castPick && !castableSsh(s)) {
+    return setStatus(loggingIn(s) ? '로그인을 마친 뒤에 선택할 수 있습니다.' : '접속 중인 SSH 세션만 선택할 수 있습니다.');
+  }
+  if (broadcast && broadcast !== PICK) {
+    const now = castTargets().filter((v) => v.ssh);
+    for (const v of sessions.values()) v.castPick = now.includes(v);
+  }
+  s.castPick = !s.castPick;
+  broadcast = [...sessions.values()].some((v) => v.castPick) ? PICK : false;
+  markBroadcast();
+  focusItem(active);
+  const count = castTargets().length;
+  if (broadcast === PICK && count < 2) setStatus('선택한 SSH 세션끼리 동시 입력합니다. 함께 입력할 창의 [선택]을 더 누르세요.');
 }
 
 /**
@@ -1888,16 +1925,30 @@ function paintSshButtons(s, targets = castTargets()) {
       : why || '출력을 파일로 기록';
     s.logButton.disabled = !!(s.exited || s.dormant) && !on;
   }
+  if (s.pickButton) {
+    // 이 세션이 동시 입력을 받고 있으면 선택된 모양이다(모든 창에 넣는 중이어도 그 창이 받고 있으면 선택된 것으로 보인다).
+    const on = !!broadcast && targets.includes(s);
+    const held = !on && !!s.castPick; // 골라 두었지만 지금은 받지 못하는 것(로그인 중 등)
+    s.pickButton.classList.toggle('on', on);
+    s.pickButton.classList.toggle('held', held);
+    if (on || held) label(s.pickButton, '☑ 선택', '☑ 선택', '☑'); else label(s.pickButton, '☐ 선택', '☐ 선택', '☐');
+    s.pickButton.disabled = !on && !held && !castableSsh(s);
+    s.pickButton.title = on || held
+      ? '동시 입력 대상에서 빼기'
+      : why || (loggingIn(s) ? '로그인을 마친 뒤에 쓸 수 있습니다' : '이 창을 동시 입력 대상으로 선택');
+  }
   if (s.castButton) {
     // 이 세션이 입력을 받고 있을 때만 켜진 모양으로 보인다(끝난 창이 받는 것처럼 보이지 않게).
     const on = !!broadcast && targets.includes(s);
     const count = targets.length;
     s.castButton.classList.toggle('on', on);
-    if (on && broadcast !== SSH) label(s.castButton, `≫ 모든 세션에 동시 입력 중 (${count}) · 끄기`, `≫ 모두 (${count})`, `≫${count}`);
+    // 선택 동시 입력 중에는 고르지 않은 창의 버튼도 "끄기"다(누르면 동시 입력을 끄고 선택을 모두 푼다).
+    if (broadcast === PICK) label(s.castButton, `≫ 선택한 세션에 동시 입력 중 (${count}) · 끄기`, `≫ 선택 (${count})`, `≫${count}`);
+    else if (on && broadcast !== SSH) label(s.castButton, `≫ 모든 세션에 동시 입력 중 (${count}) · 끄기`, `≫ 모두 (${count})`, `≫${count}`);
     else if (on) label(s.castButton, `≫ 동시 입력 중 (${count}) · 끄기`, `≫ 동시 (${count})`, `≫${count}`);
     else label(s.castButton, '≫ 동시 입력', '≫ 동시', '≫');
-    s.castButton.disabled = !on && (s.exited || s.dormant || s.id == null || loggingIn(s));
-    s.castButton.title = on
+    s.castButton.disabled = !on && broadcast !== PICK && (s.exited || s.dormant || s.id == null || loggingIn(s));
+    s.castButton.title = on || broadcast === PICK
       ? `동시 입력 끄기 (${count}개 세션)`
       : why || (loggingIn(s)
         ? '로그인을 마친 뒤에 쓸 수 있습니다'
@@ -1953,7 +2004,7 @@ const sshServer = (s) => `${s.ssh.target}${s.ssh.port ? `:${s.ssh.port}` : ''}`;
 
 /**
  * SSH 탭 하나를 지금 상태에 맞춘다: [별칭이나 서버에 붙인 이름] 사용자@서버 (로그인 중·끝남) ×.
- * 사용자 이름은 셸이 열린 뒤에야 안다(접속할 때마다 세션 화면에서 묻고, 저장하지 않는다). 그전에는 서버만 보인다.
+ * 사용자 이름은 저장한 서버면 처음부터, 아니면 셸이 열린 뒤에 보인다(그전에는 서버만 보인다).
  * 그 창에 보이고 있는 탭은 `current`(터미널과 이어진 모양)다.
  */
 function paintSshTab(s) {
@@ -1964,16 +2015,17 @@ function paintSshTab(s) {
   const nick = [s.name, s.ssh.name].find((text) => text && text !== server) || '';
   const state = s.exited ? '종료됨' : s.dormant ? '일시 중지' : loggingIn(s) ? '로그인 중' : '';
   // 다시 그릴 때마다 조각을 새로 만들지 않는다(바뀐 것이 없으면 그대로 둔다).
-  const key = JSON.stringify([nick, s.sshUser, server, state, s.sshBuiltin]);
+  const user = s.sshUser || s.ssh.user || '';
+  const key = JSON.stringify([nick, user, server, state, s.sshBuiltin]);
   if (tab.dataset.paint === key) return;
   tab.dataset.paint = key;
   s.sshTabText.replaceChildren(
     ...(nick ? [make('span', 'ssh-tab-name', nick)] : []),
-    ...(s.sshUser ? [make('span', 'ssh-tab-user', s.sshUser), make('span', 'ssh-tab-at', '@')] : []),
+    ...(user ? [make('span', 'ssh-tab-user', user), make('span', 'ssh-tab-at', '@')] : []),
     make('span', 'ssh-tab-host', server),
     ...(state ? [make('span', 'ssh-tab-state', state)] : []),
   );
-  const account = s.sshUser || (state === '로그인 중' ? '(로그인하면 보입니다)' : '(모름)');
+  const account = user || (state === '로그인 중' ? '(로그인하면 보입니다)' : '(모름)');
   tab.title = [
     ...(nick ? [nick] : []),
     `계정: ${account}`,
@@ -2006,14 +2058,23 @@ function toggleSshCast(s) {
   setBroadcast(SSH);
 }
 
-/** 지금 동시 입력을 받는 세션들: 나란히 보이는 살아 있는 터미널 세션(SSH 동시 입력이면 그 가운데 SSH 세션). 로그인 중인 SSH 세션은 뺀다. */
+/**
+ * 지금 동시 입력을 받는 세션들: 나란히 보이는 살아 있는 터미널 세션(SSH 동시 입력이면 그 가운데 SSH 세션, 선택 동시 입력이면
+ * 그 가운데 고른 SSH 세션). 로그인 중인 SSH 세션은 뺀다.
+ */
 function castTargets() {
   if (!broadcast) return [];
+  if (broadcast === PICK) return visible.filter((v) => v.castPick && castableSsh(v));
   return visible.filter((v) => isTerm(v) && !v.exited && !v.dormant && !loggingIn(v) && (broadcast !== SSH || v.ssh));
 }
 
 /** 동시 입력을 받는 창을 표시하고(제목 줄의 색 줄, SSH 세션의 [동시 입력] 단추) 상태줄에 알린다. */
 function markBroadcast() {
+  // 고른 세션이 모두 닫히거나 끝났으면 선택 동시 입력을 끈다.
+  if (broadcast === PICK && ![...sessions.values()].some((v) => v.castPick && !v.exited)) {
+    broadcast = false;
+    for (const v of sessions.values()) v.castPick = false;
+  }
   const targets = castTargets();
   $terms.classList.toggle('broadcast', !!broadcast);
   for (const s of sessions.values()) {
@@ -2021,6 +2082,7 @@ function markBroadcast() {
     paintSshButtons(s, targets);
   }
   $('status-mode').textContent = !broadcast ? ''
+    : broadcast === PICK ? `SSH 동시 입력 켜짐: 선택한 세션 ${targets.length}개`
     : broadcast === SSH ? (targets.length ? `SSH 동시 입력 켜짐 (${targets.length}개 세션)` : 'SSH 동시 입력 켜짐: 나란히 보이는 접속 중인 SSH 세션이 없습니다')
     : '동시 입력 켜짐: 보이는 모든 세션';
 }
@@ -2593,7 +2655,7 @@ function sessionItem(s) {
 }
 
 /** SSH 탭의 짧은 이름: 별칭이나 서버에 붙인 이름, 없으면 사용자@서버. */
-const tabName = (s) => [s.name, s.ssh.name].find((text) => text && text !== sshServer(s)) || `${s.sshUser ? `${s.sshUser}@` : ''}${sshServer(s)}`;
+const tabName = (s) => [s.name, s.ssh.name].find((text) => text && text !== sshServer(s)) || `${s.sshUser || s.ssh.user ? `${s.sshUser || s.ssh.user}@` : ''}${sshServer(s)}`;
 
 /**
  * 사이드바의 SSH 줄. SSH는 워크스페이스마다 하나라서, 그 워크스페이스의 SSH 세션(탭)이 몇 개든 줄은 하나다.
@@ -2994,7 +3056,7 @@ function historyItem(s) {
   if (isTerm(s)) {
     return {
       ...base, profile: s.profile.id, resume: resumeOf(s) || undefined,
-      ...(s.ssh ? { ssh: { target: s.ssh.target, name: s.ssh.name, port: s.ssh.port } } : {}),
+      ...(s.ssh ? { ssh: { target: s.ssh.target, name: s.ssh.name, port: s.ssh.port, user: s.ssh.user } } : {}),
     };
   }
   try {
@@ -3082,8 +3144,8 @@ function currentGroup() {
 function templateItem(s) {
   const base = { kind: s.kind, cwd: s.project || s.startCwd, name: s.name || undefined, color: s.color || undefined };
   // 세션은 프로필과 폴더만 담는다(대화는 담지 않고, 펼칠 때 새로 시작한다).
-  // SSH 세션은 접속할 곳(주소·포트·이름)도 담는다. 사용자 이름은 담지 않는다(접속할 때 세션 화면에서 묻는다).
-  if (isTerm(s)) return { ...base, profile: s.profile.id, ...(s.ssh ? { ssh: { target: s.ssh.target, name: s.ssh.name, port: s.ssh.port } } : {}) };
+  // SSH 세션은 접속할 곳(주소·포트·이름·사용자 이름)도 담는다. 비밀번호는 담지 않는다.
+  if (isTerm(s)) return { ...base, profile: s.profile.id, ...(s.ssh ? { ssh: { target: s.ssh.target, name: s.ssh.name, port: s.ssh.port, user: s.ssh.user } } : {}) };
   const state = s.view.state();
   switch (s.kind) {
     case 'memo':
@@ -3171,8 +3233,8 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
     const saved = term ? null : templateSaved(item.kind, item.saved);
     // 다른 폴더에서 펼치는 코드 보기는 그 폴더를 본다.
     if (saved && item.kind === 'code' && cwd) saved.root = cwd;
-    // 틀 파일은 다른 사람에게서 받은 것일 수 있다. SSH 세션은 주소·포트·이름만 받는다(예전 틀의 `user@`은 뗀다).
-    const ssh = term && item.profile === SSH ? cleanSpec({ target: item.ssh?.target, name: item.ssh?.name, port: item.ssh?.port }) : null;
+    // 틀 파일은 다른 사람에게서 받은 것일 수 있다. SSH 세션은 주소·포트·이름·사용자 이름만 받는다(예전 틀의 `user@`은 뗀다).
+    const ssh = term && item.profile === SSH ? cleanSpec({ target: item.ssh?.target, name: item.ssh?.name, port: item.ssh?.port, user: item.ssh?.user }) : null;
     const known = term ? config.profiles.some((p) => p.id === item.profile) && (item.profile !== SSH || !!ssh) : !!KINDS[item.kind] && !!saved;
     const title = typeof item.name === 'string' ? item.name : '';
     if (!known) {
@@ -3635,7 +3697,13 @@ function render() {
         // 동시 입력: 나란히 보이는 SSH 창끼리 같은 글쇠를 넣는다(화면을 스스로 나누지는 않는다).
         s.castButton = make('button', 'pane-tool cast');
         s.castButton.onclick = (ev) => { ev.stopPropagation(); toggleSshCast(s); };
+        // [선택] 토글: 이 창을 동시 입력 대상으로 고르거나 뺀다(고른 창끼리만 동시 입력).
+        s.pickButton = make('button', 'pane-tool pick');
+        s.pickButton.onclick = (ev) => { ev.stopPropagation(); togglePick(s); };
+        // 누른 뒤에도 입력 초점이 터미널에 남게 한다.
+        for (const b of [s.pickButton, s.castButton]) b.addEventListener('mousedown', (ev) => ev.preventDefault());
         s.head.insertBefore(s.logButton, only);
+        s.head.insertBefore(s.pickButton, only);
         s.head.insertBefore(s.castButton, only);
         requestAnimationFrame(fitVisible); // 제목 줄이 생긴 만큼 터미널 크기를 다시 맞춘다.
       }
@@ -3833,6 +3901,8 @@ function paletteEntries() {
     command('프롬프트 편집기로 가기', focusComposer, '명령 · Ctrl+Shift+E'),
     ...(visible.length > 1 && active ? [command('분할 해제', () => showOnly(active))] : []),
     command('Claude 메모리 내보내기·가져오기', () => showMemory()),
+    command('접속 정보 내보내기…', () => exportConnections(), '명령 · S3·SSH'),
+    command('접속 정보 가져오기…', () => importConnections(), '명령 · S3·SSH'),
     command('모양: 테마·글꼴·글자 크기', showLook, '설정'),
     command(`드래그로 선택한 텍스트 바로 복사 ${copyOnSelect ? '끄기' : '켜기'}`, () => setCopyOnSelect(!copyOnSelect), `설정 · 지금: ${copyOnSelect ? '켬' : '끔'}`),
     ...(active?.ssh ? [
@@ -4006,13 +4076,18 @@ function sessionMenu(s, ev) {
         { label: `세션 복제 (${specLabel(s.ssh)})`, action: () => cloneSsh(s) },
         // 쉬는 탭에서 고른 것이면 그 탭을 고르지 않는다(고르면 그 탭도 접속을 시작한다). 새 탭은 그 탭 바로 옆에 놓는다.
         { label: '다른 서버에 접속…', action: () => { if (!s.dormant) activate(s); showSsh({ ...besideOf(s), cwd: s.startCwd, show: 'replace', tabOf: s }); } },
-        ...(savedHosts().some((host) => host.target === s.ssh.target && (host.port || 0) === (s.ssh.port || 0)) ? [] : [{
+        ...(isSaved({ ...s.ssh, user: s.ssh.user || s.sshUser }) ? [] : [{
           label: '이 서버 저장',
-          action: () => { if (saveHost({ ...s.ssh, name: s.ssh.name || s.name })) setStatus(`SSH 서버를 저장했습니다: ${specLabel(s.ssh)}`); },
+          // 셸이 열린 뒤면 로그인한 사용자 이름도 함께 저장한다(비밀번호는 SSH 접속 창의 [편집]에서 입력한다).
+          action: async () => { if (await saveHost({ ...s.ssh, name: s.ssh.name || s.name, user: s.ssh.user || s.sshUser })) setStatus(`SSH 서버를 저장했습니다: ${specLabel(s.ssh)}`); },
         }]),
         ...(visible.includes(s) && visible.filter((v) => v.ssh).length > 1 ? [{
           label: broadcast === SSH ? 'SSH 동시 입력 끄기' : 'SSH 동시 입력 켜기',
           action: () => setBroadcast(broadcast === SSH ? false : SSH),
+        }, {
+          label: castTargets().includes(s) || s.castPick ? '동시 입력 대상에서 빼기' : '동시 입력 대상으로 선택',
+          action: () => togglePick(s),
+          disabled: !s.castPick && !castTargets().includes(s) && !castableSsh(s),
         }] : []),
       ] : [{
         label: `같은 폴더에 새 ${s.profile.label} 세션`,
