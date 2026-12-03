@@ -1,0 +1,15 @@
+[package]
+name = "cypher-memory"
+version.workspace = true
+# 옮겨 온 코어가 2024 문법(if let 체인)을 쓴다. 이 크레이트만 2024이고 나머지 워크스페이스는 그대로다.
+edition = "2024"
+license.workspace = true
+description = "Claude Code 메모리(CLAUDE.md 계층 + 자동 메모리)를 찾고, 읽고, 점검하는 코어"
+
+[dependencies]
+dirs = "7"
+globset = "0.4"
+ignore = "0.4"
+regex = "1"
+# preserve_order는 켜지 않는다: 켜면 워크스페이스 전체의 JSON 키 순서가 바뀐다.
+serde_json = "1"

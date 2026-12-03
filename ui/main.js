@@ -1,7 +1,7 @@
 // Cypher 화면: 세션 목록, 나란히 보는 터미널 창, 링크·붙여넣기·알림.
 // 빌드 단계 없이 그대로 실행 파일에 들어간다.
 import {
-  initExtras, showSnippets, showHelp, showEngine, showUpdate, showAbout, showMemory, showMenu, toggleDiff, showDiff, diffRefreshFor, openPopup,
+  initExtras, showSnippets, showHelp, showEngine, showUpdate, showAbout, showMenu, toggleDiff, showDiff, diffRefreshFor, openPopup,
 } from './extras.js';
 import { initHttp, createHttp } from './http.js';
 import { initMemo, createMemo } from './memo.js';
@@ -24,6 +24,7 @@ import { initSsh, showSsh, cleanSpec, specLabel, saveHost, savedHosts, isSaved }
 import { initConns, exportConnections, importConnections } from './conns.js';
 import { initTimer, showTimers, nextTimer, addTimer, removeTimer, timers } from './timer.js';
 import { initCode, createCode } from './code.js';
+import { initMemory, createMemory } from './memory.js';
 import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
@@ -74,7 +75,7 @@ const KINDS = {
   // 문서·명령·표는 볼 파일이나 실행할 명령을 먼저 묻지 않는다. 빈 항목으로 만들고, 대상은 그 항목의 빈 영역에서 정한다
   // (파일을 끌어다 놓기, 고르기, 경로 적기 — empty.js).
   reader: { label: '문서', icon: '❏', hint: 'Markdown·텍스트 파일 보기', create: createReader },
-  todo: { label: '할 일', icon: '☑', hint: '체크 목록', create: createTodo },
+  todo: { label: 'TODO', icon: '☑', hint: '체크 목록', create: createTodo },
   run: { label: '명령', icon: '▷', hint: '자주 쓰는 명령 실행', create: createRun },
   table: { label: '표', icon: '▤', hint: 'CSV·TSV·JSON 파일을 표로 보기', create: createTable },
   // 코드 보기는 프로젝트 폴더 하나를 통째로 본다(파일마다 항목이 생기지 않는다). 고치지는 않고, 작업한 내용을 읽는 데 쓴다.
@@ -84,7 +85,15 @@ const KINDS = {
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
   // 접속은 사용자가 [접속]을 눌렀을 때만 한다(다시 켠 뒤에는 접속하지 않은 채로 되살아난다).
   s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소 탐색기', create: createS3 },
+  // 메모리 관리: 워크스페이스의 폴더에서 Claude Code가 읽는 메모리(CLAUDE.md 계층, 규칙, 자동 메모리)를 보고 점검한다.
+  // 워크스페이스마다 하나만 둔다(이미 있으면 새로 만들지 않고 그것을 보여 준다 — newItem).
+  memory: { label: '메모리 관리', icon: '◈', hint: 'Claude 메모리 보기·점검', create: createMemory },
 };
+
+/** 한 워크스페이스에 하나만 두는 종류. */
+const SINGLE_KINDS = new Set(['memory']);
+/** 그 워크스페이스에 이미 있는 그 종류의 항목(하나만 두는 종류일 때). */
+const onlyOf = (kind, group) => (SINGLE_KINDS.has(kind) ? [...sessions.values()].find((s) => s.kind === kind && s.group === group && !s.leaving) || null : null);
 
 /**
  * 그 종류의 항목을 새로 만든다. 아무것도 묻지 않고 바로 만든다: 볼 파일이나 실행할 명령이 필요한 종류(문서·명령·표)는
@@ -255,6 +264,7 @@ async function init() {
     pickFolder: (title) => invoke('pick_folder', { start: startFolderHint(), title }).catch(() => null),
   });
   initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude });
+  initMemory({ invoke, make, setStatus, showMenu, openDoc: openAsDoc });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
   // 접속 정보(S3·SSH) 내보내기·가져오기. SSH 접속 창과 S3 화면이 함께 쓴다.
   initConns({ invoke, make, openPopup, setStatus });
@@ -419,7 +429,6 @@ function runMenu(id) {
     snippets: showSnippets,
     broadcast: () => setBroadcast(!broadcast),
     'copy-select': () => setCopyOnSelect(!copyOnSelect),
-    memory: () => showMemory(),
     look: showLook,
     home: askHomePage,
     'claude-command': askClaudeCommand,
@@ -871,10 +880,20 @@ async function newItem(kind, opts = {}) {
   // 항목은 워크스페이스 안에서만 만든다. 워크스페이스를 정해 주지 않았으면 지금 보고 있는 항목의 워크스페이스에 만든다.
   const group = groupFor(opts);
   if (!group) return null;
+  // 워크스페이스에 하나만 두는 종류는 이미 있으면 만들지 않고 그것을 보여 준다(+ 메뉴, 템플릿, 닫은 항목 다시 열기 모두).
+  const only = onlyOf(kind, group);
+  if (only) {
+    if (opts.show !== 'hidden') {
+      activate(only);
+      setStatus(`${def.label}: 워크스페이스에 하나만 둘 수 있어, 이미 있는 것을 보여 줍니다.`);
+    }
+    return only;
+  }
   $('empty').hidden = true;
   // 폴더는 지금 보고 있는 항목의 것을 따른다(같은 업무의 요청 파일·메모가 한 폴더에 모이게).
   // 보고 있는 항목이 없으면 그 워크스페이스의 폴더, 그것도 없으면 기본 폴더.
-  const base = !opts.restoring && active && sessions.has(active.key) ? (active.project || active.startCwd) : groupFolderOf(group) || folder;
+  // 워크스페이스에 하나만 두는 종류(메모리 관리)는 워크스페이스의 것이므로 늘 그 워크스페이스의 폴더를 따른다.
+  const base = !SINGLE_KINDS.has(kind) && !opts.restoring && active && sessions.has(active.key) ? (active.project || active.startCwd) : groupFolderOf(group) || folder;
   const cwd = (opts.cwd || base).replace(/\//g, '\\').replace(/(?<=[^:\\])\\+$/, '');
 
   const pane = make('div', 'pane hidden');
@@ -1704,6 +1723,8 @@ function closedRecord(s) {
   if (s.kind === 'table' && !s.view.path()) return null;
   if (s.kind === 'hex' && !s.view.path()) return null;
   if (s.kind === 's3' && !s.view.conn()) return null;
+  // 메모리 관리는 보는 화면일 뿐이라 다시 열 것을 남기지 않는다(+ 메뉴로 다시 만들면 된다).
+  if (s.kind === 'memory') return null;
   try {
     return { ...describe(s), label: label(s) };
   } catch {
@@ -2951,7 +2972,19 @@ function moveToGroup(list, name) {
     }
   }
   const changed = list.some((s) => s.ssh && s.group !== name);
-  for (const s of list) s.group = name;
+  // 워크스페이스에 하나만 두는 종류(메모리 관리)가 옮겨 갈 곳에 이미 있으면, 옮겨 가는 쪽을 닫는다
+  // (보는 화면일 뿐이라 잃는 내용이 없다). 워크스페이스 둘을 합칠 때도 하나만 남는다.
+  const extra = [];
+  for (const s of list) {
+    if (s.group !== name && onlyOf(s.kind, name)) extra.push(s);
+    s.group = name;
+  }
+  for (const s of extra) {
+    // 닫기는 한 박자 걸린다(화면의 첫 읽기를 기다린다). 그 사이에는 "이미 있는 것"으로 치지 않게 표시해 둔다.
+    s.leaving = true;
+    setStatus(`${KINDS[s.kind].label}: 워크스페이스에 하나만 둘 수 있어, 옮겨 온 것을 닫았습니다.`);
+    closeSession(s, { forget: true, still: true });
+  }
   if (changed) {
     layout(); // 방을 옮긴 뒤의 세션에 맞춘다.
     // 보고 있던 탭이 옮겨 가며 다른 탭에 가려졌으면: 옮겨 간 SSH가 화면에 있을 때는 그 탭을 다시 보이고, 없으면 화면에 남은 것을 고른다.
@@ -3164,6 +3197,8 @@ function templateItem(s) {
     case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path } } : null;
     // 코드 보기는 프로젝트 폴더만 담는다(열어 둔 파일은 담지 않는다).
     case 'code': return { ...base, saved: { root: state.root } };
+    // 메모리 관리는 볼 폴더만 담는다.
+    case 'memory': return { ...base, saved: { root: state.root } };
     default: return null;
   }
 }
@@ -3205,6 +3240,7 @@ function templateSaved(kind, saved) {
     // 어느 쪽이든 펼치기만 해서는 접속하지 않는다.
     case 's3': return typeof from.conn === 'string' && /^c[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...(typeof from.path === 'string' && from.path.startsWith('s3://') ? text('path') : {}) } : null;
     case 'code': return { ...text('root') };
+    case 'memory': return { ...text('root') };
     default: return null;
   }
 }
@@ -3232,7 +3268,7 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
     const term = !item.kind || item.kind === 'term';
     const saved = term ? null : templateSaved(item.kind, item.saved);
     // 다른 폴더에서 펼치는 코드 보기는 그 폴더를 본다.
-    if (saved && item.kind === 'code' && cwd) saved.root = cwd;
+    if (saved && (item.kind === 'code' || item.kind === 'memory') && cwd) saved.root = cwd;
     // 틀 파일은 다른 사람에게서 받은 것일 수 있다. SSH 세션은 주소·포트·이름·사용자 이름만 받는다(예전 틀의 `user@`은 뗀다).
     const ssh = term && item.profile === SSH ? cleanSpec({ target: item.ssh?.target, name: item.ssh?.name, port: item.ssh?.port, user: item.ssh?.user }) : null;
     const known = term ? config.profiles.some((p) => p.id === item.profile) && (item.profile !== SSH || !!ssh) : !!KINDS[item.kind] && !!saved;
@@ -3244,6 +3280,7 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
     const kept = typeof item.cwd === 'string' && item.cwd && !missing.has(item.cwd);
     if (!cwd && !kept) moved += 1;
     try {
+      const had = onlyOf(item.kind, group); // 워크스페이스에 하나만 두는 종류가 이미 있으면 그것을 돌려받는다: 새로 만든 것으로 세지 않는다.
       const s = await revive({
         kind: term ? 'term' : item.kind, profile: item.profile, saved, ssh,
         ...(resting && term && typeof item.resume === 'string' && /^[\w-]{1,80}$/.test(item.resume) ? { resume: item.resume } : {}),
@@ -3251,7 +3288,7 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
         cwd: cwd || (kept ? item.cwd : folder), group,
         // 틀로 펼친 SSH 세션은 쉬는 세션으로 둔다. 틀은 남에게서 받을 수 있으니, 펼치자마자 그 주소로 접속하지 않고 사용자가 누를 때 접속한다.
       }, { show: 'hidden', ...(ssh || (resting && term) ? { dormant: true } : {}) });
-      if (s) made.push(s);
+      if (s && s !== had) made.push(s);
     } catch (err) {
       skipped.push(`${title || item.kind}: ${err}`);
     }
@@ -3760,7 +3797,8 @@ function renderWhere() {
     make('span', 'where-group', s.group ? `◆ ${s.group}` : baseName(s.startCwd)),
     make('span', 'where-sep', '›'),
   ];
-  if (!isTerm(s)) parts.push(make('span', 'where-kind', `${KINDS[s.kind].icon} ${KINDS[s.kind].label}`));
+  // 이름이 종류 이름과 같은 항목(메모리 관리)은 종류를 따로 적지 않는다.
+  if (!isTerm(s) && label(s) !== KINDS[s.kind].label) parts.push(make('span', 'where-kind', `${KINDS[s.kind].icon} ${KINDS[s.kind].label}`));
   if (s.mark) parts.push(markBadge(s.mark));
   parts.push(name);
   if (s.name) parts.push(make('span', 'where-origin', baseLabel(s)));
@@ -3900,7 +3938,6 @@ function paletteEntries() {
       : []),
     command('프롬프트 편집기로 가기', focusComposer, '명령 · Ctrl+Shift+E'),
     ...(visible.length > 1 && active ? [command('분할 해제', () => showOnly(active))] : []),
-    command('Claude 메모리 내보내기·가져오기', () => showMemory()),
     command('접속 정보 내보내기…', () => exportConnections(), '명령 · S3·SSH'),
     command('접속 정보 가져오기…', () => importConnections(), '명령 · S3·SSH'),
     command('모양: 테마·글꼴·글자 크기', showLook, '설정'),
@@ -4028,7 +4065,11 @@ const toggleLog = (s) => (s.logPath ? stopLog(s) : startLog(s));
 /** 기록 파일을 문서 항목으로 연다(이미 그 파일을 보는 항목이 있으면 그것을 보여 준다). 기록 중이면 바뀌는 대로 따라 그린다. */
 async function showLog(s) {
   const path = s.logPath || s.lastLog;
-  if (!path) return;
+  if (path) await openAsDoc(s, path);
+}
+
+/** 파일을 그 항목 옆(같은 워크스페이스)의 문서 항목으로 연다. 이미 그 파일을 보는 문서 항목이 있으면 그것을 보여 준다. */
+async function openAsDoc(s, path) {
   const shown = [...sessions.values()].find((other) => other.kind === 'reader' && samePath(other.view.path(), path));
   if (shown) return activate(shown);
   const doc = await newItem('reader', { ...besideOf(s), saved: { path }, show: 'replace' });
@@ -4101,7 +4142,6 @@ function sessionMenu(s, ev) {
         ? [{ label: `출력 기록 끄기 (${baseName(s.logPath)})`, action: () => stopLog(s) }]
         : runsClaude(s) ? [] : [{ label: '출력을 파일로 기록…', action: () => startLog(s), disabled: s.exited || s.dormant }]),
       ...(s.logPath || s.lastLog ? [{ label: `기록 파일 보기 (${baseName(s.logPath || s.lastLog)})`, action: () => showLog(s) }] : []),
-      { label: 'Claude 메모리 내보내기·가져오기', action: () => showMemory(s) },
     ] : []),
     { label: '폴더를 탐색기에서 열기', action: () => openFolder(s) },
     { label: '폴더 경로 복사', action: () => invoke('clipboard_write', { text: s.cwd }).then(() => setStatus(`복사했습니다: ${s.cwd}`)).catch((err) => setStatus(String(err))) },
@@ -4253,7 +4293,7 @@ function browserSelect(s, id) {
 function groupItemsText(s) {
   // 워크스페이스가 없는 세션에는 같은 폴더 묶음의 다른 항목을 알려 주지 않는다(다룰 수 없는 것들이다).
   if (!s.group) {
-    return `${NO_GROUP}\n지금은 폴더 묶음 ${s.startCwd}에 있습니다. 워크스페이스가 없어도 새 항목을 놓는 것은 됩니다: memo_write(새 메모), image_add, doc_show, table_show, mindmap_write(새 마인드맵), erd_write(새 ERD), todo_write(새 할 일). 놓은 항목은 이 세션의 폴더 묶음에 들어갑니다.`;
+    return `${NO_GROUP}\n지금은 폴더 묶음 ${s.startCwd}에 있습니다. 워크스페이스가 없어도 새 항목을 놓는 것은 됩니다: memo_write(새 메모), image_add, doc_show, table_show, mindmap_write(새 마인드맵), erd_write(새 ERD), todo_write(새 TODO). 놓은 항목은 이 세션의 폴더 묶음에 들어갑니다.`;
   }
   const dir = (name) => storeDirs[name] || `%APPDATA%\\cypher\\${name}`;
   const lines = [...sessions.values()].filter((other) => other.group === s.group).map((other) => {
@@ -4277,12 +4317,13 @@ function groupItemsText(s) {
     if (other.kind === 'erd') return `- ${head} ERD ${name} — erDiagram 글 파일: ${dir('erds')}\\${other.view.store()}.mmd (고칠 때는 erd_write에 id ${other.key})`;
     if (other.kind === 'todo') {
       const { done, total } = other.view.progress();
-      return `- ${head} 할 일 ${name} — 끝낸 일 ${done}/${total} · 체크 목록 파일: ${dir('todos')}\\${other.view.store()}.md (더하거나 바꿀 때는 todo_write, 체크할 때는 todo_check에 id ${other.key})`;
+      return `- ${head} TODO ${name} — 끝낸 일 ${done}/${total} · 체크 목록 파일: ${dir('todos')}\\${other.view.store()}.md (더하거나 바꿀 때는 todo_write, 체크할 때는 todo_check에 id ${other.key})`;
     }
     if (other.kind === 'run') return `- ${head} 명령 ${name} — 명령: ${other.view.command() || '(없음)'} · 폴더: ${other.cwd} · 상태: ${other.view.stateText()} (출력은 run_output에 id ${other.key}. 실행·멈춤은 사용자가 한다)`;
     if (other.kind === 'table') return `- ${head} 표 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (표로 보여 주는 화면. 파일을 고치면 스스로 다시 읽는다)`;
     if (other.kind === 's3') return `- ${head} S3 저장소 탐색기 ${name} — ${other.view.connected() ? `보고 있는 곳: ${other.view.address()}` : '접속하지 않음'} (사용자가 직접 다루는 화면. Cypher 도구로는 다룰 수 없고, 접속·올리기·삭제는 사용자가 한다)`;
     if (other.kind === 'hex') return `- ${head} 헥사 에디터 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (바이트를 보고 고치는 화면. 사용자가 저장하기 전에는 파일이 바뀌지 않는다)`;
+    if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
     return `- ${head} ${KINDS[other.kind]?.label || other.kind} ${name}`;
   });
   return `워크스페이스 "${s.group}"의 Cypher 항목 ${lines.length}개(이 워크스페이스 밖의 항목은 다룰 수 없음):\n${lines.join('\n')}`;
@@ -4417,7 +4458,7 @@ async function showFile(s, { path, title }, kind, noun) {
     : `이 파일을 보여 주는 ${noun} 항목 #${doc.key} "${label(doc)}"이 이미 있어 새로 읽었습니다.`;
 }
 
-/** 할 일 항목을 만들거나, 있는 목록에 덧붙이거나 통째로 바꾼다. 답에는 할 일마다 번호를 붙인 지금의 목록을 싣는다. */
+/** TODO 항목(할 일 목록)을 만들거나, 있는 목록에 덧붙이거나 통째로 바꾼다. 답에는 할 일마다 번호를 붙인 지금의 목록을 싣는다. */
 async function todoWrite(s, { item, title, text, replace }) {
   const name = typeof title === 'string' ? title.trim().slice(0, 120) : ''; // 글자가 아닌 값이 별칭이 되지 않게 한다.
   const listing = (target) => {
@@ -4431,15 +4472,15 @@ async function todoWrite(s, { item, title, text, replace }) {
     if (replace) target.view.setText(text); else target.view.append(text);
     if (name) target.name = name;
     saveState();
-    announce(target, s, replace ? '할 일을 바꿨습니다' : '할 일을 추가했습니다');
-    return `할 일 #${target.key} "${label(target)}"${replace ? '의 내용을 바꿨습니다' : '의 끝에 덧붙였습니다'}. ${listing(target)}`;
+    announce(target, s, replace ? 'TODO를 바꿨습니다' : '할 일을 추가했습니다');
+    return `TODO #${target.key} "${label(target)}"${replace ? '의 내용을 바꿨습니다' : '의 끝에 덧붙였습니다'}. ${listing(target)}`;
   }
   const made = await newItem('todo', { ...besideOf(s), saved: { text }, name, show: 'hidden' });
-  announce(made, s, '할 일을 만들었습니다');
-  return `할 일 항목 #${made.key} "${label(made)}"을 만들었습니다(${placedIn(s)}). ${s.group ? `일을 끝내면 todo_check에 id ${made.key}와 그 할 일의 번호나 글을 주어 체크하세요.` : LATER_NEEDS_GROUP} ${listing(made)}`;
+  announce(made, s, 'TODO를 만들었습니다');
+  return `TODO 항목 #${made.key} "${label(made)}"을 만들었습니다(${placedIn(s)}). ${s.group ? `일을 끝내면 todo_check에 id ${made.key}와 그 할 일의 번호나 글을 주어 체크하세요.` : LATER_NEEDS_GROUP} ${listing(made)}`;
 }
 
-/** 할 일 항목에서 할 일을 체크하거나 푼다. 진행은 사이드바(그 줄과 묶음 머리)에 바로 보이므로 따로 알리지 않는다. */
+/** TODO 항목에서 할 일을 체크하거나 푼다. 진행은 사이드바(그 줄과 묶음 머리)에 바로 보이므로 따로 알리지 않는다. */
 async function todoCheck(s, { item, items, done }) {
   let target = itemInGroup(s, item, 'todo');
   await target.view.ready;
@@ -4455,7 +4496,7 @@ async function todoCheck(s, { item, items, done }) {
     already ? `${already}개는 이미 그 상태였습니다` : '',
     problems.length ? `찾지 못한 것: ${problems.join(' / ')}` : '',
   ].filter(Boolean);
-  return `할 일 #${target.key} "${label(target)}": ${parts.join(' · ')}. ${listing}`;
+  return `TODO #${target.key} "${label(target)}": ${parts.join(' · ')}. ${listing}`;
 }
 
 /** 명령 항목의 상태와 출력의 끝부분. 읽기만 한다(실행·멈춤은 사용자가 한다). */
@@ -4545,6 +4586,8 @@ function showsFile(other, path) {
     case 'site': return sameFileUrl(other.view.url() || '', fileUrl(path));
     case 'image': return samePath(other.view.state().source || '', path);
     case 'code': return other.view.shows(path);
+    // 메모리 관리는 지시·규칙·메모리 폴더의 파일을 본다(Claude 세션이 메모리를 남기면 목록과 점검을 다시 읽는다).
+    case 'memory': return other.view.shows(path);
     // 마인드맵·ERD·할 일은 저장소의 파일을 본다(Claude 세션에 그 경로를 알려 주므로 도구 대신 파일을 직접 고칠 수 있다).
     // 다시 읽게 하지 않으면 화면이 옛 내용으로 남아, 다음에 화면에서 고칠 때 Claude가 고친 것을 덮어쓴다.
     case 'mindmap': return !!storeDirs.mindmaps && samePath(`${storeDirs.mindmaps}\\${other.view.store()}.md`, path);
@@ -5394,13 +5437,16 @@ async function restore({ docsOnly = false } = {}) {
         // 둔다: 켜자마자 여러 워크스페이스의 SSH가 한꺼번에 접속하면 안 된다(접속은 사용자가 SSH 줄을 누를 때).
         const dormant = term && (config.session.restore_on_click !== false || !!item.ssh);
         const skip = term && docsOnly;
-        const s = skip ? null : await revive(item, { show: 'hidden', restoring: true, dormant });
+        const got = skip ? null : await revive(item, { show: 'hidden', restoring: true, dormant });
+        // 워크스페이스에 하나만 두는 종류가 기록에 겹쳐 있으면 같은 항목을 다시 돌려받는다: 배치에 두 번 놓이지 않게 빈 자리로 둔다.
+        const again = !!got && restored.includes(got);
+        const s = again ? null : got;
         restored.push(s);
         // 오류 없이 되살아나지 못한 항목도 기록을 남겨 둔다: 설정 파일에 오류가 있어 기본값으로 뜬 동안에는 사용자가 만든
         // 프로필이 없어 그 세션을 만들지 못하는데, 그대로 저장하면 설정을 고친 뒤에도 돌아오지 않는다(별칭·이어 갈 대화까지).
         // 프로필을 정말 지운 경우에 끝없이 남지 않도록 몇 번 해 보고 그만둔다.
         const missed = (item?.missed || 0) + 1;
-        if (!s && !skip && item && typeof item === 'object' && missed <= 5) unrestored.push({ ...item, shown: false, missed });
+        if (!s && !again && !skip && item && typeof item === 'object' && missed <= 5) unrestored.push({ ...item, shown: false, missed });
       } catch (err) {
         console.error('항목을 되살리지 못했습니다', item, err);
         restored.push(null);
@@ -6238,6 +6284,8 @@ window.addEventListener('keydown', (ev) => {
     const pane = ev.target.closest?.('.pane');
     const item = pane && key === 'f5' ? [...sessions.values()].find((s) => s.pane === pane) : null;
     if (item?.kind === 's3') item.view.refresh();
+    // 메모리 관리에서 누른 F5는 파일을 다시 읽고 점검하라는 것이다.
+    else if (item?.kind === 'memory') item.view.reload();
   }
   else handled = false;
   if (handled) { ev.preventDefault(); ev.stopPropagation(); }

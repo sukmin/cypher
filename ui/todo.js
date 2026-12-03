@@ -1,4 +1,4 @@
-// 할 일 항목: 워크스페이스(업무)의 체크 목록.
+// TODO 항목(할 일 목록): 워크스페이스(업무)의 체크 목록. 화면에 보이는 항목의 이름은 "TODO"이고, 그 안의 한 줄 한 줄은 "할 일"이라 부른다.
 //
 // 내용은 Markdown 체크 목록 글이다(다른 곳에서도 그대로 읽힌다). 화면은 그 글을 목록으로 보여 주고,
 // 체크·고치기·옮기기는 모두 글의 그 줄을 고치는 일이다. 그래서 같은 워크스페이스의 Claude 세션이 글을 통째로 쓰거나
@@ -102,6 +102,25 @@ export function moveBlock(lines, at, step) {
   return { lines: [...lines.slice(0, at), ...lines.slice(end, next), ...lines.slice(at, end), ...lines.slice(next)], at: at + (next - end) };
 }
 
+/**
+ * 그 줄의 덩어리를 `to` 줄의 앞으로 옮기고 들여쓰기를 `lead`로 맞춘다(끌어다 놓기).
+ * → { lines, at(옮긴 뒤의 줄) } 또는 null(자기 덩어리 안으로는 옮기지 못한다).
+ */
+export function dropBlock(lines, from, to, lead = '') {
+  const end = blockEnd(lines, from);
+  if (to < 0 || to > lines.length || (to > from && to < end)) return null;
+  const own = /^\s*/.exec(lines[from])[0];
+  const ownWidth = widthOf(lines[from]);
+  // 덩어리의 줄은 모두 첫 줄만큼은 들여쓰여 있다. 빈칸과 탭이 섞여 앞부분이 글자로는 다르면 너비로 맞춘다.
+  const block = lines.slice(from, end).map((line) => (line.startsWith(own)
+    ? `${lead}${line.slice(own.length)}`
+    : `${lead}${' '.repeat(Math.max(0, widthOf(line) - ownWidth))}${line.trimStart()}`));
+  const rest = [...lines.slice(0, from), ...lines.slice(end)];
+  const at = to <= from ? to : to - (end - from);
+  rest.splice(at, 0, ...block);
+  return { lines: rest, at };
+}
+
 /** 그 줄의 덩어리를 한 단계 들여쓰거나(1) 내어쓴다(-1). → 바뀐 줄들 또는 null. */
 export function indentBlock(lines, at, step) {
   const own = widthOf(lines[at]);
@@ -146,12 +165,14 @@ function findTask(tasks, ref) {
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const SAVE_MS = 500;          // 자동 저장까지 기다리는 시간
 const SAVE_RETRY_MS = 5000;   // 자동 저장에 실패했을 때 다시 해 보기까지의 시간
+const DRAG_START = 4;         // 이만큼(px) 움직여야 끌기로 본다(클릭·더블클릭과 가른다)
+const DRAG_EDGE = 28;         // 끄는 동안 목록의 위·아래 끝에서 이 안쪽으로 들어오면 목록을 스크롤한다
 // 글자 단위로 자른다(UTF-16 단위로 자르면 이모지가 반으로 잘려 깨진 글자가 남는다).
 const clip = (text, max = 40) => { const chars = Array.from(text); return chars.length > max ? `${chars.slice(0, max).join('')}…` : text; };
 
 /**
- * 할 일 항목의 화면을 host 안에 만든다.
- * saved: { todo(저장 번호), code(글 편집 화면을 열어 두었는지), hide(끝낸 일 숨기기), text(처음 넣을 내용) }
+ * TODO 항목의 화면을 host 안에 만든다.
+ * saved: { todo(저장 번호), code(글 편집 화면을 열어 두었는지), hide(끝낸 일 숨기기), num(우선순위 번호 보이기), text(처음 넣을 내용) }
  */
 export function createTodo(item, host, saved = {}, onChange = () => {}) {
   const { invoke, make, setStatus, showMenu } = api;
@@ -164,6 +185,8 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   let editing = null;          // 고치는 중인 줄 { line, input, fresh(새로 넣은 빈 줄) }
   let codeShown = saved.code === true;
   let hideDone = saved.hide === true;
+  let showNum = saved.num === true; // 할 일 왼쪽에 우선순위 번호(위에서부터 1, 2, 3 …)를 보인다
+  let drag = null;             // 이름을 끄는 중 { line, x, y, id, active, from, end, to, lead, mark, … }
   let saveTimer = 0;
   let disposed = false;
   const undo = [], redo = [];
@@ -180,10 +203,11 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   $meter.append($fill);
   const $title = make('span', 'doc-title');
   const $hide = button('완료한 일 숨기기', '', () => { hideDone = !hideDone; draw(); onChange(); });
+  const $num = button('우선순위 번호', '할 일 왼쪽에 우선순위 번호 표시', () => { showNum = !showNum; draw(); onChange(); });
   const $toggle = button('텍스트로 편집', '텍스트 ↔ 목록 (Ctrl+E)', () => showCode(!codeShown));
   const bar = make('div', 'doc-bar');
   bar.append(
-    $meter, $count, $title, $hide, $toggle,
+    $meter, $count, $title, $num, $hide, $toggle,
     button('Claude에 넣기', '남은 할 일을 Claude 세션 입력창에 넣기', (ev) => {
       const left = model.rows.filter((row) => row.kind === 'task' && !row.done);
       if (!left.length) return setStatus('남은 할 일이 없습니다.');
@@ -230,7 +254,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   const lines = () => text.split('\n');
   const rowAt = (line) => model.rows.find((row) => row.line === line);
   const tasks = () => model.rows.filter((row) => row.kind === 'task');
-  const title = () => clip(model.title.trim()) || '할 일';
+  const title = () => clip(model.title.trim()) || 'TODO';
 
   /** 글을 바꾼다. 목록에서 한 일은 되돌리기(Ctrl+Z)에 남긴다. */
   function commit(next, { remember = true } = {}) {
@@ -267,6 +291,10 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     $title.textContent = title();
     $hide.classList.toggle('on', hideDone);
     $hide.hidden = codeShown;
+    $num.classList.toggle('on', showNum);
+    $num.hidden = codeShown;
+    // 목록이 다시 그려지면 끌던 줄의 번호와 요소가 옛것이 된다: 끌기를 그만둔다(끌기를 시작하며 고치던 것을 반영하는 동안은 빼고).
+    if (drag && !drag.settling) dropDrag();
     $toggle.classList.toggle('on', codeShown);
     $toggle.textContent = codeShown ? '목록으로' : '텍스트로 편집';
     $listView.hidden = codeShown;
@@ -279,6 +307,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     $addHint.hidden = model.rows.length > 0;
     $add.classList.toggle('first', model.rows.length === 0);
     if (selected >= 0 && !shown.some((row) => row.line === selected && row.kind === 'task')) selected = -1;
+    $list.style.setProperty('--num-width', `${String(model.total).length}ch`); // 번호의 자릿수만큼 자리를 잡아 줄을 맞춘다.
     $list.replaceChildren(...shown.map(drawRow));
   }
 
@@ -304,6 +333,12 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     check.title = row.done ? '체크 해제 (Space)' : '완료로 체크 (Space)';
     const label = make('span', 'todo-text', row.text || '(빈 할 일)');
     if (!row.text) label.classList.add('blank');
+    label.title = '끌어서 순서 바꾸기';
+    if (showNum) {
+      const num = make('span', 'todo-num', String(row.n));
+      num.title = `우선순위 ${row.n}`;
+      node.append(num);
+    }
     const give = make('button', 'todo-act', '→ Claude');
     give.title = 'Claude 세션 입력창에 넣기';
     give.dataset.act = 'give';
@@ -567,6 +602,186 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     else handled = false;
     if (handled) { ev.preventDefault(); ev.stopPropagation(); }
   });
+  // ── 끌어다 놓아 순서 바꾸기 ──
+  //
+  // 할 일의 이름(또는 우선순위 번호)을 끌어 다른 줄의 위·아래에 놓으면 그 할 일이 하위 줄들과 함께 그 자리로 간다.
+  // 놓는 자리의 줄과 같은 깊이가 된다(구역 제목의 위·아래에 놓으면 맨 바깥 깊이). 글의 줄을 옮기는 일이라 되돌리기에 남는다.
+  // 포인터 사건으로 직접 다룬다(끌어다 놓기 사건은 파일을 받는 데 쓰인다).
+
+  $list.addEventListener('pointerdown', (ev) => {
+    if (drag) stopDrag();
+    if (ev.button !== 0) return;
+    const node = ev.target.closest('.todo-text, .todo-num')?.closest('.todo-row');
+    if (!node) return;
+    drag = { line: Number(node.dataset.line), x: ev.clientX, y: ev.clientY, id: ev.pointerId, active: false, to: -1 };
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragUp);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+    window.addEventListener('keydown', onDragKey, true);
+  });
+
+  function onDragMove(ev) {
+    if (!drag || drag.dead || ev.pointerId !== drag.id) return;
+    if (!drag.active) {
+      if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < DRAG_START) return;
+      if (!startDrag()) { stopDrag(); return; }
+    }
+    drag.y = ev.clientY;
+    markDrop();
+  }
+
+  /** 끌기를 시작한다: 고치던 것을 먼저 반영하고, 끄는 덩어리(그 할 일과 하위 줄들)를 흐리게 보인다. */
+  function startDrag() {
+    drag.settling = true;
+    const line = settleEdit(drag.line);
+    drag.settling = false;
+    if (line < 0 || rowAt(line)?.kind !== 'task') return false;
+    Object.assign(drag, { active: true, from: line, end: blockEnd(lines(), line) });
+    select(line, { scroll: false });
+    $list.classList.add('dragging');
+    for (const node of $list.children) {
+      const at = Number(node.dataset.line);
+      node.classList.toggle('drag', at >= drag.from && at < drag.end);
+    }
+    try { $list.setPointerCapture(drag.id); } catch { /* 그사이에 뗀 포인터 */ }
+    drag.timer = setInterval(scrollDrag, 30);
+    return true;
+  }
+
+  /** 포인터에 가장 가까운 줄(할 일·구역 제목)과 그 위·아래 가운데 어느 쪽인지. 끄는 덩어리 위에 있으면 null. */
+  function dropTarget(y) {
+    let best = null, gap = Infinity;
+    for (const node of $list.children) {
+      const row = rowAt(Number(node.dataset.line));
+      if (!row) continue;
+      const own = row.line >= drag.from && row.line < drag.end;
+      if (!own && row.kind === 'note') continue; // 설명 줄에는 놓지 않는다(가까운 할 일·구역 제목을 본다).
+      const rect = node.getBoundingClientRect();
+      const far = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      if (far < gap) { gap = far; best = { node, row, own, below: y > (rect.top + rect.bottom) / 2 }; }
+    }
+    return best && !best.own ? best : null;
+  }
+
+  function clearDrop() {
+    if (!drag?.mark) return;
+    drag.mark.classList.remove('drop-above', 'drop-below');
+    drag.mark.style.removeProperty('--drop-left');
+    drag.mark = null;
+  }
+
+  /** 지금 포인터 자리에 놓으면 갈 곳(글의 줄 `to`, 들여쓰기 `lead`)을 정하고 그 자리에 줄을 그어 보인다. */
+  function markDrop() {
+    clearDrop();
+    drag.to = -1;
+    const found = dropTarget(drag.y);
+    if (!found) return;
+    const all = lines();
+    const { row } = found;
+    // 글의 맨 처음에 있는 제목(# 제목)의 위에는 놓지 않는다(할 일이 제목보다 앞에 가지 않게): 제목의 아래로 본다.
+    const below = found.below || (row.kind === 'head' && row.level === 1 && row === model.rows[0]);
+    let to = row.line, lead = '', left = 4, mark = found.node;
+    if (row.kind === 'task') {
+      lead = /^\s*/.exec(all[row.line])[0];
+      left = 8 + row.depth * 22;
+      if (below) {
+        // 아래에 놓으면 그 할 일의 하위 줄들 다음으로 간다. 표시도 그 덩어리의 (보이는) 마지막 줄 아래에 긋는다.
+        to = blockEnd(all, row.line);
+        for (const node of $list.children) {
+          const at = Number(node.dataset.line);
+          if (at >= row.line && at < to) mark = node;
+        }
+      }
+    } else if (below) {
+      // 구역 제목의 아래: 그 구역의 첫 줄 앞(제목과의 사이에 빈 줄이 있으면 그 뒤). 빈 구역이면 제목 바로 다음 줄.
+      to = row.line + 1;
+      let next = to;
+      while (next < all.length && !all[next].trim()) next += 1;
+      if (next < all.length && !HEAD.test(all[next])) to = next;
+    } else {
+      // 구역 제목의 위: 앞 구역의 끝(제목 앞의 빈 줄들보다 앞).
+      while (to > 0 && !all[to - 1].trim()) to -= 1;
+    }
+    if (to > drag.from && to < drag.end) return;
+    Object.assign(drag, { to, lead, mark });
+    mark.classList.add(below ? 'drop-below' : 'drop-above');
+    mark.style.setProperty('--drop-left', `${left}px`);
+  }
+
+  /** 끄는 동안 포인터가 목록의 위·아래 끝에 있으면 목록을 스크롤한다. */
+  function scrollDrag() {
+    if (!drag?.active || drag.dead) return;
+    const rect = $list.getBoundingClientRect();
+    const step = drag.y < rect.top + DRAG_EDGE ? -10 : drag.y > rect.bottom - DRAG_EDGE ? 10 : 0;
+    if (!step) return;
+    const before = $list.scrollTop;
+    $list.scrollTop += step;
+    if ($list.scrollTop !== before) markDrop();
+  }
+  // 끄는 중에 휠 등으로 목록이 스크롤되면 포인터 아래의 줄이 달라진다: 놓일 자리를 다시 정한다.
+  $list.addEventListener('scroll', () => { if (drag?.active && !drag.dead) markDrop(); });
+
+  function onDragUp(ev) {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const { active, dead, from, to, lead } = drag;
+    stopDrag();
+    if (!active) return; // 움직이지 않고 뗐다: 클릭·더블클릭이 할 일을 한다.
+    swallowClick();
+    if (dead || disposed || to < 0) return;
+    const moved = dropBlock(lines(), from, to, lead);
+    if (!moved) return;
+    selected = moved.at;
+    commit(moved.lines.join('\n'));
+    $list.querySelector('.todo-row.sel')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function onDragKey(ev) {
+    if (ev.key !== 'Escape' || !drag?.active || drag.dead) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    dropDrag();
+  }
+
+  /**
+   * 끌기를 그만둔다(Esc, 끄는 중에 목록이 다시 그려짐). 끌던 중이었으면 단추를 뗄 때까지는 기억해 두었다가,
+   * 뗄 때 따라오는 클릭을 삼킨다(그 클릭이 엉뚱한 줄을 고르지 않게).
+   */
+  function dropDrag() {
+    if (!drag) return;
+    if (!drag.active) { stopDrag(); return; }
+    clearInterval(drag.timer);
+    clearDrop();
+    unmarkDrag();
+    drag.dead = true;
+  }
+
+  function unmarkDrag() {
+    $list.classList.remove('dragging');
+    for (const node of $list.querySelectorAll('.drag')) node.classList.remove('drag');
+  }
+
+  function stopDrag() {
+    if (!drag) return;
+    clearInterval(drag.timer);
+    clearDrop();
+    unmarkDrag();
+    if (drag.active) { try { $list.releasePointerCapture(drag.id); } catch { /* 이미 풀렸다 */ } }
+    drag = null;
+    window.removeEventListener('pointermove', onDragMove);
+    window.removeEventListener('pointerup', onDragUp);
+    window.removeEventListener('pointercancel', stopDrag);
+    window.removeEventListener('blur', stopDrag);
+    window.removeEventListener('keydown', onDragKey, true);
+  }
+
+  /** 끌기를 끝내며 단추를 뗄 때 따라오는 클릭 하나를 삼킨다. */
+  function swallowClick() {
+    const eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+    window.addEventListener('click', eat, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', eat, true), 0);
+  }
+
   $add.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && $add.value.trim()) {
       ev.preventDefault();
@@ -625,7 +840,8 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   async function flush() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    if (unread) return;
+    // 닫은 항목은 적지 않는다(닫을 때 보관 폴더로 옮긴 저장 파일이 제자리에 다시 생기지 않게).
+    if (unread || disposed) return;
     const now = text;
     if (now === stored) return;
     try {
@@ -633,7 +849,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       stored = now;
     } catch (err) {
       if (!disposed) {
-        setStatus(`할 일 자동 저장 실패: ${err}`);
+        setStatus(`TODO 자동 저장 실패: ${err}`);
         scheduleSave(SAVE_RETRY_MS);
       }
     }
@@ -658,7 +874,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       unread = false;
       stored = found;
       if (found !== text) commit(found, { remember: false });
-      return setStatus('할 일의 내용을 다시 읽었습니다.');
+      return setStatus('TODO의 내용을 다시 읽었습니다.');
     }
     if (found === base || stored !== base || text !== base || editing) return;
     stored = found;
@@ -677,7 +893,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
    * 아니라 빈 글이라서, 거기에 덧붙여 저장하면 읽지 못했던 원래 목록을 덮어쓴다(통째로 바꾸는 `setText`는 받는다).
    */
   function refuseUnread() {
-    if (unread) throw new Error('이 할 일 항목은 저장된 내용을 아직 읽지 못했습니다. 잠시 뒤에 다시 하거나, 목록을 통째로 바꾸세요(mode: replace).');
+    if (unread) throw new Error('이 TODO 항목은 저장된 내용을 아직 읽지 못했습니다. 잠시 뒤에 다시 하거나, 목록을 통째로 바꾸세요(mode: replace).');
   }
 
   /** 비어 있어 파일의 내용으로 채울 수 있는지(저장소를 읽지 못한 동안에는 받지 않는다). */
@@ -731,7 +947,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
         kept = await invoke('todo_read', { id }); // 아직 적어 둔 것이 없으면 null, 읽지 못하면 오류다.
       } catch (err) {
         unread = true;
-        setStatus(`할 일의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
+        setStatus(`TODO의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
       }
     }
     stored = (kept ?? '').replace(/\r\n?/g, '\n');
@@ -749,7 +965,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     title,
     wantsFile,
     takeFile,
-    state: () => ({ todo: id, code: codeShown, hide: hideDone }),
+    state: () => ({ todo: id, code: codeShown, hide: hideDone, num: showNum }),
     /** 저장할 것을 바로 저장한다(앱이 꺼지기 직전). */
     flush: () => { finishEdit(); return flush(); },
     /** Markdown 체크 목록 글. */
@@ -801,7 +1017,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     insert: (given) => {
       const words = String(given ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       if (!words.length) return;
-      if (unread) { setStatus('할 일의 저장된 내용을 아직 읽지 못해 넣지 않았습니다.'); return; }
+      if (unread) { setStatus('TODO의 저장된 내용을 아직 읽지 못해 넣지 않았습니다.'); return; }
       settle();
       const body = text.replace(/\n+$/, '');
       commit(`${body}${body ? '\n' : ''}${words.map((line) => (TASK.test(line) ? line : `- [ ] ${line}`)).join('\n')}\n`);
@@ -812,14 +1028,16 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     /** 저장소 파일이 밖에서 고쳐졌다(같은 워크스페이스의 Claude 세션이 파일을 직접 고친 경우): 바로 다시 읽는다. */
     refresh: reload,
     close: async () => {
+      stopDrag();
       finishEdit();
       await flush();
       // 마지막 저장이 실패했으면 그대로 닫지 않는다(닫으면 다시 저장하지 않고, 저장소의 옛 내용만 보관된다).
       return unread || text === stored
-        || confirm('할 일의 마지막으로 수정한 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
+        || confirm('TODO의 마지막으로 수정한 내용을 저장하지 못했습니다. 그래도 닫을까요?\n(닫으면 마지막으로 저장된 내용만 30일 동안 보관됩니다)');
     },
     dispose: () => {
       disposed = true;
+      stopDrag(); // 끄는 중에 닫혔다: 창에 걸어 둔 리스너와 스크롤 타이머를 걷는다.
       clearTimeout(saveTimer);
       // 닫은 항목의 내용은 바로 지우지 않고 보관해 둔다(30일).
       invoke('todo_remove', { id, keep: true }).catch(() => {});

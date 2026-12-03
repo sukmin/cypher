@@ -1,4 +1,4 @@
-// 부가 화면: 떠 있는 창(자주 쓰는 지시·기억·도움말), 오른쪽 클릭 메뉴, 변경 내용 옆 창.
+// 부가 화면: 떠 있는 창(자주 쓰는 지시·도움말), 오른쪽 클릭 메뉴, 변경 내용 옆 창.
 // main.js가 initExtras()로 필요한 함수들을 넘겨준다.
 
 const $ = (id) => document.getElementById(id);
@@ -84,53 +84,6 @@ export function showSnippets() {
   const close = openPopup('자주 쓰는 프롬프트', [...rows, note, add]);
 }
 
-// ───────────────────────── 기억 내보내기·가져오기 ─────────────────────────
-
-/**
- * Claude Code가 폴더별로 쌓아 둔 기억 파일을 다른 폴더로 내보내거나, 다른 폴더에서 가져온다.
- * 대상은 활성 Claude 세션의 폴더, 없으면 기본 폴더(사용자 폴더).
- */
-export async function showMemory(session) {
-  const { invoke, make, setStatus } = api;
-  const s = session || api.getActive();
-  // 대상은 클릭한(활성) 세션의 폴더. 세션이 없으면 기본 폴더(사용자 폴더).
-  const cwd = s ? (s.project || s.startCwd) : api.getFolder();
-  let close = () => {};
-  const run = async (command, title, done) => {
-    const picked = await invoke('pick_folder', { start: null, title });
-    if (!picked) return;
-    try {
-      const args = command === 'memory_export' ? { cwd, dest: picked } : { cwd, source: picked };
-      setStatus(done(await invoke(command, args)));
-    } catch (err) {
-      setStatus(`메모리 ${command === 'memory_export' ? '내보내기' : '가져오기'} 실패: ${err}`);
-    }
-    close();
-    showMemory(s);
-  };
-  try {
-    const info = await invoke('memory_info', { cwd });
-    const exportButton = make('button', 'row add', '내보내기…');
-    exportButton.disabled = !info.files;
-    exportButton.onclick = () => run('memory_export', '메모리를 내보낼 폴더',
-      (r) => `메모리 파일 ${r.copied}개를 내보냈습니다: ${r.target}`);
-    const importButton = make('button', 'row add', '가져오기…');
-    importButton.onclick = () => run('memory_import', '가져올 메모리가 있는 폴더',
-      (r) => `메모리 파일 ${r.copied}개를 가져왔습니다(새 세션부터 적용).${r.backup ? ` 백업: ${r.backup}` : ''}`);
-    const openButton = make('button', 'row add', '메모리 폴더 열기');
-    openButton.onclick = () => invoke('memory_open', { cwd }).catch((err) => setStatus(String(err)));
-    close = openPopup('Claude 메모리 내보내기·가져오기', [
-      make('p', 'note', `대상 폴더: ${cwd}`),
-      make('p', 'note', `메모리 위치: ${info.dir}`),
-      make('p', 'note', info.files ? `메모리 파일 ${info.files}개` : '아직 쌓인 메모리가 없습니다.'),
-      exportButton, importButton, openButton,
-      make('p', 'note', '가져오면 이름이 같은 파일은 덮어쓰고 MEMORY.md는 합칩니다(기존 메모리는 먼저 백업).'),
-    ]);
-  } catch (err) {
-    setStatus(String(err));
-  }
-}
-
 const HELP = [
   ['워크스페이스', '사이드바 위의 [+ 워크스페이스]로 만들기(폴더는 나중에 바꿀 수 없음) · 이름 줄의 +: 세션·항목 추가 · [폴더]: 탐색기에서 열기 · 오른쪽 클릭: 폴더 열기·이름 바꾸기·템플릿으로 저장·삭제'],
   ['Ctrl+Shift+T·D', '새 세션 (SSH 세션을 보고 있고 마지막에 연 것이 SSH면 그 연결을 옆 탭으로 복제) · 화면 나누기: 항목이나 SSH 탭을 화면 가장자리로 끌어다 놓기'],
@@ -156,7 +109,7 @@ const HELP = [
   ['이미지: F / 1 / + / -', '창에 맞춤 / 실제 크기 / 확대 / 축소 · Alt(또는 Ctrl)+휠: 확대·축소 · 드래그: 이동'],
   ['이미지: 휠, ←/→', '이전·다음 이미지 · I: 정보 · Ctrl+C: 복사 · Ctrl+S: 저장 · Ctrl+V: 붙여넣기'],
   ['문서: Ctrl+F / Alt+←', '찾기 / 이전 문서로 · Ctrl+휠, Ctrl+더하기/빼기/0: 글자 크기'],
-  ['할 일', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓: 옮기기 · Delete: 지우기 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
+  ['TODO', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓·이름 끌기: 옮기기 · Delete: 지우기 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
   ['명령', 'Enter·Ctrl+Enter: 실행 · [■ 멈춤]: 프로세스 끝내기 · [Claude에 넣기]: 명령과 출력 끝부분을 세션 입력창에'],
   ['표', '열 이름 누르기: 정렬 · Ctrl+F: 필터 · 칸 누르기: 전체 값 보기 · 방향키: 칸 이동 · Ctrl+C: 칸 복사 · Ctrl+O: 다른 파일'],
   ['코드: Ctrl+클릭 / F12', '정의로 이동 (Ctrl+B) · Ctrl+Alt+B: 구현으로 이동 · Alt+F7: 사용처 찾기 · Alt+←/→(마우스 뒤로·앞으로 버튼): 뒤로·앞으로'],
@@ -306,17 +259,36 @@ export async function showAbout() {
 }
 
 /**
- * Cypher 업데이트: GitHub의 최신 릴리즈를 확인하고, 새 버전이면 내려받아 설치한다.
+ * Cypher 업데이트: [업데이트 확인]으로 GitHub의 최신 릴리즈를 읽고, 새 버전이면 [업데이트 및 재시작]으로
+ * 내려받아 설치한 뒤 바로 새 버전으로 다시 시작한다(단추는 한 번에 하나만 보인다).
  * Cypher는 스스로 확인하러 나가지 않는다. 이 창의 단추를 눌렀을 때만 인터넷에 나간다(로그인·토큰은 필요 없다).
  */
-/** 이번 실행에서 설치를 마친 버전(다시 시작해야 그 버전으로 뜬다). 업데이트 창을 닫았다 다시 열어도 기억한다. */
+/** 이번 실행에서 설치를 마친 버전. 설치는 됐는데 다시 시작하지 못했으면, 다시 누를 때 설치를 건너뛰고 다시 시작만 한다. */
 let installedVersion = '';
-/** 설치가 돌고 있으면 그 약속(설치한 버전으로 끝난다). 업데이트 창을 닫아도 설치는 계속되므로 창 밖에 둔다. */
+/** 업데이트(설치와 다시 시작)가 돌고 있으면 그 약속. 업데이트 창을 닫아도 끝까지 가므로 창 밖에 둔다. */
 let installing = null;
 /** 설치가 마지막으로 알려 온 진행. 창을 다시 열었을 때 이어서 보여 준다. */
 let lastProgress = null;
 /** 진행을 그리는 함수(열려 있는 업데이트 창의 것). */
 let progressSink = null;
+
+/** 최신 버전을 설치하고(이번 실행에서 이미 설치했으면 건너뛴다) 새 버전으로 다시 시작한다. 이미 돌고 있으면 그것을 돌려준다. */
+function updateAndRestart() {
+  if (installing) return installing;
+  const { invoke, setStatus } = api;
+  lastProgress = null;
+  installing = (async () => {
+    if (!installedVersion) installedVersion = await invoke('update_install');
+    lastProgress = { stage: 'restart' };
+    progressSink?.(lastProgress);
+    await api.restartApp();
+  })().finally(() => { installing = null; lastProgress = null; });
+  // 창을 닫아 두었어도 실패는 상태 줄에 알린다.
+  installing.catch((err) => setStatus(installedVersion
+    ? `Cypher ${installedVersion}을(를) 설치했지만 다시 시작하지 못했습니다: ${err}`
+    : `Cypher를 업데이트하지 못했습니다: ${err}`));
+  return installing;
+}
 
 export async function showUpdate() {
   const { invoke, make, setStatus } = api;
@@ -331,54 +303,58 @@ export async function showUpdate() {
   const verdict = make('p', 'note', '');
   const notes = make('pre', 'note update-notes', '');
   notes.hidden = true;
-  // 설치하는 동안: 진행 막대와 기다려 달라는 안내.
+  // 업데이트하는 동안: 진행 막대와 기다려 달라는 안내.
   const bar = make('progress', 'update-bar');
   bar.hidden = true;
-  const wait = make('p', 'note update-wait',
-    '설치가 끝날 때까지 Cypher를 끄지 마세요. 이 창을 닫아도 설치는 계속됩니다.');
+  const wait = make('p', 'note update-wait', '끝나면 자동으로 다시 시작합니다. 그때까지 Cypher를 끄지 마세요.');
   wait.hidden = true;
+  // 단추는 한 번에 하나: 확인하기 전에는 [업데이트 확인], 새 버전을 찾으면 [업데이트 및 재시작].
   const check = make('button', 'row add', '업데이트 확인');
-  const install = make('button', 'row add', '');
-  install.hidden = true;
+  const update = make('button', 'row add', '업데이트 및 재시작');
+  update.hidden = true;
+  // 여기서 설치할 수 없거나 실패했을 때만 보이는, 직접 내려받을 곳.
   const page = make('button', 'row add', '릴리스 페이지 열기');
   page.hidden = true;
-  const restart = make('button', 'row add', '지금 다시 시작 (열린 세션은 종료됨)');
-  restart.hidden = true;
   openPopup('Cypher 업데이트', [
     row('현재 버전', current || '알 수 없음'),
-    latest, verdict, bar, wait, notes, check, install, restart, page,
-    make('p', 'note', '업데이트 확인을 누를 때만 GitHub에 접속합니다(보내는 정보 없음). '
+    latest, verdict, bar, wait, notes, check, update, page,
+    make('p', 'note', '버튼을 누를 때만 GitHub에 접속합니다(보내는 정보 없음). '
       + '패키지는 체크섬(SHA-256)을 확인한 뒤 설치하며, 설정·메모·워크스페이스는 그대로 둡니다.'),
   ]);
   let found = null;
+  /** 보일 단추를 정한다: 업데이트할 것이 있으면 [업데이트 및 재시작](이미 설치했으면 [재시작]), 아니면 [업데이트 확인]. */
+  const offer = (ready) => {
+    check.hidden = ready;
+    update.hidden = !ready;
+    update.textContent = installedVersion ? '재시작' : '업데이트 및 재시작';
+  };
   check.onclick = async () => {
     check.disabled = true;
     latest.lastChild.textContent = '확인 중…';
     verdict.textContent = '';
-    install.hidden = true;
+    page.hidden = true;
     try {
       found = await invoke('update_check');
       latest.lastChild.textContent = `${found.latest}${found.published ? ` (${found.published})` : ''}`;
-      page.hidden = false;
       if (!found.newer) {
         verdict.textContent = '최신 버전을 쓰고 있습니다.';
-      } else if (found.latest === installedVersion) {
-        // 이미 설치했다. 실행 중인 것은 아직 옛 버전이라 "새 버전"으로 보이지만, 다시 설치할 것은 없다.
-        verdict.textContent = `${installedVersion}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 실행됩니다.`;
-        restart.hidden = false;
       } else {
-        verdict.textContent = found.blocked ? `새 버전이 있습니다. ${found.blocked}` : '새 버전이 있습니다.';
         notes.textContent = found.notes.length > 4000 ? `${found.notes.slice(0, 4000)}\n…` : found.notes;
         notes.hidden = !found.notes;
-        install.textContent = `${found.latest} 다운로드해 설치 (${megabytes(found.size)})`;
-        install.hidden = !!found.blocked;
+        if (found.blocked) {
+          verdict.textContent = `새 버전이 있습니다. ${found.blocked}`;
+          page.hidden = !found.page;
+        } else {
+          verdict.textContent = `새 버전이 있습니다 (${megabytes(found.size)}).`;
+          offer(true);
+        }
       }
     } catch (err) {
       latest.lastChild.textContent = String(err);
     }
     check.disabled = false;
   };
-  // 설치의 진행을 막대와 글로 보여 준다. 내려받기는 받은 양을 알 수 있고, 나머지 단계는 움직이는 막대로만 보여 준다.
+  // 진행을 막대와 글로 보여 준다. 내려받기는 받은 양을 알 수 있고, 나머지 단계는 움직이는 막대로만 보여 준다.
   const showProgress = ({ stage, done, total }) => {
     if (stage === 'download' && total > 0) {
       bar.max = total;
@@ -388,43 +364,49 @@ export async function showUpdate() {
       bar.removeAttribute('value');
       verdict.textContent = stage === 'check' ? '최신 릴리스를 확인하는 중…'
         : stage === 'unpack' ? '다운로드한 패키지를 확인하고 압축을 푸는 중…'
+        : stage === 'restart' ? '새 버전으로 다시 시작하는 중…'
         : '실행 파일을 바꾸는 중…';
     }
   };
   progressSink = showProgress;
-  /** 돌고 있는 설치를 이 창에서 따라간다(창을 닫았다 다시 열었을 때도 쓴다). */
+  /** 돌고 있는 업데이트를 이 창에서 따라간다(창을 닫았다 다시 열었을 때도 쓴다). */
   const follow = async (work) => {
-    install.disabled = check.disabled = true;
+    offer(true);
+    update.disabled = true;
     bar.hidden = wait.hidden = false;
+    page.hidden = true;
     bar.removeAttribute('value');
-    verdict.textContent = '다운로드해 설치하는 중…';
+    verdict.textContent = '업데이트하는 중…';
     if (lastProgress) showProgress(lastProgress);
     try {
-      const version = await work;
-      verdict.textContent = `${version}을(를) 설치했습니다. Cypher를 다시 시작하면 새 버전으로 실행됩니다.`;
-      install.hidden = true;
-      restart.hidden = false;
+      await work; // 끝나면 새 창이 뜨고 이 창은 닫힌다.
     } catch (err) {
-      verdict.textContent = `설치하지 못했습니다: ${err}`;
+      verdict.textContent = installedVersion
+        ? `${installedVersion}을(를) 설치했지만 다시 시작하지 못했습니다: ${err}`
+        : `업데이트하지 못했습니다: ${err}`;
+      bar.hidden = wait.hidden = true;
+      update.disabled = false;
+      // 설치는 됐으면 [재시작]만 남긴다. 아니면 같은 단추로 다시 해 볼 수 있고(창을 다시 열어 따라가던 중이었으면
+      // [업데이트 확인]부터), 직접 받을 곳도 보여 준다.
+      offer(!!installedVersion || !!found?.newer);
+      page.hidden = !!installedVersion || !found?.page;
     }
-    bar.hidden = wait.hidden = true;
-    install.disabled = false; // 더 새 버전이 나오면(또는 실패한 뒤 다시 하려면) 쓸 수 있게 풀어 둔다.
-    check.disabled = false;
   };
-  install.onclick = () => {
-    lastProgress = null;
-    installing = invoke('update_install').then((version) => {
-      installedVersion = version;
-      setStatus(`Cypher ${version}을(를) 설치했습니다. 다시 시작하면 적용됩니다.`);
-      return version;
-    }).finally(() => { installing = null; lastProgress = null; });
-    follow(installing);
+  update.onclick = () => {
+    if (!installedVersion && !found?.newer) return;
+    // 다시 시작하면 열린 세션이 끝난다: 누르기 전에 한 번 묻는다.
+    const ask = installedVersion
+      ? `Cypher를 ${installedVersion}(으)로 다시 시작합니다.\n열린 세션은 종료됩니다.`
+      : `Cypher를 ${found.latest}(으)로 업데이트한 뒤 다시 시작합니다.\n열린 세션은 종료됩니다.`;
+    if (!confirm(ask)) return;
+    follow(updateAndRestart());
   };
   if (installing) follow(installing);
-  restart.onclick = async () => {
-    restart.disabled = true;
-    try { await api.restartApp(); } catch (err) { verdict.textContent = String(err); restart.disabled = false; }
-  };
+  else if (installedVersion) {
+    // 설치만 되고 다시 시작하지 못한 채 창을 다시 열었다: 바로 [재시작]을 보여 준다.
+    verdict.textContent = `${installedVersion}을(를) 설치했습니다. 다시 시작하면 적용됩니다.`;
+    offer(true);
+  }
   page.onclick = () => {
     if (found?.page) invoke('link_open', { target: found.page, cwd: '', openFile: false, line: null, col: null }).catch((err) => setStatus(String(err)));
   };

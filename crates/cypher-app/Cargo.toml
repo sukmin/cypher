@@ -57,3 +57,4 @@ webpki-roots = "0.26"
 zeroize = "1"
 cypher-core = { path = "../cypher-core" }
 cypher-pty = { path = "../cypher-pty" }
+cypher-memory = { path = "../cypher-memory" }

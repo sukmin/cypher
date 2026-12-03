@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cypher-core",
     "crates/cypher-pty",
+    "crates/cypher-memory",
     "crates/cypher-bridge",
     "crates/cypher-app",
 ]
@@ -18,6 +19,6 @@ opt-level = 3
 opt-level = 3
 
 [workspace.package]
-version = "0.26.0"
+version = "0.27.0"
 edition = "2021"
 license = "MIT"

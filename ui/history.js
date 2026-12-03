@@ -78,7 +78,7 @@ async function restore(info, record) {
 
 /** 기록 하나를 지울지 묻고 지운다. 지웠으면 참. */
 async function remove(info) {
-  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 지울까요?\n보관해 둔 메모·할 일의 글도 함께 지워집니다.`)) return false;
+  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 지울까요?\n보관해 둔 메모·TODO의 글도 함께 지워집니다.`)) return false;
   try {
     await api.invoke('history_remove', { id: info.id });
     return true;

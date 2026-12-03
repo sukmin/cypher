@@ -239,7 +239,6 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .separator()
         .item(&item("snippets", "자주 쓰는 프롬프트\tCtrl+Shift+P")?)
         .item(&item("broadcast", "동시 입력 켜기/끄기\tCtrl+Shift+B")?)
-        .item(&item("memory", "Claude 메모리 내보내기·가져오기")?)
         .build()?;
     let settings = SubmenuBuilder::new(app, "설정")
         .item(&item("look", "모양: 테마·글꼴·글자 크기…")?)
@@ -465,7 +464,12 @@ fn main() {
             code::code_subtypes,
             code::code_index_state,
             code::code_index_close,
-            memory::memory_info,
+            memory::memory_analyze,
+            memory::memory_file,
+            memory::memory_rule_applies,
+            memory::memory_search,
+            memory::memory_usage,
+            memory::memory_report,
             memory::memory_export,
             memory::memory_import,
             memory::memory_open,

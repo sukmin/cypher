@@ -580,16 +580,6 @@ pub async fn save_text(name: String, text: String) -> Result<Option<String>, Str
 
 // ───────────────────────── Claude 설정 폴더 ─────────────────────────
 
-/// Claude Code가 폴더별 대화 기록을 두는 폴더 이름: 영문·숫자가 아닌 글자를 모두 `-`로 바꾼다.
-/// `C:\workspace\cypher` → `C--workspace-cypher`
-pub(crate) fn project_dir_name(cwd: &str) -> String {
-    let trimmed = cwd.trim_end_matches(['\\', '/']);
-    // 드라이브 맨 위 폴더(`C:\`)는 끝의 구분자까지가 경로다(Claude Code는 `C--`로 적는다).
-    let path = if trimmed.ends_with(':') { &cwd[..(trimmed.len() + 1).min(cwd.len())] } else { trimmed };
-    // Claude Code는 UTF-16 단위마다 바꾼다: 이모지처럼 두 단위짜리 글자는 `-` 둘이 된다.
-    path.encode_utf16().map(|unit| if unit < 128 && (unit as u8).is_ascii_alphanumeric() { unit as u8 as char } else { '-' }).collect()
-}
-
 pub(crate) fn claude_home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
@@ -882,16 +872,5 @@ mod tests {
         assert_eq!(status_lines(&dir), vec!["?? b.txt"]);
         assert_eq!(read(&dir, "b.txt"), "둘 고침\n");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn 대화_기록_폴더_이름() {
-        assert_eq!(project_dir_name(r"C:\workspace\cypher"), "C--workspace-cypher");
-        // 한글·공백·구두점도 글자 하나당 '-' 하나가 된다.
-        assert_eq!(project_dir_name(r"C:\내 폴더\my.app\"), "C-------my-app");
-        // 드라이브 맨 위 폴더와, UTF-16 두 단위짜리 글자(이모지).
-        assert_eq!(project_dir_name(r"C:\"), "C--");
-        assert_eq!(project_dir_name("D:"), "D-");
-        assert_eq!(project_dir_name("C:\\a😀b"), "C--a--b");
     }
 }
