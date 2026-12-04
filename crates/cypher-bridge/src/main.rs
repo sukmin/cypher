@@ -213,18 +213,27 @@ fn relay_mcp() {
     }
     let Ok(from_app) = stream.try_clone() else { return };
     std::thread::spawn(move || {
-        let mut out = std::io::stdout();
-        for line in BufReader::new(from_app).lines() {
-            let Ok(line) = line else { break };
-            if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
-                break;
-            }
-        }
+        relay_lines(BufReader::new(from_app), std::io::stdout());
         std::process::exit(0); // 본체가 끝났다.
     });
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        if writeln!(stream, "{line}").and_then(|_| stream.flush()).is_err() {
+    relay_lines(std::io::stdin().lock(), stream);
+}
+
+/// 한쪽에서 받은 줄을 다른 쪽으로 그대로 나른다(줄마다 바로 내보낸다). 받는 쪽이 끝나거나 보내지 못하면 그친다.
+/// 줄은 바이트로 다룬다: 글자로 읽으면 UTF-8이 아닌 바이트가 섞인 줄 하나에 중계가 통째로 끝나고,
+/// 그러면 그 세션의 Cypher 도구가 모두 사라진다. 그런 줄은 그대로 넘겨 본체가 오류로 답하게 한다.
+fn relay_lines(mut from: impl BufRead, mut to: impl Write) {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match from.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if line.last() != Some(&b'\n') {
+            line.push(b'\n'); // 줄바꿈 없이 끝난 마지막 줄
+        }
+        if to.write_all(&line).and_then(|_| to.flush()).is_err() {
             break;
         }
     }
@@ -336,6 +345,15 @@ fn main() {
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    #[test]
+    fn 줄은_바이트_그대로_나른다() {
+        // UTF-8이 아닌 바이트가 든 줄에서 그치지 않고, 줄바꿈 없이 끝난 마지막 줄에도 줄바꿈을 붙인다.
+        let input: &[u8] = b"{\"a\":1}\n\xff\xfe broken\r\n\nlast";
+        let mut out = Vec::new();
+        relay_lines(input, &mut out);
+        assert_eq!(out, b"{\"a\":1}\n\xff\xfe broken\r\n\nlast\n");
+    }
 
     #[test]
     fn 대화를_여는_호출에만_인자를_붙인다() {

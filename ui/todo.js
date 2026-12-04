@@ -9,7 +9,11 @@
 //   - [x] 요구 사항 정리
 //   - [ ] 화면 설계
 //     - [ ] 결제 수단 고르기  ← 하위 일(두 칸 들여쓰기)
+//     > 카드사 답변 대기 중   ← 노트(그 할 일 바로 아래에 더 들여쓴 `> 글` 줄들. 할 일 하나에 노트 하나)
 //   그 밖의 줄은 설명으로 보인다.
+//
+// 노트는 할 일에 달아 두는 글이다(사이드바의 메모 항목과는 다른 것이다). 평소에는 접혀 있고 줄의 [노트]를 누르면 열린다.
+// 글의 그 할 일에 딸린 줄이라서, 할 일을 옮기거나 지우면 함께 가고 다른 곳에서도 인용 글로 읽힌다.
 //
 // 내용은 글 그대로 자동 저장된다(todo.rs).
 
@@ -28,6 +32,8 @@ const TASK = /^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\](?:\s+|$))?(.*)$/;
 /** 제목 줄: # 제목, ## 구역 */
 // 닫는 `#`는 앞에 빈칸이 있어야 한다(`# C#`의 `#`는 제목의 글자다).
 const HEAD = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
+/** 노트 줄: `> 글`. 할 일 줄 바로 아래에 그 줄보다 더 들여쓴 것만 그 할 일의 노트다(그 밖의 자리에 있으면 설명 줄). */
+const MEMO = /^\s*>\s?(.*)$/;
 const MAX_UNDO = 100;
 
 /** 들여쓴 너비(빈칸 하나 1, 탭 하나 2). */
@@ -41,14 +47,23 @@ function widthOf(line) {
 
 /**
  * 체크 목록 글을 읽는다.
- * → { title, rows: [{ line(0부터), kind: 'task' | 'head' | 'note', depth, done, text, level, n(할 일 번호, 1부터) }], done, total }
- * 빈 줄은 rows에 넣지 않는다.
+ * → { title, rows: [{ line(0부터), kind: 'task' | 'head' | 'note', depth, done, text, level, n(할 일 번호, 1부터), memo(할 일의 노트 줄들) }], done, total }
+ * 빈 줄과 할 일의 노트 줄은 rows에 넣지 않는다(노트는 그 할 일의 `memo`에 담는다).
  */
 export function parseTodo(source) {
   const rows = [];
   let title = '', done = 0, total = 0;
+  let owner = null, ownerWidth = 0; // 바로 윗줄까지 노트가 이어지고 있는 할 일과 그 줄의 들여쓴 너비
   String(source ?? '').split('\n').forEach((raw, line) => {
+    const holder = owner;
+    owner = null;
     if (!raw.trim()) return;
+    const memo = holder && widthOf(raw) > ownerWidth ? MEMO.exec(raw) : null;
+    if (memo) {
+      holder.memo.push(memo[1]);
+      owner = holder;
+      return;
+    }
     const head = HEAD.exec(raw);
     if (head) {
       if (!title && head[1].length === 1) title = head[2];
@@ -60,7 +75,9 @@ export function parseTodo(source) {
       const checked = (task[3] || '').toLowerCase() === 'x';
       total += 1;
       if (checked) done += 1;
-      rows.push({ line, kind: 'task', depth: Math.floor(widthOf(raw) / 2), done: checked, text: task[4].trim(), n: total });
+      owner = { line, kind: 'task', depth: Math.floor(widthOf(raw) / 2), done: checked, text: task[4].trim(), n: total, memo: [] };
+      ownerWidth = widthOf(raw);
+      rows.push(owner);
       return;
     }
     rows.push({ line, kind: 'note', depth: Math.floor(widthOf(raw) / 2), text: raw.trim() });
@@ -74,6 +91,22 @@ function blockEnd(lines, at) {
   let end = at + 1;
   while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && widthOf(lines[end]) > own) end += 1;
   return end;
+}
+
+/** 그 할 일 줄에 딸린 노트 줄들이 끝나는 곳(그다음 줄 번호). 노트가 없으면 바로 다음 줄. */
+function memoEnd(lines, at) {
+  const own = widthOf(lines[at]);
+  let end = at + 1;
+  while (end < lines.length && lines[end].trim() && widthOf(lines[end]) > own && MEMO.test(lines[end])) end += 1;
+  return end;
+}
+
+/** 그 할 일의 노트를 `memo`(여러 줄일 수 있다)로 바꾼 줄들. 빈 글이면 노트를 지운다. */
+export function setMemo(lines, at, memo) {
+  const lead = `${/^\s*/.exec(lines[at])[0]}  `;
+  const body = String(memo ?? '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/^\n+|\n+$/g, '');
+  const made = body ? body.split('\n').map((line) => `${lead}> ${line}`.trimEnd()) : [];
+  return [...lines.slice(0, at + 1), ...made, ...lines.slice(memoEnd(lines, at))];
 }
 
 /** 할 일 줄의 체크와 글을 바꾼 줄. 체크 칸이 없던 줄에는 체크 칸을 붙인다. */
@@ -182,7 +215,8 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   let unread = false;          // 시작할 때 저장소를 읽지 못했다(그동안은 자동 저장하지 않는다)
   let model = parseTodo('');
   let selected = -1;           // 고른 줄(글의 줄 번호)
-  let editing = null;          // 고치는 중인 줄 { line, input, fresh(새로 넣은 빈 줄) }
+  let editing = null;          // 고치는 중인 줄 { line, input, fresh(새로 넣은 빈 줄), memo(할 일의 글이 아니라 노트를 고치는 중) }
+  let opened = new Set();      // 노트를 열어 둔 할 일의 줄 번호(글이 바뀌면 그 할 일을 따라간다. 다시 시작하면 모두 접힌다)
   let codeShown = saved.code === true;
   let hideDone = saved.hide === true;
   let showNum = saved.num === true; // 할 일 왼쪽에 우선순위 번호(위에서부터 1, 2, 3 …)를 보인다
@@ -256,20 +290,48 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   const tasks = () => model.rows.filter((row) => row.kind === 'task');
   const title = () => clip(model.title.trim()) || 'TODO';
 
-  /** 글을 바꾼다. 목록에서 한 일은 되돌리기(Ctrl+Z)에 남긴다. */
-  function commit(next, { remember = true } = {}) {
+  /**
+   * 글을 바꾼다. 목록에서 한 일은 되돌리기(Ctrl+Z)에 남긴다.
+   * `inPlace`: 줄을 그 자리에서 고친 것이라(체크, 할 일의 글 고치기) 줄 번호가 그대로다. 열어 둔 노트를 다시 찾지 않는다.
+   */
+  function commit(next, { remember = true, inPlace = false } = {}) {
     if (next === text) return;
     if (remember) {
       undo.push({ text, selected });
       if (undo.length > MAX_UNDO) undo.shift();
       redo.length = 0;
     }
+    if (!inPlace) followOpened(text.split('\n'), next.split('\n'));
     text = next;
     model = parseTodo(text);
     if (codeShown && $code.value !== text) $code.value = text;
     draw();
     scheduleSave();
     onChange();
+  }
+
+  /**
+   * 글이 바뀌면 줄 번호가 달라진다. 노트를 열어 둔 할 일을 새 글에서 찾아 열어 둔 채로 둔다:
+   * 글이 같은 할 일 가운데 가장 가까운 줄, 없으면(그 할 일의 글을 고쳤다) 줄 수가 그대로일 때 같은 줄. 찾지 못하면 접는다.
+   */
+  function followOpened(before, after) {
+    if (!opened.size) return;
+    const words = (all, at) => {
+      const m = all[at] != null && !HEAD.test(all[at]) ? TASK.exec(all[at]) : null;
+      return m ? m[4].trim() : null;
+    };
+    const next = new Set();
+    for (const line of opened) {
+      const was = words(before, line);
+      if (was == null) continue;
+      let best = -1;
+      for (let at = 0; at < after.length; at += 1) {
+        if (words(after, at) === was && !next.has(at) && (best < 0 || Math.abs(at - line) < Math.abs(best - line))) best = at;
+      }
+      if (best < 0 && after.length === before.length && words(after, line) != null && !next.has(line)) best = line;
+      if (best >= 0) next.add(best);
+    }
+    opened = next;
   }
 
   function stepUndo(from, to) {
@@ -309,6 +371,83 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     if (selected >= 0 && !shown.some((row) => row.line === selected && row.kind === 'task')) selected = -1;
     $list.style.setProperty('--num-width', `${String(model.total).length}ch`); // 번호의 자릿수만큼 자리를 잡아 줄을 맞춘다.
     $list.replaceChildren(...shown.map(drawRow));
+    for (const input of $list.querySelectorAll('.todo-memo-edit')) fitMemo(input);
+  }
+
+  /** 노트 칸의 높이를 글의 줄 수에 맞춘다. 화면에 없는 동안에는(잴 수 없다) 줄 수로 어림한 높이 그대로 둔다. */
+  function fitMemo(input) {
+    input.style.height = 'auto';
+    if (input.scrollHeight) input.style.height = `${input.scrollHeight + 2}px`;
+  }
+
+  /** 열어 둔 노트: 그 할 일의 줄 안에, 할 일 글 아래에 놓이는 글 칸. 누르면 그 자리에서 고친다. */
+  function drawMemo(row) {
+    const panel = make('div', 'todo-memo');
+    const input = make('textarea', 'todo-memo-edit');
+    Object.assign(input, { value: row.memo.join('\n'), spellcheck: false, placeholder: '노트 입력 (Ctrl+Enter: 저장 · Esc: 취소)' });
+    input.rows = Math.max(2, row.memo.length);
+    input.addEventListener('focus', () => {
+      if (editing?.input === input) return;
+      if (editing) {
+        // 다른 것을 고치던 중에 키보드로 넘어왔다. 그것을 반영하면 목록을 다시 그리므로, 그 뒤에 이 할 일의 노트 칸을 다시 찾는다.
+        const at = settleEdit(row.line);
+        if (at >= 0) focusMemo(at);
+        return;
+      }
+      editing = { line: row.line, input, fresh: false, memo: true };
+      select(row.line, { scroll: false });
+    });
+    input.addEventListener('input', () => fitMemo(input));
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation(); // 목록의 단축키(Space, Delete …)가 글자 입력을 가로채지 않게 한다.
+      if (ev.isComposing || ev.keyCode === 229) return; // 한글을 조합하는 중의 키는 입력기가 쓴다.
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cancelEdit();
+        $list.focus({ preventScroll: true });
+      } else if ((ev.key === 'Enter' && ev.ctrlKey) || (ev.key === 'Tab' && ev.shiftKey && !ev.ctrlKey && !ev.altKey)) {
+        // Ctrl+Enter, Shift+Tab: 저장하고 목록으로 나간다.
+        ev.preventDefault();
+        finishEdit();
+        $list.focus({ preventScroll: true });
+      } else if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey) {
+        ev.preventDefault();
+        document.execCommand('insertText', false, '  ');
+      }
+    });
+    input.addEventListener('blur', () => { if (editing?.input === input) finishEdit(); });
+    panel.append(input);
+    return panel;
+  }
+
+  /** 그 할 일의 열린 노트 칸에 초점을 둔다(글 끝에 커서). */
+  function focusMemo(line) {
+    const input = $list.querySelector(`.todo-row[data-line="${line}"] .todo-memo-edit`);
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** 그 할 일의 노트를 열어 바로 적을 수 있게 한다. */
+  function openMemo(line) {
+    if (rowAt(line)?.kind !== 'task') return;
+    opened.add(line);
+    selected = line;
+    draw();
+    focusMemo(line);
+  }
+
+  function closeMemo(line) {
+    opened.delete(line);
+    selected = line;
+    draw();
+    $list.focus({ preventScroll: true });
+  }
+
+  /** 노트를 열거나 접는다(고치던 것은 먼저 반영해 둔 뒤에 부른다). */
+  function toggleMemo(line) {
+    if (opened.has(line)) closeMemo(line); else openMemo(line);
   }
 
   function drawRow(row) {
@@ -339,13 +478,20 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       num.title = `우선순위 ${row.n}`;
       node.append(num);
     }
+    // 노트가 있는 할 일은 [노트]가 늘 보인다(없는 할 일은 다른 버튼처럼 줄에 올렸을 때만).
+    const has = row.memo.some((line) => line.trim());
+    const shown = opened.has(row.line);
+    const memo = make('button', `todo-act memo${has ? ' has' : ''}${shown ? ' on' : ''}`, '노트');
+    memo.title = shown ? '노트 닫기 (N)' : has ? '노트 보기 (N)' : '노트 추가 (N)';
+    memo.dataset.act = 'memo';
     const give = make('button', 'todo-act', '→ Claude');
     give.title = 'Claude 세션 입력창에 넣기';
     give.dataset.act = 'give';
     const remove = make('button', 'todo-act close', '×');
     remove.title = '지우기 (Delete)';
     remove.dataset.act = 'remove';
-    node.append(check, label, give, remove);
+    node.append(check, label, memo, give, remove);
+    if (shown) node.append(drawMemo(row));
     return node;
   }
 
@@ -364,7 +510,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     const all = lines();
     all[line] = taskLine(all[line], { done: !row.done });
     selected = line;
-    commit(all.join('\n'));
+    commit(all.join('\n'), { inPlace: true });
   }
 
   function remove(line) {
@@ -399,7 +545,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
 
   function checkAll(done) {
     cancelEdit();
-    commit(lines().map((raw) => (TASK.test(raw) && !HEAD.test(raw) ? taskLine(raw, { done }) : raw)).join('\n'));
+    commit(lines().map((raw) => (TASK.test(raw) && !HEAD.test(raw) ? taskLine(raw, { done }) : raw)).join('\n'), { inPlace: true });
   }
 
   function clearDone() {
@@ -487,6 +633,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   /** 고치던 것을 반영한다. 글을 비웠으면 그 할 일을 지운다. → 그 줄 번호(지웠으면 -1). */
   function finishEdit() {
     if (!editing) return -1;
+    if (editing.memo) return finishMemo();
     const { line, input, fresh } = editing;
     editing = null;
     const words = input.value.trim().replace(/\s*\n\s*/g, ' ');
@@ -506,13 +653,33 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     selected = line;
     const next = all.join('\n');
     // 새로 넣은 줄에 글을 적은 것은 "줄을 넣은 일"과 한 번의 되돌리기로 묶는다(빈 줄이 중간 상태로 되살아나지 않게).
-    if (next === text) draw(); else commit(next, { remember: !fresh });
+    if (next === text) draw(); else commit(next, { remember: !fresh, inPlace: true });
+    return line;
+  }
+
+  /** 고치던 노트를 그 할 일에 적는다. 비웠으면 노트를 지우고 접는다. → 그 줄 번호. */
+  function finishMemo() {
+    const { line, input } = editing;
+    editing = null;
+    if (rowAt(line)?.kind !== 'task') { draw(); return -1; }
+    if (!input.value.trim()) opened.delete(line);
+    selected = line;
+    const next = setMemo(lines(), line, input.value).join('\n');
+    if (next === text) draw(); else commit(next);
     return line;
   }
 
   /** 고치던 것을 버린다(새로 넣은 빈 줄이면 그 줄도 없앤다). */
   function cancelEdit() {
     if (!editing) return;
+    if (editing.memo) {
+      // 적던 노트를 버린다. 노트가 없던 할 일이면(적으려고 막 연 것) 다시 접는다.
+      const { line } = editing;
+      editing = null;
+      if (!rowAt(line)?.memo.some((words) => words.trim())) opened.delete(line);
+      draw();
+      return;
+    }
     const { input, fresh } = editing;
     if (fresh) { input.value = ''; finishEdit(); return; }
     editing = null;
@@ -522,14 +689,17 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   /**
    * 고치던 것이 있으면 반영하고, 그 바람에 줄 번호가 달라졌으면 `line`(눌린 줄)을 맞춘다.
    * 고치던 줄을 비워 지우면 그 할 일과 하위 줄들이 함께 사라지고 아래 줄들의 번호가 당겨진다. → 눌린 줄이 사라졌으면 -1.
+   * 노트를 고치던 중이었으면 노트의 줄 수가 달라진 만큼 그 할 일 아래 줄들의 번호가 밀리거나 당겨진다.
    */
   function settleEdit(line) {
     if (!editing) return line;
-    const edited = editing.line, before = lines().length;
+    const edited = editing.line, before = lines().length, memo = editing.memo;
     finishEdit();
     const removed = before - lines().length;
     $list.focus({ preventScroll: true });
-    if (!removed || line < edited) return line;
+    if (!removed) return line;
+    if (memo) return line > edited ? line - removed : line;
+    if (line < edited) return line;
     return line < edited + removed ? -1 : line - removed;
   }
 
@@ -538,29 +708,34 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   // 고치는 중에 목록의 다른 곳을 누르면 입력칸이 초점을 잃으면서 목록을 다시 그리는데, 누름과 뗌 사이에 줄이 새것으로
   // 바뀌면 그 클릭이 사라진다. 그래서 누를 때는 초점을 그대로 두고, 클릭을 처리할 때 고치던 것을 먼저 반영한다.
   $list.addEventListener('mousedown', (ev) => {
-    if (editing && !ev.target.closest('.todo-edit')) ev.preventDefault();
+    if (editing && ev.target !== editing.input) ev.preventDefault();
   });
   $list.addEventListener('click', (ev) => {
     const node = ev.target.closest('.todo-row');
-    if (ev.target.closest('.todo-edit')) return;
+    if (editing && ev.target === editing.input) return undefined; // 고치는 칸 안을 눌렀다.
+    // 고치던 것을 반영하면 비운 노트는 접힌다. [노트]를 눌러 접으려던 것이 다시 열리지 않게, 반영하기 전에 열려 있었는지 봐 둔다.
+    const wasOpen = !!node && opened.has(Number(node.dataset.line));
     const line = settleEdit(node ? Number(node.dataset.line) : -1);
     if (line < 0 || rowAt(line)?.kind !== 'task') return undefined;
+    // 노트 칸을 눌렀는데 초점이 가지 않았다(다른 것을 고치던 중이라 위에서 초점을 그대로 두었다): 그 노트를 고친다.
+    if (ev.target.closest('.todo-memo')) { if (!editing) focusMemo(line); return undefined; }
     // 체크 칸·× 단추는 누르면 초점을 받는데, 목록을 다시 그리면 그 요소가 사라져 초점이 문서로 빠진다
     // (바로 누른 Ctrl+Z·방향키가 듣지 않는다). 목록으로 초점을 되돌린다.
     const back = () => { $list.focus({ preventScroll: true }); return undefined; };
     if (ev.target.matches('input[type="checkbox"]')) { ev.preventDefault(); toggle(line); return back(); }
     const act = ev.target.closest('[data-act]')?.dataset.act;
     if (act === 'remove') { remove(line); return back(); }
+    if (act === 'memo') { if (wasOpen) closeMemo(line); else openMemo(line); return undefined; }
     if (act === 'give') return api.toClaude?.(item, `${rowAt(line)?.text || ''} `, ev);
     return select(line, { scroll: false });
   });
   $list.addEventListener('dblclick', (ev) => {
     const node = ev.target.closest('.todo-row');
-    if (node && !ev.target.closest('input, button')) edit(Number(node.dataset.line));
+    if (node && !ev.target.closest('input, button, .todo-memo')) edit(Number(node.dataset.line));
   });
   $list.addEventListener('contextmenu', (ev) => {
     const node = ev.target.closest('.todo-row');
-    if (!node) return;
+    if (!node || ev.target.closest('.todo-memo')) return; // 노트 칸에서는 글 칸의 메뉴(복사·붙여넣기)를 그대로 둔다.
     ev.preventDefault();
     // 고치는 중에는 입력칸이 초점을 잃지 않아(위의 mousedown) 고치던 것이 그대로 남아 있다. 먼저 반영하지 않으면
     // 메뉴의 지우기·옮기기가 줄 번호를 바꾼 뒤에, 고치던 글이 옛 줄 번호의 엉뚱한 할 일을 덮어쓴다.
@@ -571,6 +746,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     showMenu(ev, [
       { label: row.done ? '체크 해제  (Space)' : '완료로 체크  (Space)', action: () => toggle(line) },
       { label: '편집  (Enter, F2)', action: () => edit(line) },
+      { label: `${opened.has(line) ? '노트 닫기' : row.memo.some((words) => words.trim()) ? '노트 보기' : '노트 추가'}  (N)`, action: () => toggleMemo(line) },
       { label: '아래에 할 일 넣기  (Ctrl+Enter)', action: () => insertAfter(line) },
       { label: '하위 일로  (Tab)', action: () => indent(line, 1) },
       { label: '한 단계 위로  (Shift+Tab)', action: () => indent(line, -1) },
@@ -595,6 +771,8 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     else if (key === ' ') toggle(selected);
     else if (key === 'Enter' && ev.ctrlKey) insertAfter(selected);
     else if (key === 'Enter' || key === 'F2') edit(selected);
+    // 글자 키는 자리로 본다(한글 입력 상태에서도 듣게).
+    else if (ev.code === 'KeyN' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) toggleMemo(selected);
     else if (key === 'Delete') remove(selected);
     else if (key === 'ArrowUp' && ev.altKey) move(selected, -1);
     else if (key === 'ArrowDown' && ev.altKey) move(selected, 1);
@@ -794,7 +972,9 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     }
   });
   $code.addEventListener('input', () => {
-    text = $code.value.replace(/\r\n?/g, '\n');
+    const next = $code.value.replace(/\r\n?/g, '\n');
+    followOpened(text.split('\n'), next.split('\n'));
+    text = next;
     model = parseTodo(text);
     draw();
     scheduleSave();
@@ -930,12 +1110,13 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     if (chosen && !disposed) await takeFile(chosen);
   }
 
-  /** Claude에게 돌려줄 지금의 목록: 할 일마다 번호를 붙인다. */
+  /** Claude에게 돌려줄 지금의 목록: 할 일마다 번호를 붙인다. 할 일의 노트는 그 아래에 `> 글`로 적는다. */
   function listing() {
     if (!model.total) return '(할 일이 없습니다)';
     return model.rows.map((row) => (row.kind === 'head' ? `${'#'.repeat(row.level)} ${row.text}`
       : row.kind === 'note' ? `${'  '.repeat(row.depth)}${row.text}`
-      : `${'  '.repeat(row.depth)}${row.n}. [${row.done ? 'x' : ' '}] ${row.text}`)).join('\n');
+      : [`${'  '.repeat(row.depth)}${row.n}. [${row.done ? 'x' : ' '}] ${row.text}`,
+        ...row.memo.map((words) => `${'  '.repeat(row.depth + 1)}> ${words}`.trimEnd())].join('\n'))).join('\n');
   }
 
   const ready = (async () => {
@@ -1003,7 +1184,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
         all[found.row.line] = taskLine(all[found.row.line], { done: !!done });
         changed += 1;
       }
-      commit(all.join('\n'));
+      commit(all.join('\n'), { inPlace: true });
       return { changed, already, problems };
     },
     /** 끝낸 수와 전체 수(사이드바의 진행 표시). */

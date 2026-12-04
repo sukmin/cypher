@@ -106,7 +106,7 @@ fn workspace_tools() -> Value {
         { "name": "cypher_items", "inputSchema": { "type": "object", "properties": {} },
           "description": "이 Claude 세션과 같은 이름 붙인 워크스페이스(업무 묶음)에 있는 Cypher 항목의 목록: 다른 세션, 메모, HTTP 요청, 브라우저(사이트), 이미지, 마인드맵, ERD, 문서, TODO(할 일 목록), 명령, 표. 이 워크스페이스의 항목만 다룰 수 있고, 다른 세션은 목록에 보이기만 할 뿐 다룰 수 없다. 세션이 워크스페이스에 속해 있지 않으면 목록 대신 그 사실을 알려 준다. 항목마다 이름과 파일 경로(또는 주소)를 돌려준다. 메모·이미지·마인드맵·ERD·TODO·표 파일은 Read 도구로 읽을 수 있고, 브라우저는 browser_* 도구로, HTTP 요청은 http_* 도구로, 명령 항목의 출력은 run_output으로 다룬다. 사용자가 '메모에 적어 둔 것', '캡처한 화면', 'TODO', '할 일 목록', '돌려 둔 시험' 같은 것을 가리키면 먼저 이 도구로 찾는다." },
         { "name": "todo_write",
-          "description": "TODO 항목(할 일을 적는 체크 목록)을 만들거나 고친다. id를 생략하면 이 세션의 워크스페이스에 새 TODO 항목을 만들고, id를 주면(cypher_items가 준 번호) 그 목록의 끝에 덧붙이며, mode가 \"replace\"이면 내용을 통째로 바꾼다. text는 Markdown 체크 목록이다: 할 일은 '- [ ] 할 일', 끝낸 일은 '- [x] 끝낸 일', 하위 일은 두 칸씩 들여쓴다. 첫 줄에 '# 제목'을, 사이에 '## 구역'을 둘 수 있고, 그 밖의 줄은 설명으로 보인다. 답으로 할 일마다 번호를 붙인 목록을 돌려준다. 일을 끝냈을 때는 이 도구로 다시 쓰지 말고 todo_check로 체크한다.",
+          "description": "TODO 항목(할 일을 적는 체크 목록)을 만들거나 고친다. id를 생략하면 이 세션의 워크스페이스에 새 TODO 항목을 만들고, id를 주면(cypher_items가 준 번호) 그 목록의 끝에 덧붙이며, mode가 \"replace\"이면 내용을 통째로 바꾼다. text는 Markdown 체크 목록이다: 할 일은 '- [ ] 할 일', 끝낸 일은 '- [x] 끝낸 일', 하위 일은 두 칸씩 들여쓴다. 첫 줄에 '# 제목'을, 사이에 '## 구역'을 둘 수 있고, 그 밖의 줄은 설명으로 보인다. 할 일 줄 바로 아래에 그 줄보다 두 칸 더 들여쓴 '> 글' 줄들은 그 할 일의 노트다(화면에서는 접혀 있다가 사용자가 열면 보인다. 답의 목록에도 그 할 일 아래에 '> 글'로 적힌다). 답으로 할 일마다 번호를 붙인 목록을 돌려준다. 일을 끝냈을 때는 이 도구로 다시 쓰지 말고 todo_check로 체크한다.",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "integer", "description": "고칠 TODO 항목의 번호. 생략하면 새로 만든다." },
               "title": { "type": "string", "description": "사이드바에 보일 이름(별칭). 생략하면 글의 '# 제목'(없으면 'TODO')이 이름이 된다." },
@@ -376,12 +376,67 @@ fn handle(app: &AppHandle, session: Option<u32>, message: &Value) -> Option<Valu
     })
 }
 
+/// 읽지 못한 요청 줄에서 꺼낸 것: 요청 번호만 읽고 나머지 값은 풀지 않고 건너뛴다.
+/// (값을 풀지 않으므로 글자 값에 짝 없는 반쪽 글자가 있어도 번호는 읽힌다.)
+#[derive(serde::Deserialize)]
+struct Head {
+    #[serde(default)]
+    id: Value,
+}
+
+/// 읽지 못한 요청 줄에 돌려줄 오류 답. 요청 번호를 알아낼 수 있으면 그 번호로 답해, 보낸 쪽이 그 요청을 끝없이
+/// 기다리지 않게 한다(답이 없으면 Claude Code는 그 도구 호출이 끝나기를 계속 기다린다). 번호도 읽지 못하면 번호 없이 답한다.
+fn unreadable(line: &str, problem: &serde_json::Error) -> Value {
+    let id = serde_json::from_str::<Head>(line).map(|head| head.id).unwrap_or(Value::Null);
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32700,
+            "message": format!(
+                "요청을 읽지 못했습니다: {problem}. 인자의 글에 잘린 이모지 같은 깨진 글자(짝 없는 반쪽 글자)가 있으면 그 글자를 빼고 다시 보내세요."
+            ),
+        },
+    })
+}
+
+/// 요청을 처리하다 패닉이 났을 때 돌려줄 오류 답(알림이면 답하지 않는다).
+fn crashed(message: &Value) -> Option<Value> {
+    let id = message.get("id").filter(|id| !id.is_null())?;
+    Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "Cypher가 이 요청을 처리하다 실패했습니다. 다시 시도하세요." } }))
+}
+
 /// 연결 하나를 끝날 때까지 맡는다. `session`은 이 연결을 연 Claude 세션의 번호(모르면 None).
-pub fn serve(app: AppHandle, session: Option<u32>, reader: BufReader<TcpStream>, mut writer: TcpStream) {
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(reply) = handle(&app, session, &message) {
+/// 받은 요청에는 반드시 답한다: 읽지 못한 줄에도, 처리하다 실패한 요청에도 오류로 답한다.
+pub fn serve(app: AppHandle, session: Option<u32>, mut reader: BufReader<TcpStream>, mut writer: TcpStream) {
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        // 줄은 바이트로 읽는다. 글자로 읽으면 UTF-8이 아닌 바이트가 섞인 줄 하나에 연결이 통째로 끊긴다.
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&raw);
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(line) {
+            Ok(message) => {
+                // 처리하다 패닉이 나도 연결을 끊지 않고 그 요청에만 오류로 답한다(끊기면 그 세션의 Cypher 도구가 모두 사라진다).
+                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&app, session, &message)));
+                handled.unwrap_or_else(|_| {
+                    crate::log(&format!("도구 요청 처리 실패(패닉): {}", message["params"]["name"].as_str().or(message["method"].as_str()).unwrap_or("?")));
+                    crashed(&message)
+                })
+            }
+            Err(problem) => {
+                crate::log(&format!("도구 요청을 읽지 못했습니다: {problem}"));
+                Some(unreadable(line, &problem))
+            }
+        };
+        if let Some(reply) = reply {
             if writeln!(writer, "{reply}").and_then(|_| writer.flush()).is_err() {
                 break;
             }
@@ -406,6 +461,28 @@ mod tests {
         assert!(!instructions("off").contains("전체 경로를 주어 여세요"));
         assert!(!instructions("off").contains("알아서 이 세션의 워크스페이스에"));
         assert!(instructions("off").contains("이름 붙인 워크스페이스"));
+    }
+
+    #[test]
+    fn 읽지_못한_요청에도_그_번호로_오류를_답한다() {
+        // 글자 값에 짝 없는 반쪽 글자(잘린 이모지)가 든 요청은 JSON으로 읽히지 않는다.
+        let line = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memo_write","arguments":{"text":"메모 \ud83d 끝"}}}"#;
+        let problem = serde_json::from_str::<Value>(line).unwrap_err();
+        let reply = unreadable(line, &problem);
+        assert_eq!(reply["id"], 7);
+        assert_eq!(reply["error"]["code"], -32700);
+        assert!(reply["error"]["message"].as_str().unwrap().contains("깨진 글자"));
+        // 글자로 된 번호도 그대로 돌려준다.
+        let line = r#"{"id":"req-1","method":"tools/call","params":{"arguments":{"text":"\udc00"}}}"#;
+        assert_eq!(unreadable(line, &serde_json::from_str::<Value>(line).unwrap_err())["id"], "req-1");
+        // 번호조차 읽을 수 없는 줄(잘린 줄)에는 번호 없이 답한다.
+        let line = r#"{"jsonrpc":"2.0","id":8,"method":"tools/ca"#;
+        let reply = unreadable(line, &serde_json::from_str::<Value>(line).unwrap_err());
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32700);
+        // 처리하다 실패한 요청: 번호가 있으면 오류로 답하고, 알림(번호 없음)에는 답하지 않는다.
+        assert_eq!(crashed(&json!({ "id": 3, "method": "tools/call" })).unwrap()["id"], 3);
+        assert!(crashed(&json!({ "method": "notifications/initialized" })).is_none());
     }
 
     #[test]

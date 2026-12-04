@@ -169,7 +169,8 @@ pub async fn browser_capture(app: AppHandle, full: Option<bool>, profile: Option
 
 /// 도구가 조작하는 대상: 사이트 항목의 웹뷰, 또는 "chrome" 엔진이 그 워크스페이스의 프로필로 띄운 브라우저.
 enum Target {
-    Site(Box<tauri::Webview>),
+    /// 사이트 웹뷰와 그 차례 번호(조작하는 사이에 그 웹뷰가 죽었는지 알아보는 데 쓴다).
+    Site(Box<tauri::Webview>, u64),
     /// 프로필 번호.
     Chrome(String),
 }
@@ -178,7 +179,7 @@ impl Target {
     /// CDP 명령을 보내고 답을 받는다. 작업 스레드 전용.
     fn cdp(&self, method: &str, params: Value) -> Result<Value, String> {
         match self {
-            Target::Site(webview) => webview_cdp(webview, method, params),
+            Target::Site(webview, serial) => site_cdp(webview, Some(*serial), method, params),
             Target::Chrome(profile) => crate::chrome::cdp(profile, method, params),
         }
     }
@@ -187,8 +188,16 @@ impl Target {
     fn answer(&self, dialog: &Dialog, answer: &Answer) -> Result<(), String> {
         let params = dialog_params(dialog, answer);
         match self {
-            Target::Site(webview) => webview_cdp(webview, HANDLE_DIALOG, params).map(drop),
+            Target::Site(webview, serial) => site_cdp(webview, Some(*serial), HANDLE_DIALOG, params).map(drop),
             Target::Chrome(profile) => crate::chrome::cdp_on(profile, &dialog.tab, HANDLE_DIALOG, params).map(drop),
+        }
+    }
+
+    /// 그 브라우저가 죽어 더는 답하지 못하는지(사이트 웹뷰의 브라우저 프로세스가 끝났다). 기다려도 소용없다.
+    fn gone(&self) -> bool {
+        match self {
+            Target::Site(_, serial) => crate::site::died(*serial),
+            Target::Chrome(_) => false,
         }
     }
 }
@@ -500,16 +509,33 @@ pub fn watch_dialogs(webview: &tauri::Webview, key: String) {
 /// 웹뷰 하나에 CDP 명령을 보내고 답을 받는다.
 /// 답은 창 스레드에서 돌아오므로, 창 스레드에서 부르면 안 된다(작업 스레드 전용).
 pub fn webview_cdp(webview: &tauri::Webview, method: &str, params: Value) -> Result<Value, String> {
+    site_cdp(webview, None, method, params)
+}
+
+/// `webview_cdp`와 같지만, 사이트 웹뷰이면 그 차례 번호(`serial`)를 함께 받아 그 웹뷰의 브라우저 프로세스가
+/// 끝났는지를 살핀다: 끝났다는 오류가 오면 적어 두고, 답을 기다리는 사이에 끝나면 바로 그만둔다.
+pub fn site_cdp(webview: &tauri::Webview, serial: Option<u64>, method: &str, params: Value) -> Result<Value, String> {
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use windows_core::HSTRING;
 
+    /// 브라우저 프로세스가 끝난 웹뷰에 무언가를 시키면 돌아오는 오류(ERROR_INVALID_STATE).
+    const GONE: windows_core::HRESULT = windows_core::HRESULT(0x8007139Fu32 as i32);
+
     let (tx, rx) = mpsc::channel::<Result<String, String>>();
     let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    // 그 오류가 오면 이 웹뷰가 죽었다고 적어 둔다(끝났다는 알림을 놓쳤어도 다음에 쓸 때 다시 만들게).
+    let (app, site) = (webview.app_handle().clone(), crate::site::id_of(webview));
+    let failed = move |problem: &windows_core::Error| {
+        if let Some(serial) = serial.filter(|_| problem.code() == GONE) {
+            crate::site::mark_dead(&app, site, serial);
+        }
+        problem.message()
+    };
     webview
         .with_webview(move |platform| {
-            let tx_done = tx.clone();
+            let (tx_done, failed_later) = (tx.clone(), failed.clone());
             let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |status, json| {
-                let _ = tx_done.send(status.map(|_| json).map_err(|e| e.message()));
+                let _ = tx_done.send(status.map(|_| json).map_err(|e| failed_later(&e)));
                 Ok(())
             }));
             // SAFETY: 창 스레드에서 살아 있는 웹뷰에 대해 부른다. 문자열은 호출 동안 유효하다.
@@ -517,11 +543,23 @@ pub fn webview_cdp(webview: &tauri::Webview, method: &str, params: Value) -> Res
                 platform.controller().CoreWebView2().and_then(|core| core.CallDevToolsProtocolMethod(&method, &params, &handler))
             };
             if let Err(e) = started {
-                let _ = tx.send(Err(e.message()));
+                let _ = tx.send(Err(failed(&e)));
             }
         })
         .map_err(err)?;
-    let text = rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "브라우저가 응답하지 않습니다".to_string())??;
+    // 답을 기다린다(30초까지). 기다리는 사이에 브라우저 프로세스가 끝나면 보내 둔 명령의 답은 영영 오지 않으므로,
+    // 한도까지 기다리지 않고 그만둔다.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let text = loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(reply) => break reply?,
+            Err(_) if serial.is_some_and(crate::site::died) => return Err("브라우저 프로세스가 종료되었습니다".into()),
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+            // 답할 웹뷰가 그사이에 닫혔다(항목이 닫혔거나 다시 만들어졌다).
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("브라우저가 닫혔습니다".into()),
+            Err(_) => return Err("브라우저가 응답하지 않습니다".into()),
+        }
+    };
     serde_json::from_str(&text).map_err(err)
 }
 
@@ -582,6 +620,10 @@ fn wait_loaded(target: &Target) {
         if eval(target, &loaded).is_ok_and(|v| v == true) {
             return;
         }
+        // 브라우저가 죽었으면 다시 물어도 답이 없다. 한도까지 기다리지 않는다.
+        if target.gone() {
+            return;
+        }
         thread::sleep(Duration::from_millis(250));
     }
     // 시간이 다 됐다. 떠나려다 만 것일 수 있으니 표시를 지우고, 지금 상태로 답하게 한다.
@@ -598,7 +640,7 @@ fn wait_first_page(target: &Target, stored: &str) {
     let deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < deadline {
         let arrived = eval(target, "location.href").is_ok_and(|href| href.as_str().is_some_and(|href| href != "about:blank"));
-        if arrived {
+        if arrived || target.gone() {
             return;
         }
         thread::sleep(Duration::from_millis(100));
@@ -989,6 +1031,9 @@ pub(crate) fn on_chrome(profile: &str, name: &str, args: &Value) -> ToolResult {
     operate(&Target::Chrome(profile.to_string()), &dialogs, name, args)
 }
 
+/// 조작하는 사이에 사이트 웹뷰의 브라우저 프로세스가 끝났을 때 Claude에게 돌려주는 말.
+const DIED: &str = "브라우저 프로세스가 종료되어 이 조작을 마치지 못했습니다. 다시 시도하면 브라우저를 새로 열어 보던 주소로 갑니다(로그인 상태는 남아 있지만, 페이지에 입력하던 내용은 사라졌습니다).";
+
 /// 도구 하나를 실행한다. `session`은 도구를 부른 Claude 세션의 번호(모르면 None).
 pub fn call(app: &AppHandle, session: Option<u32>, name: &str, args: &Value) -> ToolResult {
     let choosing = matches!(name, "browser_tabs" | "browser_select");
@@ -1024,16 +1069,22 @@ pub fn call(app: &AppHandle, session: Option<u32>, name: &str, args: &Value) -> 
         // 그 사이트 항목의 워크스페이스가 쓰는 프로필로 웹뷰를 만든다(화면이 알려 준다).
         let stored = found["url"].as_str().unwrap_or("about:blank");
         let fresh = !crate::site::is_open(app, id);
-        let webview = crate::site::ensure(app, id, stored, profile)?;
+        let (webview, serial) = crate::site::ensure(app, id, stored, profile)?;
         // 방금 받은 그 웹뷰만 조작한다(이름으로 다시 찾으면, 그사이 항목이 옮겨져 다시 만들어진 다른 프로필의 웹뷰일 수 있다).
-        crate::site::with_shown_on(&webview, |webview| {
-            let target = Target::Site(Box::new(webview.clone()));
+        let outcome = crate::site::with_shown_on(&webview, |webview| {
+            let target = Target::Site(Box::new(webview.clone()), serial);
             // 다른 주소로 가라는 요청이면 저장된 주소를 기다릴 까닭이 없다.
             if fresh && name != "browser_navigate" {
                 wait_first_page(&target, stored);
             }
             operate(&target, &dialogs, name, args)
-        })?
+        });
+        // 조작하는 사이에 브라우저 프로세스가 끝났으면 엔진의 오류 글 대신 무슨 일인지와 다음에 할 일을 알려 준다.
+        // 조작이 성공으로 끝났어도 그렇게 한다: 이동·누르기 뒤에 페이지를 읽지 못하면 빈 주소·제목을 성공처럼 돌려주기 때문이다.
+        if crate::site::died(serial) {
+            return Err(DIED.into());
+        }
+        outcome?
     };
     if let Some(note) = found["note"].as_str().filter(|note| !note.is_empty()) {
         content.push(json!({ "type": "text", "text": note }));

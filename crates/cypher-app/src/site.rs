@@ -20,10 +20,17 @@
 //! Claude의 도구 호출)은 그것을 바꾸지 못한다: 들고 온 프로필이 화면이 알려 준 것과 다르면(도는 사이에 항목이 다른 워크스페이스로
 //! 옮겨졌다) 웹뷰를 만들지 않고 거절한다. 그러지 않으면 옮겨 간 항목이 옛 워크스페이스의 로그인 상태로 되살아난다.
 //! 화면이 알려 준 것이 없는 항목(닫힌 항목)의 웹뷰도 만들지 않는다.
+//!
+//! 웹뷰의 브라우저 프로세스가 끝나 버리면(충돌, 강제 종료) 그 웹뷰는 어떤 조작도 받지 못한다. 그 사실을 적어 두었다가
+//! (`mark_dead`) 다음에 쓸 때 닫고 같은 프로필로 다시 만든다. 화면에도 알려, 보이는 항목은 바로 다시 열게 한다.
+//!
+//! 키보드 초점은 본창의 화면에 둔다. 사이트 웹뷰는 초점을 받지 않게 만들고, 숨기거나 닫는 웹뷰가 초점을 쥐고 있으면
+//! 본창으로 돌려준다(`rescue_focus`). 그러지 않으면 친 글자가 보이지 않는 페이지로 들어간다.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -51,6 +58,14 @@ static SHARED_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// 같은 사이트를 여러 조작이 함께 쓸 수 있다(Claude 세션마다 연결이 따로이고, 화면의 캡처도 있다).
 /// 웹뷰를 꺼내 놓거나 숨기는 일은 이 잠금을 쥔 채로 한다(시작하는 조작과 끝나는 조작이 엇갈리지 않게).
 static BUSY: LazyLock<Mutex<HashMap<u32, usize>>> = LazyLock::new(Default::default);
+/// 사이트 웹뷰마다 붙이는 차례 번호(만들 때마다 새 번호). 같은 항목의 웹뷰를 다시 만들면 번호가 달라지므로,
+/// 옛 웹뷰를 쥐고 있는 조작과 옛 웹뷰의 늦은 알림을 새 웹뷰의 것과 가를 수 있다.
+static NEXT_SERIAL: AtomicU64 = AtomicU64::new(1);
+/// 지금 떠 있는 웹뷰의 차례 번호: 사이트 번호 → 차례 번호.
+static SERIALS: LazyLock<Mutex<HashMap<u32, u64>>> = LazyLock::new(Default::default);
+/// 브라우저 프로세스가 끝나 버린 웹뷰의 차례 번호. 이런 웹뷰는 다음에 쓸 때 닫고 다시 만든다(`create`).
+/// 닫은 뒤에도 지우지 않는다(그 웹뷰를 쥐고 있던 조작이 왜 실패했는지 알 수 있게. 죽을 때마다 번호 하나가 늘 뿐이다).
+static DEAD: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(Default::default);
 /// 사이트 웹뷰를 만들고 닫는 일은 한 번에 하나씩만 한다. 같은 사이트의 웹뷰를 화면과 도구가 동시에 만들지 않게 하고,
 /// 한 웹뷰를 닫는 일이 같은 프로필의 다른 웹뷰를 만드는 도중에 끼어들지 않게 한다(그 프로필의 마지막 웹뷰가 닫히면
 /// 엔진이 내려가는데, 그 순간에 만들고 있던 웹뷰는 끝내 만들어지지 않고 멈춘다).
@@ -140,8 +155,10 @@ fn apply(webview: &tauri::Webview, place: Place) {
         // 조작 중이면 숨기지 않는다(숨긴 웹뷰는 화면을 그리지 않는다). 제자리에 두면 메뉴·대화상자나 그 자리에 온
         // 다른 항목을 덮으므로 창 밖 자리로 옮긴다. 조작이 끝나면 숨기고, 다시 보이게 되면 위에서 제자리에 놓는다.
         let _ = webview.set_position(LogicalPosition::new(PARKED_X, 0.0));
+        rescue_focus(webview.app_handle());
     } else {
         let _ = webview.hide();
+        rescue_focus(webview.app_handle());
     }
 }
 
@@ -176,12 +193,160 @@ impl Drop for Busy<'_> {
         let mut busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
         if leave(&mut busy, id) && !is_visible(id) {
             let _ = self.0.hide();
+            rescue_focus(self.0.app_handle());
         }
     }
 }
 
-fn id_of(webview: &tauri::Webview) -> u32 {
+/// 그 웹뷰가 맡은 사이트 항목의 번호(사이트 웹뷰가 아니면 0).
+pub fn id_of(webview: &tauri::Webview) -> u32 {
     webview.label().strip_prefix("site-").and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// 사이트 웹뷰가 죽었다고 화면에 알리는 내용.
+#[derive(Clone, Serialize)]
+struct Died {
+    id: u32,
+}
+
+/// 그 사이트에 지금 떠 있는 웹뷰의 차례 번호(웹뷰가 없으면 None).
+pub fn serial(id: u32) -> Option<u64> {
+    SERIALS.lock().unwrap_or_else(PoisonError::into_inner).get(&id).copied()
+}
+
+/// 그 차례 번호의 웹뷰가 죽었는지(브라우저 프로세스가 끝났다). 닫힌 뒤에도 답한다.
+pub fn died(serial: u64) -> bool {
+    DEAD.lock().unwrap_or_else(PoisonError::into_inner).contains(&serial)
+}
+
+/// 그 사이트에 지금 떠 있는 웹뷰가 죽어 있는지.
+pub fn is_dead(id: u32) -> bool {
+    serial(id).is_some_and(died)
+}
+
+/// 그 웹뷰가 죽었다고 적는다(브라우저 프로세스가 끝났다는 알림을 받았거나, 조작이 그 상태 오류로 실패했다).
+/// 다음에 쓸 때 닫고 다시 만든다. 화면에 알려 보이는 항목은 바로 다시 열게 하고, 그 웹뷰가 쥐고 있던 초점은 본창으로 돌린다.
+/// `serial`은 그 웹뷰의 차례 번호: 이미 닫고 다시 만든 옛 웹뷰의 늦은 알림이 새 웹뷰를 죽었다고 하지 않게 한다.
+pub fn mark_dead(app: &AppHandle, id: u32, serial: u64) {
+    if !DEAD.lock().unwrap_or_else(PoisonError::into_inner).insert(serial) {
+        return;
+    }
+    if self::serial(id) != Some(serial) {
+        return; // 그 웹뷰는 이미 닫혔다. 알릴 것이 없다.
+    }
+    crate::log(&format!("사이트 {id}: 브라우저 프로세스가 종료되었습니다. 다음에 쓸 때 다시 엽니다."));
+    let _ = app.emit_to("main", "site-died", Died { id });
+    // 엔진의 알림 처리기 안(창 스레드)에서 불렸을 수 있다. 그 안에서 초점을 옮기지 않고, 죽은 프로세스의 창이
+    // 치워진 뒤에 살핀다.
+    rescue_focus_soon(app);
+}
+
+/// 브라우저 프로세스가 끝나는지 지켜본다. 웹뷰를 만든 직후 한 번 부른다. 처리기는 창 스레드에서 불린다.
+fn watch_process(webview: &tauri::Webview, id: u32, serial: u64) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED};
+    use webview2_com::ProcessFailedEventHandler;
+
+    let app = webview.app_handle().clone();
+    let attached = webview.with_webview(move |platform| {
+        // SAFETY: 창 스레드에서 살아 있는 웹뷰에 대해 부른다.
+        let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else { return };
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            // SAFETY: 살아 있는 사건 인자에서 값을 읽는다.
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            // 페이지 프로세스만 끝난 것은 엔진이 오류 페이지를 보여 주고 새로 고치면 되살아난다.
+            // 브라우저 프로세스가 끝난 것만 다시 만들어야 한다.
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                mark_dead(&app, id, serial);
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: 창 스레드에서 살아 있는 웹뷰에 처리기를 단다. 처리기는 웹뷰가 들고 있다.
+        if let Err(problem) = unsafe { core.add_ProcessFailed(&handler, &mut token) } {
+            crate::log(&format!("브라우저 프로세스 지켜보기 준비 실패: {}", problem.message()));
+        }
+    });
+    if let Err(problem) = attached {
+        crate::log(&format!("브라우저 프로세스 지켜보기 준비 실패: {problem}"));
+    }
+}
+
+/// 키보드 초점이 사용자가 볼 수 없는 곳에 있으면 본창의 화면으로 돌려준다: 숨겼거나 창 밖에 꺼내 둔 사이트 웹뷰,
+/// 또는 어느 웹뷰도 아닌 본창의 창 자체(초점을 쥔 웹뷰가 닫히거나 죽은 뒤). 그런 곳에 초점이 있으면 친 글자가
+/// 보이지 않는 페이지로 들어가거나 어디에도 닿지 않는다. 화면에 보이는 사이트에 있는 초점은 건드리지 않는다.
+/// 어느 스레드에서 불러도 된다(창 스레드에서 살핀다).
+pub fn rescue_focus(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(top) = handle.get_window("main").and_then(|window| window.hwnd().ok()) else { return };
+        if focus_is_stray(top) {
+            if let Some(main) = handle.get_webview("main") {
+                let _ = main.set_focus();
+            }
+        }
+    });
+}
+
+/// 조금 뒤에 `rescue_focus`를 한다: 초점이 옮겨지는 중이거나(창이 다시 맨 앞이 됨) 사라지는 중일 때(웹뷰가 죽음),
+/// 그 일이 끝난 뒤의 초점을 보고 정한다.
+pub fn rescue_focus_soon(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        rescue_focus(&app);
+    });
+}
+
+/// 초점이 사용자가 볼 수 없는 곳에 있는지(`rescue_focus`). 창 스레드에서 부른다.
+fn focus_is_stray(top: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible, GA_PARENT};
+
+    // SAFETY: 창 손잡이를 읽기만 하는 호출이다. 그사이 닫힌 창의 손잡이를 넘겨도 실패로 끝난다.
+    unsafe {
+        if IsIconic(top).as_bool() {
+            return false; // 최소화한 창에는 초점이 없는 것이 정상이다.
+        }
+        let focus = GetFocus();
+        if focus.is_invalid() {
+            // 이 창이 맨 앞인데 초점을 쥔 창이 없다: 초점을 쥐고 있던 웹뷰가 사라졌다.
+            return GetForegroundWindow() == top;
+        }
+        if focus == top {
+            return true;
+        }
+        // 초점이 있는 창에서 본창의 바로 아래 창까지 올라간다. 본창 밖의 창(파일 선택 창 등)이면 건드리지 않는다.
+        let mut child = focus;
+        loop {
+            let parent = GetAncestor(child, GA_PARENT);
+            if parent == top {
+                break;
+            }
+            if parent.is_invalid() {
+                return false;
+            }
+            child = parent;
+        }
+        // 웹뷰는 저마다 본창 바로 아래의 `WRY_WEBVIEW` 창에 들어 있다. 본창의 화면이 든 창은 늘 보이고 창 안에 있으므로,
+        // 숨겨져 있거나 창 밖에 나가 있는 것은 사이트 웹뷰뿐이다.
+        let mut name = [0u16; 32];
+        let length = GetClassNameW(child, &mut name).max(0) as usize;
+        if String::from_utf16_lossy(&name[..length]) != "WRY_WEBVIEW" {
+            return false;
+        }
+        if !IsWindowVisible(child).as_bool() {
+            return true;
+        }
+        // 조작하느라 창 밖 자리에 꺼내 둔 웹뷰도 사용자에게는 보이지 않는다.
+        let (mut inner, mut outer) = (RECT::default(), RECT::default());
+        if GetWindowRect(child, &mut inner).is_err() || GetWindowRect(top, &mut outer).is_err() {
+            return false;
+        }
+        inner.right <= outer.left || inner.left >= outer.right || inner.bottom <= outer.top || inner.top >= outer.bottom
+    }
 }
 
 /// 도구가 도는 사이에 항목이 다른 워크스페이스로 옮겨졌을 때 Claude에게 돌려주는 말.
@@ -203,6 +368,7 @@ fn may_use(assigned: &HashMap<u32, String>, id: u32, profile: &str) -> Result<()
 
 /// 그 사이트의 웹뷰를 닫고, 닫힌 것을 확인한다(같은 이름으로 새로 만들 수 있게).
 fn close_and_wait(app: &AppHandle, id: u32) -> Result<(), String> {
+    SERIALS.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
     if let Some(profile) = PROFILES.lock().unwrap().remove(&id) {
         // 이 웹뷰에 떠 있던 확인 창과 정해 둔 답도 함께 사라진다.
         crate::browser::forget_dialogs(&crate::browser::site_dialogs(id, &profile));
@@ -213,23 +379,29 @@ fn close_and_wait(app: &AppHandle, id: u32) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.get_webview(&label(id)).is_some() {
         if Instant::now() > deadline {
-            return Err("이전 워크스페이스의 브라우저 화면을 닫지 못했습니다. 잠시 뒤에 다시 시도하세요.".into());
+            return Err("이전 브라우저 화면을 닫지 못했습니다. 잠시 뒤에 다시 시도하세요.".into());
         }
         thread::sleep(Duration::from_millis(30));
     }
+    // 닫은 웹뷰가 초점을 쥐고 있었으면 본창으로 돌려준다.
+    rescue_focus(app);
     Ok(())
 }
 
 /// 웹뷰가 없으면 그 프로필로 만든다. `place`가 없으면(Claude가 먼저 연 경우) 숨긴 채로 만든다.
 /// 이미 있는 웹뷰가 다른 프로필로 만들어진 것이면(항목이 다른 워크스페이스로 옮겨졌다) 닫고 새 프로필로 다시 만든다.
+/// 이미 있는 웹뷰가 죽어 있으면(브라우저 프로세스가 끝났다) 닫고 같은 프로필로 다시 만든다.
 /// `profile`이 화면이 알려 준 그 항목의 프로필과 다르면 만들지 않는다. 창 스레드에서 부르면 안 된다(닫히기를 기다린다).
 /// 오래 걸릴 수 있으니(앞선 만들기·닫기를 기다린다) 비동기 명령에서는 `blocking`으로 감싸 부른다.
-fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &str) -> Result<tauri::Webview, String> {
+/// 웹뷰와 그 차례 번호를 돌려준다.
+fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &str) -> Result<(tauri::Webview, u64), String> {
     let _guard = CREATE.lock().unwrap();
     may_use(&ASSIGNED.lock().unwrap(), id, profile)?;
     if let Some(existing) = app.get_webview(&label(id)) {
-        if PROFILES.lock().unwrap().get(&id).is_some_and(|made_with| made_with == profile) {
-            return Ok(existing);
+        // 죽은 웹뷰(브라우저 프로세스가 끝났다)는 그대로 돌려주지 않는다: 닫고 같은 프로필로 다시 만든다.
+        let same_profile = PROFILES.lock().unwrap().get(&id).is_some_and(|made_with| made_with == profile);
+        if let Some(serial) = serial(id).filter(|serial| same_profile && !died(*serial)) {
+            return Ok((existing, serial));
         }
         close_and_wait(app, id)?;
     }
@@ -237,7 +409,9 @@ fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &s
     let target = crate::browser::normalize_url(url)?;
     let window = app.get_window("main").ok_or("본창이 없습니다")?;
     let (for_title, for_load, for_new) = (app.clone(), app.clone(), app.clone());
-    let mut builder = WebviewBuilder::new(label(id), WebviewUrl::External(target)).additional_browser_args(BROWSER_ARGS);
+    // 만들면서 키보드 초점을 가져가지 않게 한다(기본값은 가져간다). Claude의 도구가 보이지 않는 채로 만든 웹뷰가
+    // 초점을 가져가면, 사용자가 터미널에 치던 글자가 보이지 않는 페이지로 들어간다. 초점은 본창의 화면에 둔다.
+    let mut builder = WebviewBuilder::new(label(id), WebviewUrl::External(target)).additional_browser_args(BROWSER_ARGS).focused(false);
     if let Some(dir) = data_dir {
         builder = builder.data_directory(dir);
     }
@@ -267,26 +441,32 @@ fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &s
     let (width, height) = shown.map_or(PARKED_SIZE, |p| (p.width.max(1.0), p.height.max(1.0)));
     let webview = window.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width, height)).map_err(err)?;
     PROFILES.lock().unwrap().insert(id, profile.to_string());
+    let serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
+    SERIALS.lock().unwrap_or_else(PoisonError::into_inner).insert(id, serial);
     // 페이지가 띄우는 확인 창(alert 등)을 지켜본다: Claude의 도구가 쓰는 중에 뜬 창은 바로 닫아야 도구가 멈추지 않는다.
     crate::browser::watch_dialogs(&webview, crate::browser::site_dialogs(id, profile));
+    watch_process(&webview, id, serial);
     if shown.is_none() {
         let _ = webview.hide();
     }
-    Ok(webview)
+    // 그래도 초점이 숨긴 새 웹뷰로 넘어갔으면 되돌린다.
+    rescue_focus(app);
+    Ok((webview, serial))
 }
 
 /// Claude의 브라우저 도구가 쓴다: 그 사이트 항목의 웹뷰가 없으면 화면에 보이지 않는 채로(그 워크스페이스의 프로필로) 만든다.
 /// 그 사이에 항목이 다른 워크스페이스로 옮겨져 프로필이 달라졌으면 거절한다.
-pub fn ensure(app: &AppHandle, id: u32, url: &str, profile: &str) -> Result<tauri::Webview, String> {
+/// 웹뷰와 그 차례 번호를 돌려준다(조작하는 사이에 그 웹뷰가 죽었는지 `died`로 알아본다).
+pub fn ensure(app: &AppHandle, id: u32, url: &str, profile: &str) -> Result<(tauri::Webview, u64), String> {
     // 저장된 주소를 열 수 없으면(가리키던 HTML 파일이 지워졌거나 옮겨졌다) 빈 페이지로 만든다. 여기서 오류로 끝내면
     // 다른 주소로 가라는 요청(browser_navigate)까지 막혀, 그 워크스페이스에서 브라우저 도구를 쓸 수 없게 된다.
     let url = if crate::browser::normalize_url(url).is_ok() { url } else { "about:blank" };
     create(app, id, url, None, profile)
 }
 
-/// 그 사이트 항목의 웹뷰가 이미 만들어져 있는지.
+/// 그 사이트 항목의 웹뷰가 이미 만들어져 있는지(죽은 웹뷰는 없는 것으로 친다: 쓸 때 다시 만든다).
 pub fn is_open(app: &AppHandle, id: u32) -> bool {
-    app.get_webview(&label(id)).is_some()
+    app.get_webview(&label(id)).is_some() && !is_dead(id)
 }
 
 /// 사이트를 조작하는 동안 웹뷰가 화면을 그리게 한다. 화면에 없는 사이트는 창 밖 자리에 잠깐 꺼내 놓았다가
@@ -345,7 +525,7 @@ pub async fn site_open(app: AppHandle, id: u32, url: String, x: f64, y: f64, wid
     // 어느 프로필을 쓸지는 화면이 `site_profile`로 먼저 알려 둔다. 여기서 고쳐 적지 않는다: 늦게 처리된 옛 열기 요청이
     // 그사이 바뀐 프로필을 되돌려 놓지 않게 한다(그런 요청은 아래에서 거절되고 화면이 새 프로필로 다시 연다).
     blocking(move || {
-        let webview = create(&app, id, &url, Some(place), &profile)?;
+        let (webview, _) = create(&app, id, &url, Some(place), &profile)?;
         // 만드는 사이에 화면이 자리를 바꿨을 수 있다. 마지막으로 알려 준 자리에 놓는다.
         apply(&webview, place_of(id).unwrap_or(place));
         Ok(webview.url().map(|u| u.to_string()).unwrap_or(url))
@@ -387,8 +567,9 @@ pub fn site_action(app: AppHandle, id: u32, action: String) -> Result<(), String
 /// 화면 쪽이 돌려받은 그림으로 이 사이트 항목과 같은 워크스페이스에 이미지 항목을 만든다.
 #[tauri::command]
 pub async fn site_capture(app: AppHandle, id: u32, full: Option<bool>) -> Result<crate::image::Captured, String> {
+    let serial = serial(id);
     with_shown(&app, id, |webview| {
-        crate::image::capture(&|method, params| crate::browser::webview_cdp(webview, method, params), full.unwrap_or(false))
+        crate::image::capture(&|method, params| crate::browser::site_cdp(webview, serial, method, params), full.unwrap_or(false))
     })?
     .inspect_err(|problem| crate::log(&format!("사이트 캡처 실패: {problem}")))
 }

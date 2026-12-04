@@ -309,6 +309,9 @@ fn main() {
                         });
                     }
                 }
+                // 창이 다시 맨 앞이 되면 초점은 마지막으로 초점을 쥐었던 웹뷰로 돌아간다. 그것이 숨긴 사이트 웹뷰였거나
+                // 이미 사라졌으면 친 글자가 어디에도 닿지 않으므로 본창의 화면으로 돌려준다.
+                tauri::WindowEvent::Focused(true) => site::rescue_focus_soon(window.app_handle()),
                 tauri::WindowEvent::Destroyed => {
                     chrome::shutdown(); // "chrome" 엔진으로 띄워 둔 브라우저도 함께 닫는다.
                     window.app_handle().exit(0);

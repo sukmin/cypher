@@ -109,7 +109,7 @@ const HELP = [
   ['이미지: F / 1 / + / -', '창에 맞춤 / 실제 크기 / 확대 / 축소 · Alt(또는 Ctrl)+휠: 확대·축소 · 드래그: 이동'],
   ['이미지: 휠, ←/→', '이전·다음 이미지 · I: 정보 · Ctrl+C: 복사 · Ctrl+S: 저장 · Ctrl+V: 붙여넣기'],
   ['문서: Ctrl+F / Alt+←', '찾기 / 이전 문서로 · Ctrl+휠, Ctrl+더하기/빼기/0: 글자 크기'],
-  ['TODO', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓·이름 끌기: 옮기기 · Delete: 지우기 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
+  ['TODO', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓·이름 끌기: 옮기기 · Delete: 지우기 · N: 노트 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
   ['명령', 'Enter·Ctrl+Enter: 실행 · [■ 멈춤]: 프로세스 끝내기 · [Claude에 넣기]: 명령과 출력 끝부분을 세션 입력창에'],
   ['표', '열 이름 누르기: 정렬 · Ctrl+F: 필터 · 칸 누르기: 전체 값 보기 · 방향키: 칸 이동 · Ctrl+C: 칸 복사 · Ctrl+O: 다른 파일'],
   ['코드: Ctrl+클릭 / F12', '정의로 이동 (Ctrl+B) · Ctrl+Alt+B: 구현으로 이동 · Alt+F7: 사용처 찾기 · Alt+←/→(마우스 뒤로·앞으로 버튼): 뒤로·앞으로'],

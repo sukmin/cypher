@@ -772,6 +772,14 @@ li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
 .todo-edit { flex: 1; min-width: 0; height: 24px; padding: 0 6px; font: 13px var(--ui-font); }
 .todo-act { flex: none; visibility: hidden; padding: 0 6px; font-size: 11px; line-height: 18px; }
 .todo-row:hover .todo-act, .todo-row.sel .todo-act { visibility: visible; }
+/* 할 일의 노트: 노트가 있는 할 일은 [노트]가 늘 보이고, 열면 할 일 글 아래에 온 너비로 놓인다. */
+.todo-act.has { visibility: visible; color: var(--accent); border-color: var(--accent); }
+.todo-act.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+.todo-row { flex-wrap: wrap; }
+.todo-memo { flex: 1 0 100%; min-width: 0; box-sizing: border-box; padding: 2px 0 4px 23px; }
+.todo-memo-edit { display: block; width: 100%; box-sizing: border-box; min-height: 44px; max-height: 320px; padding: 5px 8px; font: 12px/1.5 var(--ui-font); color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; outline: none; resize: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; cursor: text; }
+.todo-memo-edit:focus { border-color: var(--accent); }
+.todo-row.done .todo-memo-edit { color: var(--dim); }
 .todo-head { margin: 12px 4px 4px; padding-bottom: 3px; font-weight: bold; color: var(--accent); border-bottom: 1px solid var(--line); }
 .todo-head:first-child { margin-top: 2px; }
 .todo-head.level-1 { font-size: 16px; color: var(--text); }

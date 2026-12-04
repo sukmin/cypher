@@ -17,6 +17,8 @@ let queued = false;
 export function initSite(given) {
   api = given;
   api.listen('site-changed', ({ payload }) => views.get(payload.id)?.changed(payload));
+  // 웹뷰의 브라우저 프로세스가 끝났다(충돌, 강제 종료). 앱은 그 웹뷰를 다음에 쓸 때 닫고 다시 만든다.
+  api.listen('site-died', ({ payload }) => views.get(payload.id)?.died());
   // 웹뷰를 가려야 하는 상태(메뉴, 대화상자, 끌기, 크기 조절)가 바뀌면 자리를 다시 맞춘다.
   const observer = new MutationObserver(syncSites);
   for (const id of ['menu', 'ask', 'popup', 'sessions', 'drop-hint', 'terms']) {
@@ -85,7 +87,8 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     return told;
   }
   let opening = false;
-  let retold = false;                             // 여는 동안 앱에 다른 프로필을 알렸는지(그랬다면 앱이 그 웹뷰를 닫았을 수 있다)
+  let diedOpening = false;                        // 여는 동안 브라우저가 종료되었다는 알림이 왔는지
+  let retold = false;                            // 여는 동안 앱에 다른 프로필을 알렸는지(그랬다면 앱이 그 웹뷰를 닫았을 수 있다)
   let wanted = null;                              // 웹뷰가 뜨기 전에 친 주소(뜨면 그리로 간다)
   let failed = null;                              // 열지 못한 시도 { attempt(프로필 + 주소), note(오류 글) }. 같은 조건으로는 다시 열지 않는다.
   let last = '';                                  // 마지막으로 알린 자리
@@ -250,6 +253,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
         $note.textContent = '';
       }
       opening = true;
+      diedOpening = false;
       retold = false;
       let typed = null;
       try {
@@ -269,6 +273,9 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
             opened = true;
             openedProfile = profile;
             last = now;
+            // 여는 사이에 브라우저가 종료되었다는 알림이 왔다: 열린 것으로 치지 않고 아래의 syncSites에서 다시 연다
+            // (방금 연 웹뷰가 살아 있으면 앱은 그것을 그대로 돌려준다).
+            if (diedOpening) { opened = false; last = ''; }
           }
         }
       } catch (err) {
@@ -306,6 +313,17 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
       }
       if (payload.title != null) title = blank(payload.title) ? '' : payload.title;
       onChange();
+    },
+    /** 웹뷰의 브라우저 프로세스가 끝났다: 열어 둔 적이 있으면 보던 주소로 다시 연다(보이는 중이면 바로, 아니면 다시 보일 때). */
+    died: () => {
+      // 여는 중에 온 알림은 적어 두었다가 다 연 뒤에 다시 연다(방금 연 웹뷰가 죽은 것일 수 있다).
+      if (opening) { diedOpening = true; return; }
+      if (!opened) return;
+      opened = false;
+      last = '';
+      const rect = $view.getBoundingClientRect();
+      if (rect.width > 8 && rect.height > 8) setStatus('브라우저가 종료되어 페이지를 다시 엽니다.');
+      syncSites();
     },
   });
   syncSites();
