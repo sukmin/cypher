@@ -166,6 +166,7 @@ target\release\cypher.exe
 | `crates/cypher-memory` | 메모리 관리의 코어: Claude Code 메모리(CLAUDE.md 계층, `.claude\rules`, 자동 메모리)를 찾고 읽는 순서를 세우고 점검함. [Lorellin](https://github.com/serivires/lorellin)의 코어를 저자의 허락을 받아 옮겨 온 것(화면·보고서·외부 프로그램 실행 부분은 옮기지 않음) |
 | `crates/cypher-app/src/memory.rs`, `ui/memory.js` | 메모리 관리 항목: 코어의 분석 결과를 화면이 읽는 값으로 바꾸는 명령(`memory_analyze`·`memory_file`·`memory_search`·`memory_usage` 등)과 메모리 폴더 내보내기·가져오기 / 화면 |
 | `ui/widths.js` | 터미널이 글자의 칸 수를 Windows 내장 가상 터미널(conhost)과 같게 세게 하는 표. 둘이 다르게 세면(변형 선택자가 붙은 이모지 ✔️·⚠️, 새 이모지, 결합 글자) 화면이 한 줄씩 밀려 어긋남. Claude Code와 conhost가 다르게 세는 글자가 찍혔는지도 알려 줌(화면 다시 맞추기) |
+| `ui/term-ime.js` | 터미널(xterm.js)의 한글 조합 입력을 타이머 없이 처리: 확정된 글자를 `compositionend`의 텍스트로 바로 보내, 화면이 바빠 키가 몰려 처리될 때도 글자가 빠지거나 순서가 바뀌지 않음 |
 | `crates/cypher-app/src/update.rs` | 업데이트: 최신 릴리스 확인, 패키지 다운로드·체크섬 비교·압축 풀기, 실행 파일 바꾸기(이전 파일은 이름을 바꿔 두고 다음 실행 때 지움) |
 | `crates/cypher-bridge` | Claude Code 상태줄·훅 내용을 본체로 넘기는 전달 프로그램. `claude`라는 이름의 사본으로 불리면 끼움 프로그램으로 동작(셸에서 띄운 Claude에 Cypher의 설정·도구를 붙여 띄움) |
 | `crates/cypher-app` | Tauri 앱: 명령, 클립보드, 알림, 사용량, git(변경 내용·되돌리기·커밋), HTTP, 메모, 사이트, 이미지·화면 캡처, 마인드맵, ERD(저장), 문서, TODO(저장), 명령(실행), 표(파일 선택), 워크스페이스 템플릿, 닫은 항목 복원, 삭제한 워크스페이스 기록(3년 보관), Claude 도구(MCP), 끌어다 놓기, 내장 브라우저(웹뷰·Chrome 엔진), 창 자석 |

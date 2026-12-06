@@ -6,6 +6,7 @@
 
 import { emptyZone } from './empty.js';
 import { windowsPty, matchWidths } from './widths.js';
+import { steadyComposition, clearHiddenInput } from './term-ime.js';
 
 let api = null; // { invoke, listen, make, setStatus, showMenu, Channel, look(), scrollback, toClaude(item, text, ev), finished(item, info) }
 
@@ -115,6 +116,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   term.unicode.activeVersion = '11';
   matchWidths(term); // 글자의 칸 수를 가상 터미널(conhost)과 같게 센다.
   term.open($term);
+  steadyComposition(term); // 한글 조합을 타이머 없이 처리한다(term-ime.js).
 
   const busy = () => phase === 'starting' || phase === 'running';
   const title = () => clip(command) || '명령';
@@ -333,8 +335,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     ev.stopPropagation();
     term.focus();
     if (term.hasSelection()) copy(); else if (phase === 'running') paste();
-    const helper = term._core?._compositionHelper;
-    if (term.textarea?.value && !helper?._isComposing && !helper?._isSendingComposition) term.textarea.value = '';
+    clearHiddenInput(term);
   }, true);
   $command.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter') return;

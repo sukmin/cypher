@@ -28,6 +28,7 @@ import { initMemory, createMemory } from './memory.js';
 import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
+import { steadyComposition, settleComposition, clearHiddenInput } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -691,6 +692,7 @@ async function newSession(profileId, opts = {}) {
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = '11';
   term.open(host);
+  steadyComposition(term); // 한글 조합을 타이머 없이 처리한다(화면이 바쁠 때 글자가 빠지지 않게. term-ime.js).
 
   const s = {
     key: ++seq, kind: 'term', id: null, profile, term, fitAddon, search, pane, head, view: null,
@@ -969,6 +971,8 @@ function cloneSsh(s) {
 const rooms = new Map();
 /** 지금 화면에 그려진 방의 상자(워크스페이스 이름 → 요소). 다른 항목을 SSH 창 위로 끌 때 방 전체를 한 자리로 보여 주는 데 쓴다. */
 const roomBoxes = new Map();
+/** 배치의 마디(나눈 칸)마다 지어 둔 상자: 마디 → { box, first, second }. 모양이 그대로면 다시 짓지 않고 그대로 쓴다(layout). */
+const splitBoxes = new WeakMap();
 
 /** 방금 고른 항목(activate가 화면에 놓는 동안만). 쉬는 SSH 탭도 고른 것이면 창에 보이는 탭이 된다(settleRoom). */
 let picked = null;
@@ -1432,23 +1436,35 @@ function layout() {
     s.pane.classList.toggle('hidden', !shown);
     if (!shown && s.pane.parentElement !== $('parked')) $('parked').append(s.pane);
   }
+  // 지난번에 지은 상자는 모양이 그대로면 다시 쓴다. 창을 떼었다 붙이면 그 안의 초점이 잠깐 사라지는데, 그 순간 조합 중이던
+  // 한글이 끊기고 터미널은 숨은 입력칸을 비워 그 글자를 잃는다. 배치는 사용자가 치는 동안에도 다시 지어진다(다른 세션이 만든
+  // 파일을 사이드바에 놓을 때 등). 그래서 바뀐 곳만 새로 짓는다: SSH 창 하나만 보고 있어도 방 상자를 매번 새로 만들어
+  // 그 창을 옮기던 것, 나란히 보는 창을 매번 새 칸에 옮겨 담던 것이 여기에 걸렸다.
+  const oldRooms = new Map(roomBoxes);
   roomBoxes.clear();
   const build = (node) => {
     if (node.room) {
       // SSH 방: 방 안의 창들을 상자 하나에 담는다. 큰 배치에서는 이 상자가 한 칸이다.
-      const box = make('div', 'ssh-room');
+      const box = oldRooms.get(node.room) || make('div', 'ssh-room');
       const room = rooms.get(node.room);
-      if (room) {
-        const inner = build(room);
-        inner.style.flex = ''; // 방 안의 맨 위 칸은 상자를 다 쓴다(예전 비율이 남아 있지 않게).
-        box.append(inner);
-      }
+      const inner = room ? build(room) : null;
+      if (inner) inner.style.flex = ''; // 방 안의 맨 위 칸은 상자를 다 쓴다(예전 비율이 남아 있지 않게).
+      if (!inner) box.replaceChildren();
+      else if (box.firstChild !== inner || box.childNodes.length !== 1) box.replaceChildren(inner);
       roomBoxes.set(node.room, box);
       return box;
     }
     if (node.s) return node.s.pane;
-    const box = make('div', `split split-${node.dir}`);
     const first = build(node.a), second = build(node.b);
+    const kept = splitBoxes.get(node);
+    if (kept && kept.first === first && kept.second === second && kept.box.childNodes.length === 3
+      && kept.box.firstChild === first && kept.box.lastChild === second) {
+      kept.box.className = `split split-${node.dir}`;
+      applyRatio(node, first, second);
+      return kept.box;
+    }
+    const box = make('div', `split split-${node.dir}`);
+    splitBoxes.set(node, { box, first, second });
     // 둘 사이의 경계선: 끌어서 크기를 조절하고, 두 번 누르면 반반으로 되돌린다.
     const bar = make('div', 'divider');
     bar.title = '드래그: 크기 조절 · 더블클릭: 반반';
@@ -5865,15 +5881,9 @@ function syncSize(s, again = false) {
  * 여기서도 같은 일을 먼저 한다.
  */
 function sendAfterComposition(s, data) {
-  // xterm.js에 조합을 지금 마무리하게 하는 공개 기능이 없어 안쪽 것을 직접 부른다(같이 넣어 둔 판에 맞춘 것).
-  const helper = s.term?._core?._compositionHelper;
-  if (typeof helper?._finalizeComposition !== 'function') {
-    // 안쪽 구조가 달라졌으면 한 박자 미뤄 보낸다(xterm.js가 먼저 걸어 둔 "확정 글자 보내기" 뒤에 나간다).
-    setTimeout(() => send(s, data), 0);
-    return;
-  }
-  if (helper._isComposing || helper._isSendingComposition) helper._finalizeComposition(false);
-  send(s, data);
+  // xterm.js에 조합을 지금 마무리하게 하는 공개 기능이 없어 안쪽 것을 직접 부른다(term-ime.js).
+  // 안쪽 구조가 달라졌으면 한 박자 미뤄 보낸다(xterm.js가 먼저 걸어 둔 "확정 글자 보내기" 뒤에 나간다).
+  if (settleComposition(s.term)) send(s, data); else setTimeout(() => send(s, data), 0);
 }
 
 function wireTerminal(s) {
@@ -5990,14 +6000,6 @@ function copy(s) {
   const text = s.term.getSelection();
   if (text) invoke('clipboard_write', { text });
   s.term.clearSelection();
-}
-
-/** 터미널의 숨은 입력칸(xterm.js가 키 입력을 받는 textarea)을 비운다. 글자를 조합하는 중에는 건드리지 않는다. */
-function clearHiddenInput(term) {
-  const input = term.textarea;
-  const helper = term._core?._compositionHelper;
-  if (!input || !input.value || helper?._isComposing || helper?._isSendingComposition) return;
-  input.value = '';
 }
 
 /**
@@ -6250,7 +6252,10 @@ window.addEventListener('keydown', (ev) => {
   // 북마크: Ctrl+Shift+숫자로 지금 항목에 숫자를 붙이고, Ctrl+숫자로 그 항목에 간다.
   // Shift를 누르면 글쇠가 내는 글자가 바뀌므로(1 → !) 글쇠의 자리로 본다.
   // 숫자판은 NumLock이 꺼져 있으면 Home·End·방향 글쇠다(글쇠의 자리는 그대로 Numpad7·Numpad1…). 그때는 숫자로 보지 않는다.
-  const digit = /^Digit(\d)$/.exec(ev.code)?.[1] ?? (/^\d$/.test(ev.key) ? /^Numpad(\d)$/.exec(ev.code)?.[1] : undefined);
+  // 한글을 조합하는 중에 누르면 같은 글쇠가 두 번 온다(입력기가 받은 것 → 글자 확정 → 진짜 글쇠). 입력기가 받은 것(229)은
+  // 글쇠의 자리가 같아도 세지 않는다: 둘 다 세면 북마크가 붙었다가 바로 풀린다.
+  const digit = ev.keyCode === 229 ? undefined
+    : /^Digit(\d)$/.exec(ev.code)?.[1] ?? (/^\d$/.test(ev.key) ? /^Numpad(\d)$/.exec(ev.code)?.[1] : undefined);
   let handled = true;
   if (digit && combo) setMark(active, digit);
   // 그 숫자의 북마크가 없으면 가로채지 않는다(Ctrl+0은 문서·ERD·마인드맵·메모에서 기본 크기·전체 맞춤이기도 하다).

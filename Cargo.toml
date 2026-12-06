@@ -19,6 +19,6 @@ opt-level = 3
 opt-level = 3
 
 [workspace.package]
-version = "0.28.0"
+version = "0.28.1"
 edition = "2021"
 license = "MIT"

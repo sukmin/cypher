@@ -706,8 +706,15 @@ export function showDiff(s) {
 
 /** 이 세션의 작업이 끝났을 때 옆 창을 새로 읽는다. */
 export function diffRefreshFor(s) {
-  if (diffOpen() && s === diffSession) loadDiff();
+  if (!diffOpen() || s !== diffSession) return;
+  // 고른 줄에 한마디를 적는 중이면 미룬다: 다시 읽어 차이가 달라졌으면 줄 선택이 풀리면서 적던 칸이 숨고 초점도 옮겨져,
+  // 치던 글자가 끊긴다(응답이 끝날 때마다 다시 읽는다). 한마디를 넣거나 선택을 풀 때 다시 읽는다(setPicked).
+  const $text = $('diff-quote-text');
+  if ($text && !$('diff-quote').hidden && (document.activeElement === $text || $text.value.trim())) { refreshHeld = true; return; }
+  loadDiff();
 }
+/** 한마디를 적는 동안 미뤄 둔 다시 읽기가 있는지. */
+let refreshHeld = false;
 
 async function loadDiff() {
   const { invoke, make } = api;
@@ -838,6 +845,8 @@ function setPicked(next) {
   $bar.hidden = !lines.length;
   if (!lines.length) {
     if (typing) $('diff-view').focus(); // 입력칸이 사라졌으니 초점을 차이 화면에 둔다.
+    // 한마디를 적는 동안 미뤄 둔 다시 읽기를 한다.
+    if (refreshHeld) { refreshHeld = false; setTimeout(() => { if (diffOpen()) loadDiff(); }, 0); }
     return;
   }
   const segments = segmentsOf(lines);

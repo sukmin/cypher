@@ -1929,12 +1929,18 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     const close = make('button', 'close', '×');
     close.title = '닫기 (Esc)';
     close.onclick = () => closePanel();
-    $panelHead.replaceChildren(
+    const head = [
       make('b', '', next.title),
       make('span', 'code-panel-note', hits.length ? `${hits.length}곳 · 파일 ${files}개${summary ? ` — ${summary}` : ''}${next.truncated ? ' (많아서 앞의 것만 보입니다)' : ''}` : '찾은 곳이 없습니다'),
-      ...(next.search ? [next.search] : []),
-      close,
-    );
+    ];
+    if (next.search && next.search.parentElement === $panelHead) {
+      // 찾기 칸은 그 자리에 둔 채 나머지만 바꾼다: 떼었다 붙이면 결과를 기다리며 이어서 치던 한글의 조합이 끊긴다.
+      for (const node of [...$panelHead.childNodes]) if (node !== next.search) node.remove();
+      next.search.before(...head);
+      next.search.after(close);
+    } else {
+      $panelHead.replaceChildren(...head, ...(next.search ? [next.search] : []), close);
+    }
     // 정의 → 쓰는 곳 → 문자열·주석 순서로, 그 안에서는 파일별로 묶는다.
     const order = { def: 0, use: 1, text: 1, string: 2, comment: 3 };
     const sorted = [...hits].sort((a, b) => (order[a.role] ?? 1) - (order[b.role] ?? 1) || a.file.localeCompare(b.file) || a.line - b.line || a.col - b.col);

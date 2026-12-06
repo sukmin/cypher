@@ -107,6 +107,41 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
   let peek = false;            // 줄을 보러 와서 원문을 잠깐 보는 중(미리보기로 보는 설정은 그대로 둔다)
   let drawnPath = '';          // 오른쪽에 그려 둔 파일(같은 파일을 다시 그릴 때 스크롤 자리를 지킨다)
   let viewScroll = 0;          // 화면을 통째로 다시 그리기 직전의 스크롤 자리
+  // 화면을 통째로 다시 그리면 글을 치던 칸(필터, 규칙의 경로 확인)도 새로 만들어진다. 다시 그리기는 사용자가 치는 동안에도
+  // 일어난다(Claude가 메모리 파일을 고쳤을 때, 사용 기록을 다 셌을 때). 그래서 한글을 조합하는 중이면 조합이 끝난 뒤로 미루고,
+  // 다시 그린 뒤에는 치던 칸에 초점과 커서를 되돌린다.
+  let typingIn = null;         // 한글을 조합하는 중인 글자 칸
+  let drawHeld = false;        // 조합이 끝나면 다시 그릴 것이 있다
+  let checkText = { path: '', value: '' }; // 규칙의 경로 확인 칸에 적던 글(다시 그려도 남게)
+  /** 글자 칸이 한글 조합 중인지 알아 두고, 조합이 끝나면 미뤄 둔 다시 그리기를 한다. */
+  const watchTyping = (input) => {
+    input.addEventListener('compositionstart', () => { typingIn = input; });
+    const done = () => {
+      if (typingIn !== input) return;
+      typingIn = null;
+      if (drawHeld) { drawHeld = false; setTimeout(() => { if (!disposed && !typingIn) draw(); }, 0); }
+    };
+    input.addEventListener('compositionend', done);
+    input.addEventListener('blur', done);
+  };
+  /** 다시 그리기 전에: 치던 칸이 있으면 무엇이었는지와 커서 자리를 적어 둔다. */
+  const typedIn = () => {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLInputElement) || !$body.contains(at)) return null;
+    const kind = at.classList.contains('mem-filter') ? 'filter' : at.closest('.mem-check') ? 'check' : '';
+    return kind ? { kind, from: at.selectionStart, to: at.selectionEnd } : null;
+  };
+  /** 다시 그린 뒤에: 치던 칸을 새 화면에서 찾아 초점과 커서를 되돌린다. */
+  const backTo = (kept) => {
+    if (!kept) return;
+    const input = $body.querySelector(kept.kind === 'filter' ? '.mem-filter' : '.mem-check input');
+    const at = document.activeElement;
+    // 그사이 사용자가 다른 곳으로 갔으면(다른 창, 다른 칸) 초점을 끌어오지 않는다.
+    if (!input || at === input || (at && at !== document.body && !$body.contains(at)) || at instanceof HTMLInputElement) return;
+    input.focus({ preventScroll: true });
+    try { input.setSelectionRange(kept.from, kept.to); } catch { /* 글이 달라졌으면 끝에 둔다 */ }
+  };
+  let kept = null;             // 다시 그리는 동안 치던 칸(파일 내용을 읽은 뒤에 그려지는 칸은 그때 되돌린다)
   let usageSeq = 0;
   let hits = null;             // 찾은 결과(찾는 중이 아니면 null)
   let query = '';
@@ -371,6 +406,12 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
 
   function draw() {
     if (disposed) return;
+    if (typingIn?.isConnected && document.activeElement === typingIn) { drawHeld = true; return; }
+    const typed = typedIn();
+    if (typed) {
+      kept = typed;
+      setTimeout(() => { if (kept === typed) kept = null; }, 3000); // 되돌릴 칸이 끝내 그려지지 않으면 잊는다
+    }
     const problems = severityCount('error') + severityCount('warn');
     for (const [id, b] of tabs) {
       b.classList.toggle('on', !hits && id === page);
@@ -392,6 +433,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     split.append(page === 'rules' ? rulesList() : memoryList(), $view);
     $body.replaceChildren(split);
     drawView();
+    if (kept && $body.querySelector(kept.kind === 'filter' ? '.mem-filter' : '.mem-check input')) { backTo(kept); kept = null; }
   }
   let $view = make('div', 'mem-view');
 
@@ -542,6 +584,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
       }
     };
     input.oninput = () => { filter = input.value; fill(); };
+    watchTyping(input);
     const types = [['', '모든 종류'], ...Object.entries(TYPES).map(([id, [label]]) => [id, label]), ['none', '종류 없음']];
     tools.append(
       input,
@@ -626,6 +669,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
         else setStatus(`${jump}번째 줄을 찾지 못했습니다(파일이 바뀌었을 수 있습니다).`);
         jump = 0; // 한 번만 데려간다: 다시 그릴 때마다 그 줄로 끌려가지 않게.
       } else $view.scrollTop = keep;
+      if (kept?.kind === 'check') { backTo(kept); kept = null; } // 경로 확인 칸은 파일을 읽은 뒤에야 그려진다
       return undefined;
     }
     drawnPath = '';
@@ -701,6 +745,9 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     const check = make('div', 'mem-check');
     const input = make('input', '');
     Object.assign(input, { placeholder: '파일 경로를 적고 Enter (예: src\\main.rs)', spellcheck: false, autocomplete: 'off' });
+    if (sameFile(checkText.path, path)) input.value = checkText.value;
+    input.oninput = () => { checkText = { path, value: input.value }; };
+    watchTyping(input);
     const answer = make('span', 'mem-check-answer');
     input.onkeydown = async (ev) => {
       if (ev.key !== 'Enter' || !input.value.trim()) return;

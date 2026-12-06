@@ -304,7 +304,13 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     if (!inPlace) followOpened(text.split('\n'), next.split('\n'));
     text = next;
     model = parseTodo(text);
-    if (codeShown && $code.value !== text) $code.value = text;
+    if (codeShown && $code.value !== text) {
+      // 텍스트 화면에서 치는 중에 밖에서 바뀐 것(Claude의 체크·덧붙이기): 글을 바꿔 넣되 커서와 보던 자리는 그대로 둔다.
+      const typing = document.activeElement === $code;
+      const from = $code.selectionStart, to = $code.selectionEnd, top = $code.scrollTop;
+      $code.value = text;
+      if (typing) { $code.setSelectionRange(Math.min(from, text.length), Math.min(to, text.length)); $code.scrollTop = top; }
+    }
     draw();
     scheduleSave();
     onChange();
@@ -1069,6 +1075,16 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   }
 
   /**
+   * 밖에서 줄 번호를 바꾸지 않는 고침(체크, 끝에 덧붙이기)을 하기 전에. 사용자가 할 일의 글이나 노트를 치는 중이면
+   * 그 칸을 그대로 둔다: 고치던 것을 반영하면 목록을 다시 그려 그 칸이 사라지고, 이어서 치는 글자는 어디에도 들어가지 않는다
+   * (Claude는 일을 하나 끝낼 때마다 체크하므로, 노트를 적는 동안 자주 겹친다). 줄 번호가 그대로라 고치던 줄은 여전히 그 줄이고,
+   * 목록은 고치기가 끝날 때 다시 그린다(draw). 막 넣은 빈 줄을 적는 중이면 되돌리기 기록이 그 줄과 짝지어 있어 먼저 반영한다.
+   */
+  function settleKeepingEdit() {
+    if (!editing || editing.fresh) settle(); else unread = false;
+  }
+
+  /**
    * 저장소를 읽지 못한 동안에는 지금 내용에 덧붙이거나 일부를 고치는 일을 받지 않는다: 화면의 글은 저장된 목록이
    * 아니라 빈 글이라서, 거기에 덧붙여 저장하면 읽지 못했던 원래 목록을 덮어쓴다(통째로 바꾸는 `setText`는 받는다).
    */
@@ -1161,7 +1177,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     /** 목록 끝에 덧붙인다. */
     append: (source) => {
       refuseUnread();
-      settle();
+      settleKeepingEdit();
       const more = String(source ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '');
       const body = text.replace(/\n+$/, '');
       commit(`${body}${body && more ? '\n' : ''}${more}\n`);
@@ -1173,7 +1189,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
      */
     check: (refs, done) => {
       refuseUnread();
-      settle();
+      settleKeepingEdit();
       const all = lines();
       const problems = [];
       let changed = 0, already = 0;
