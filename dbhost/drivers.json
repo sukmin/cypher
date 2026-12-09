@@ -1,0 +1,83 @@
+{
+  "jdk": {
+    "name": "Eclipse Temurin 21 (OpenJDK)",
+    "release": "jdk-21.0.13.1+2",
+    "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+    "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"
+  },
+  "maven": "https://repo1.maven.org/maven2/",
+  "drivers": {
+    "oracle": [
+      {
+        "version": "23.26.4",
+        "note": "최신. Oracle 19c 이상",
+        "class": "oracle.jdbc.OracleDriver",
+        "files": [
+          { "path": "com/oracle/database/jdbc/ojdbc17/23.26.4.0.0/ojdbc17-23.26.4.0.0.jar", "sha256": "2ba32dbf0a3a51f5690416c1225f26a5f9c190589bf9a23c8c1b54b9aaef167e" },
+          { "path": "com/oracle/database/nls/orai18n/23.26.4.0.0/orai18n-23.26.4.0.0.jar", "sha256": "684a2e3469cdfdf96275ebe0d548b5366d8ec511de1ba36b13920d7afe0b084b" }
+        ]
+      },
+      {
+        "version": "21.24",
+        "note": "Oracle 12c ~ 21c",
+        "class": "oracle.jdbc.OracleDriver",
+        "files": [
+          { "path": "com/oracle/database/jdbc/ojdbc11/21.24.0.0/ojdbc11-21.24.0.0.jar", "sha256": "c87cf778c3adf2387a68495638975dcacceb9e93e30c361da44a4cb931f10dba" },
+          { "path": "com/oracle/database/nls/orai18n/21.24.0.0/orai18n-21.24.0.0.jar", "sha256": "9d33e06fa57a77581310fc35becdc80d47462b4302d6d31b7ab2c7d02ae4bbb7" }
+        ]
+      },
+      {
+        "version": "19.33",
+        "note": "Oracle 11g R2 ~ 19c",
+        "class": "oracle.jdbc.OracleDriver",
+        "files": [
+          { "path": "com/oracle/database/jdbc/ojdbc10/19.33.0.0/ojdbc10-19.33.0.0.jar", "sha256": "e3ff3c4c94c428c1dbb826b28a2e256f84f6acbf0863c7b4b99ed1add3e571a8" },
+          { "path": "com/oracle/database/nls/orai18n/19.33.0.0/orai18n-19.33.0.0.jar", "sha256": "df1dd69b92bb52d228b059aeb3dc148a1996a7ca2161c0a712d42de94f87dbee" }
+        ]
+      },
+      {
+        "version": "11.2.0.4",
+        "note": "Oracle 9i ~ 11g",
+        "class": "oracle.jdbc.OracleDriver",
+        "files": [
+          { "path": "com/oracle/database/jdbc/ojdbc6/11.2.0.4/ojdbc6-11.2.0.4.jar", "sha256": "e70213917b5f0d7448072836da07c709930b89dd4b0cc14a1eef814836747900" },
+          { "path": "com/oracle/database/nls/orai18n/11.2.0.4/orai18n-11.2.0.4.jar", "sha256": "0e3c0a0ceb08770e93466197c2da1a8ff9453616a0ed53f004050da541e4c785" }
+        ]
+      }
+    ],
+    "mysql": [
+      {
+        "version": "26.10.0",
+        "note": "최신. MySQL 8.0 이상",
+        "class": "com.mysql.cj.jdbc.Driver",
+        "files": [
+          { "path": "com/mysql/mysql-connector-j/26.10.0/mysql-connector-j-26.10.0.jar", "sha256": "cef70caf532833c9ab8f41f74773ce22c08bf503fad215c9c2ee1e9db87e759e" }
+        ]
+      },
+      {
+        "version": "9.7.0",
+        "note": "MySQL 8.0 이상",
+        "class": "com.mysql.cj.jdbc.Driver",
+        "files": [
+          { "path": "com/mysql/mysql-connector-j/9.7.0/mysql-connector-j-9.7.0.jar", "sha256": "0353648eaa1c91e0f4020c959abf756bc866ffd583df22ae6b6f6e0cbd43eb44" }
+        ]
+      },
+      {
+        "version": "8.0.33",
+        "note": "MySQL 5.7 ~ 8.0",
+        "class": "com.mysql.cj.jdbc.Driver",
+        "files": [
+          { "path": "com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar", "sha256": "e2a3b2fc726a1ac64e998585db86b30fa8bf3f706195b78bb77c5f99bf877bd9" }
+        ]
+      },
+      {
+        "version": "5.1.49",
+        "note": "MySQL 5.x",
+        "class": "com.mysql.jdbc.Driver",
+        "files": [
+          { "path": "mysql/mysql-connector-java/5.1.49/mysql-connector-java-5.1.49.jar", "sha256": "5bba9ff50e5e637a0996a730619dee19ccae274883a4d28c890d945252bb0e12" }
+        ]
+      }
+    ]
+  }
+}

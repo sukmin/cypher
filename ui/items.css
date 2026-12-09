@@ -1440,3 +1440,119 @@ button.mem-tile:hover { border-color: var(--accent); }
   .mem-split { flex-direction: column; }
   .mem-list { width: auto; max-width: none; max-height: 40%; border-right: none; border-bottom: 1px solid var(--line); }
 }
+
+/* ───────────────────────── DB 클라이언트 (Oracle · MySQL) ───────────────────────── */
+/* 왼쪽은 스키마·테이블 목록, 가운데는 SQL 편집기, 아래는 결과. 커밋하지 않은 변경이 있으면(.dirty) 창 전체의 색이 바뀐다. */
+.doc.db {
+  position: relative;
+  /* SQL 강조 색(어두운 테마). 밝은 테마는 theme.css가 바꾼다. */
+  --c-kw: #cf8e6d; --c-num: #2aacb8; --c-str: #6aab73; --c-com: #7a7e85; --c-attr: #c9a26d;
+  --db-dirty: var(--dead);
+}
+.doc.db .doc-bar { flex-wrap: wrap; row-gap: 4px; overflow: visible; }
+.doc.db .doc-bar button:disabled { opacity: 0.4; cursor: default; }
+.doc.db .doc-bar .db-conn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; font-weight: bold; }
+.db-gap { flex: 1 1 8px; }
+.db-txn { flex: none; font-size: 12px; color: var(--dim); }
+.db-txn:empty { display: none; }
+.db-txn.dirty { padding: 2px 9px; font-weight: bold; color: #fff; background: var(--db-dirty); border-radius: 10px; }
+.db-server { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--dim); }
+.db-gate[hidden], .db-main[hidden] { display: none; }
+.db-main { flex: 1; min-height: 0; display: flex; }
+
+/* 커밋하지 않은 변경이 있을 때: 창에 굵은 테두리, 도구 줄과 편집기 바탕에 붉은 기운. */
+.doc.db.dirty::after { content: ''; position: absolute; inset: 0; z-index: 6; pointer-events: none; border: 3px solid var(--db-dirty); }
+.doc.db.dirty .doc-bar { background: color-mix(in srgb, var(--db-dirty) 30%, var(--panel)); border-bottom-color: var(--db-dirty); }
+.doc.db.dirty .db-editor, .doc.db.dirty .db-gutter { background: color-mix(in srgb, var(--db-dirty) 9%, var(--bg)); }
+.doc.db.dirty .db-tabs, .doc.db.dirty .db-result-tabs { background: color-mix(in srgb, var(--db-dirty) 16%, var(--panel)); }
+.doc.db.dirty .doc-bar button.db-commit { font-weight: bold; color: #fff; background: var(--db-dirty); border-color: var(--db-dirty); }
+.pane:has(.doc.db.dirty) .pane-head { background: color-mix(in srgb, var(--dead) 34%, var(--panel)); }
+.doc.db.running .db-run { opacity: 0.4; }
+
+/* 왼쪽 목록 */
+.db-side { flex: none; display: flex; flex-direction: column; min-width: 0; background: var(--panel); }
+.db-side .db-filter { flex: none; max-width: none; min-width: 0; margin: 5px 6px; }
+.db-tree { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; outline: none; font: 12px/1.6 var(--ui-font); }
+.db-node { display: flex; align-items: baseline; gap: 4px; padding-right: 8px; white-space: nowrap; cursor: default; user-select: none; }
+.db-node:hover { background: var(--hover); }
+.db-twist { flex: none; width: 10px; font-size: 10px; color: var(--idle); }
+.db-icon { flex: none; width: 14px; text-align: center; font-size: 11px; color: var(--dim); }
+.db-icon:empty { display: none; }
+.db-name { flex: none; color: var(--text); }
+.db-detail { flex: none; margin-left: 6px; font-size: 11px; color: var(--idle); }
+.db-schema .db-name { font-weight: bold; }
+.db-schema .db-detail { padding: 0 5px; color: var(--on-accent); background: var(--accent); border-radius: 8px; }
+.db-group .db-name { color: var(--dim); }
+.db-column .db-name { font-family: var(--mono-font); }
+.db-column .db-icon { font-size: 9px; }
+.db-note { color: var(--idle); white-space: normal; overflow-wrap: anywhere; }
+.db-note:hover { background: none; }
+.db-note.bad { color: var(--dead); user-select: text; }
+
+/* 나누는 손잡이 */
+.db-grip { flex: none; background: var(--line); }
+.db-grip:hover { background: var(--accent); }
+.db-grip-x { width: 3px; cursor: col-resize; }
+.db-grip-y { height: 3px; cursor: row-resize; }
+
+/* 편집기: 강조한 글(.db-paint) 위에 글자가 투명한 편집 칸(.db-text)을 겹친다. 둘의 글꼴·여백이 같아야 한다. */
+.db-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.db-tabs, .db-result-tabs { flex: none; display: flex; align-items: center; gap: 2px; padding: 3px 6px 0; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--line); }
+.db-tabs button, .db-result-tabs button { flex: 0 1 auto; min-width: 0; padding: 2px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dim); background: transparent; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; }
+.db-tabs button:hover, .db-result-tabs button:hover { color: var(--text); }
+.db-tabs .db-tab.on, .db-result-tabs .db-tab.on { color: var(--text); background: var(--bg); border-color: var(--line); box-shadow: inset 0 2px 0 var(--accent); }
+.db-tab.big { font-style: italic; }
+.db-tab-close { margin-left: 8px; color: var(--idle); }
+.db-tab-close:hover { color: var(--dead); }
+.db-editor { min-height: 60px; display: flex; overflow: hidden; background: var(--bg); }
+.db-gutter, .db-paint, .db-text { margin: 0; font: 13px/1.5 var(--mono-font); tab-size: 4; white-space: pre; }
+.db-gutter { flex: none; min-width: 34px; padding: 6px 8px 60px 6px; overflow: hidden; text-align: right; color: var(--idle); background: var(--bg); border-right: 1px solid var(--line); user-select: none; }
+.db-sheet { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.db-paint { position: absolute; top: 0; left: 0; padding: 6px 10px; color: var(--text); pointer-events: none; will-change: transform; }
+.db-text { position: absolute; inset: 0; width: 100%; height: 100%; padding: 6px 10px; overflow: auto; color: transparent; caret-color: var(--text); background: transparent; border: none; border-radius: 0; outline: none; resize: none; }
+.db-text::placeholder { color: var(--idle); }
+.db-text::selection { color: transparent; background: color-mix(in srgb, var(--attention) 38%, transparent); }
+.db-sheet.plain .db-text { color: var(--text); }
+.db-sheet.plain .db-paint { display: none; }
+
+/* 결과 */
+.db-results { flex: 1; min-height: 60px; display: flex; flex-direction: column; background: var(--bg); }
+.db-log { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px; outline: none; font: 12px/1.6 var(--ui-font); user-select: text; }
+.db-log[hidden], .db-grid[hidden], .db-foot[hidden] { display: none; }
+.db-log-line { padding: 1px 0; overflow-wrap: anywhere; }
+.db-log-time { margin-right: 8px; font: 11px var(--mono-font); color: var(--idle); }
+.db-log-text { font-family: var(--mono-font); color: var(--text); }
+.db-log-extra { margin-left: 10px; color: var(--dim); }
+pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); white-space: pre-wrap; }
+.db-log-line.ok .db-log-extra { color: var(--ok); }
+.db-log-line.bad .db-log-text, .db-log-line.bad .db-log-extra { color: var(--dead); }
+.db-log-line.warn .db-log-text { color: var(--busy); }
+.db-log-line.out .db-log-text { color: var(--attention); }
+.db-log-empty { padding: 14px 4px; color: var(--idle); }
+.db-table { font-family: var(--mono-font); }
+.db-table th { cursor: default; }
+.db-table td.db-null { font-style: italic; color: var(--idle); }
+.db-table td.db-bin { color: var(--attention); }
+.db-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: 12px; color: var(--dim); background: var(--panel); border-top: 1px solid var(--line); }
+.db-foot button { padding: 1px 9px; font-size: 12px; }
+.db-foot button[hidden] { display: none; }
+.db-foot button:disabled { opacity: 0.5; }
+.db-count { margin-right: auto; font-variant-numeric: tabular-nums; }
+
+/* 접속 정보 창 · DDL 창 */
+.db-form .ssh-field > select { flex: 1; min-width: 0; padding: 4px 6px; font: 13px var(--ui-font); color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+.db-form .ssh-field > textarea { flex: 1; min-width: 0; padding: 5px 8px; font: 12px/1.5 var(--mono-font); color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
+.db-form .ssh-field[hidden], .db-form .s3-check[hidden] { display: none; }
+.db-form > .s3-check { padding-left: 96px; }
+.db-form .s3-checks { padding-left: 96px; }
+.db-advanced { display: flex; flex-direction: column; gap: 6px; }
+.db-advanced > summary { padding: 2px 0; font-size: 12px; color: var(--dim); cursor: pointer; }
+.db-advanced[open] > summary { margin-bottom: 6px; }
+.db-advanced > .ssh-field + .ssh-field { margin-top: 6px; }
+.db-ddl { max-height: 60vh; margin: 0 10px 8px; padding: 8px 10px; overflow: auto; font: 12px/1.5 var(--mono-font); white-space: pre; tab-size: 4; user-select: text; background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+
+/* 좁은 창에서는 목록을 좁힌다. */
+@container (max-width: 520px) {
+  .db-side { max-width: 38%; }
+  .db-server { display: none; }
+}

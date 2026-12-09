@@ -28,6 +28,7 @@ import { initMemory, createMemory } from './memory.js';
 import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
+import { initDb, createDb } from './db.js';
 import { steadyComposition, settleComposition, clearHiddenInput } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -86,6 +87,9 @@ const KINDS = {
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
   // 접속은 사용자가 [접속]을 눌렀을 때만 한다(다시 켠 뒤에는 접속하지 않은 채로 되살아난다).
   s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소 탐색기', create: createS3 },
+  // DB 클라이언트(Oracle·MySQL): 접속 정보는 앱이 암호화해 저장하고, 접속은 사용자가 [접속]을 눌렀을 때만 한다.
+  // 자동 커밋은 꺼져 있고, 커밋하지 않은 변경이 있으면 창의 색이 바뀐다.
+  db: { label: 'DB 클라이언트', icon: '⛃', hint: 'Oracle·MySQL 접속, SQL 실행', create: createDb },
   // 메모리 관리: 워크스페이스의 폴더에서 Claude Code가 읽는 메모리(CLAUDE.md 계층, 규칙, 자동 메모리)를 보고 점검한다.
   // 워크스페이스마다 하나만 둔다(이미 있으면 새로 만들지 않고 그것을 보여 준다 — newItem).
   memory: { label: '메모리 관리', icon: '◈', hint: 'Claude 메모리 보기·점검', create: createMemory },
@@ -264,6 +268,7 @@ async function init() {
     invoke, listen, make, openPopup, ask, setStatus, showMenu,
     pickFolder: (title) => invoke('pick_folder', { start: startFolderHint(), title }).catch(() => null),
   });
+  initDb({ invoke, listen, make, openPopup, ask, setStatus, showMenu });
   initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude });
   initMemory({ invoke, make, setStatus, showMenu, openDoc: openAsDoc });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
@@ -368,7 +373,12 @@ async function init() {
     writeState();
     closing = true;
   });
-  listen('app-closing', async () => {
+  listen('app-closing', async (ev) => {
+    // 커밋하지 않은 DB 변경이 있으면 먼저 묻는다(닫으면 되돌려진다). 그만두면 닫지 않는다.
+    if (ev.payload && !mayLoseDb('Cypher를 닫을까요?')) {
+      await invoke('app_close_cancel').catch(() => {});
+      return;
+    }
     await saveBeforeClose();
     invoke('app_close');
   });
@@ -401,6 +411,8 @@ async function saveBeforeClose() {
  * 새 실행 파일을 처음 띄울 때는 Windows가 그 파일을 검사하느라 오래 걸릴 수 있다. 그동안 기다려 달라는 안내로 창을 덮어 둔다.
  */
 async function restartApp() {
+  // 다시 시작해도 DB 접속은 끊긴다: 창을 닫을 때처럼 먼저 묻는다.
+  if (!mayLoseDb('Cypher를 다시 시작할까요?')) throw '커밋하지 않은 DB 변경이 있어 그만두었습니다. 커밋하거나 롤백한 뒤 Cypher를 다시 켜면 새 버전이 적용됩니다.';
   const wait = $('restarting');
   let waiting = true;
   wait.oncancel = (ev) => ev.preventDefault(); // Esc로 닫히지 않게 한다.
@@ -416,6 +428,16 @@ async function restartApp() {
     wait.close();
     throw err;
   }
+}
+
+/**
+ * 커밋하지 않은 DB 변경이 있거나 문장을 돌리는 중인 항목이 있으면 묻는다(앱이 끝나면 서버가 되돌린다). 계속해도 되면 참.
+ */
+function mayLoseDb(question) {
+  const open = [...sessions.values()].filter((s) => s.kind === 'db' && s.view?.unsaved?.());
+  if (!open.length) return true;
+  const names = open.map((s) => `• ${label(s)}`).join('\n');
+  return confirm(`커밋하지 않은 DB 변경이나 실행 중인 문장이 있습니다. 계속하면 변경을 되돌립니다(롤백).\n\n${names}\n\n${question}`);
 }
 
 /** 창 상단 메뉴(도구·설정·도움말)에서 고른 항목을 실행한다. 항목 번호는 앱 쪽 메뉴 정의와 맞춘다. */
@@ -3211,6 +3233,8 @@ function templateItem(s) {
     case 'hex': return state.path ? { ...base, saved: { path: state.path } } : null;
     // S3 저장소는 접속 정보의 번호와 이름, 보던 곳만 담는다(키는 화면에 없고, 주소도 담지 않는다).
     case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path } } : null;
+    // DB 클라이언트는 접속 정보의 번호·이름·종류와 적어 둔 SQL을 담는다(비밀번호·주소는 담지 않는다).
+    case 'db': return { ...base, saved: { conn: state.conn, name: state.name, kind: state.kind, tabs: state.tabs } };
     // 코드 보기는 프로젝트 폴더만 담는다(열어 둔 파일은 담지 않는다).
     case 'code': return { ...base, saved: { root: state.root } };
     // 메모리 관리는 볼 폴더만 담는다.
@@ -3255,6 +3279,11 @@ function templateSaved(kind, saved) {
     // 접속 정보의 번호는 이 PC의 금고에 있는 것만 통한다(없는 번호면 그 항목이 접속 정보를 고르라고 한다).
     // 어느 쪽이든 펼치기만 해서는 접속하지 않는다.
     case 's3': return typeof from.conn === 'string' && /^c[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...(typeof from.path === 'string' && from.path.startsWith('s3://') ? text('path') : {}) } : null;
+    // DB 접속 정보의 번호도 이 PC의 금고에 있는 것만 통한다. 적어 둔 SQL은 받되, 펼치기만 해서는 접속도 실행도 하지 않는다.
+    case 'db': return {
+      ...(typeof from.conn === 'string' && /^d[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('kind') } : {}),
+      ...(Array.isArray(from.tabs) ? { tabs: from.tabs.filter((tab) => tab && typeof tab.text === 'string').slice(0, 8).map((tab) => ({ title: typeof tab.title === 'string' ? tab.title : '', text: tab.text })) } : {}),
+    };
     case 'code': return { ...text('root') };
     case 'memory': return { ...text('root') };
     default: return null;
@@ -4338,6 +4367,7 @@ function groupItemsText(s) {
     if (other.kind === 'run') return `- ${head} 명령 ${name} — 명령: ${other.view.command() || '(없음)'} · 폴더: ${other.cwd} · 상태: ${other.view.stateText()} (출력은 run_output에 id ${other.key}. 실행·멈춤은 사용자가 한다)`;
     if (other.kind === 'table') return `- ${head} 표 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (표로 보여 주는 화면. 파일을 고치면 스스로 다시 읽는다)`;
     if (other.kind === 's3') return `- ${head} S3 저장소 탐색기 ${name} — ${other.view.connected() ? `보고 있는 곳: ${other.view.address()}` : '접속하지 않음'} (사용자가 직접 다루는 화면. Cypher 도구로는 다룰 수 없고, 접속·올리기·삭제는 사용자가 한다)`;
+    if (other.kind === 'db') return `- ${head} DB 클라이언트 ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 SQL을 실행하는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 조회 결과도 볼 수 없다)`;
     if (other.kind === 'hex') return `- ${head} 헥사 에디터 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (바이트를 보고 고치는 화면. 사용자가 저장하기 전에는 파일이 바뀌지 않는다)`;
     if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
     return `- ${head} ${KINDS[other.kind]?.label || other.kind} ${name}`;
@@ -6289,6 +6319,8 @@ window.addEventListener('keydown', (ev) => {
     const pane = ev.target.closest?.('.pane');
     const item = pane && key === 'f5' ? [...sessions.values()].find((s) => s.pane === pane) : null;
     if (item?.kind === 's3') item.view.refresh();
+    // DB 클라이언트에서 누른 F5는 편집기의 SQL을 모두 실행하라는 것이다.
+    else if (item?.kind === 'db') item.view.run('all');
     // 메모리 관리에서 누른 F5는 파일을 다시 읽고 점검하라는 것이다.
     else if (item?.kind === 'memory') item.view.reload();
   }

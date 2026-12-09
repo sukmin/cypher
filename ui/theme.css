@@ -261,3 +261,9 @@
   --fi-red: #d6ffe2; --fi-purple: #9dffcf; --fi-pink: #d6ffe2; --fi-grey: #1fa34e;
 }
 :root[data-theme="win32"] .code-row.current, :root[data-theme="win32"] .code-pick-row.on, :root[data-theme="win32"] .cl.flash { color: #ffffff; }
+
+/* DB 클라이언트의 SQL 강조 색: 밝은 바탕의 테마와 매트릭스 */
+:root[data-theme="light"] .doc.db, :root[data-theme="win32"] .doc.db {
+  --c-kw: #0033b3; --c-num: #1750eb; --c-str: #067d17; --c-com: #8c8c8c; --c-attr: #795e26; --db-dirty: #cf222e;
+}
+:root[data-theme="matrix"] .doc.db { --c-kw: #c8ff3d; --c-num: #9dffcf; --c-str: #1fd65f; --c-com: #167a38; --c-attr: #7dffb0; --db-dirty: #ff5a4d; }

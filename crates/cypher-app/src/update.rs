@@ -18,10 +18,12 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 const LATEST_URL: &str = "https://api.github.com/repos/sukmin/cypher/releases/latest";
+/// 버전을 붙이면 그 버전의 릴리스 정보 주소가 된다.
+const TAG_URL: &str = "https://api.github.com/repos/sukmin/cypher/releases/tags/";
 /// 묶음은 이 저장소의 릴리즈에서만 받는다.
 const DOWNLOAD_PREFIX: &str = "https://github.com/sukmin/cypher/releases/download/";
 const ASSET_SUFFIX: &str = "-windows-x64.zip";
-/// 묶음 크기의 한도(지금 묶음은 6MB쯤이다).
+/// 묶음 크기의 한도(지금 묶음은 DB 실행 환경까지 70MB쯤이다).
 const MAX_SIZE: u64 = 300 << 20;
 /// 바꿔 둔 옛 파일의 이름에 붙이는 꼬리.
 const OLD_MARK: &str = ".old-";
@@ -260,39 +262,93 @@ fn find_package(unpacked: &Path, names: &[&str]) -> Result<PathBuf, String> {
 
 /// `from` 폴더의 파일들을 `to` 폴더에 놓는다. 이미 있는 파일은 이름을 바꿔 두고(실행 중이어도 된다) 새 파일을 놓는다.
 /// 도중에 실패하면 놓은 것을 치우고 옛 파일의 이름을 되돌린다. `stamp`는 옛 파일 이름에 붙일 글.
+///
+/// 묶음에 함께 든 폴더는 `FOLDERS`에 적힌 것(DB 실행 환경)만 통째로 바꾼다. 그 밖의 폴더는 건드리지 않는다.
 fn replace_files(from: &Path, to: &Path, stamp: &str) -> Result<Vec<String>, String> {
     let names: Vec<std::ffi::OsString> = std::fs::read_dir(from)
         .map_err(|e| e.to_string())?
         .flatten()
-        .filter(|entry| entry.path().is_file())
+        .filter(|entry| entry.path().is_file() || (entry.path().is_dir() && FOLDERS.iter().any(|folder| entry.file_name() == *folder)))
         .map(|entry| entry.file_name())
         .collect();
-    // (새로 놓은 파일, 이름을 바꿔 둔 옛 파일)
+    // (새로 놓은 것, 이름을 바꿔 둔 옛 것)
     let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
-    let mut put = |name: &std::ffi::OsString| -> Result<(), String> {
-        let target = to.join(name);
-        let mut kept = None;
-        if target.exists() {
-            let mut old = target.clone().into_os_string();
-            old.push(format!("{OLD_MARK}{stamp}"));
-            let old = PathBuf::from(old);
-            std::fs::rename(&target, &old).map_err(|e| format!("{}의 이름을 바꾸지 못했습니다: {e}", target.display()))?;
-            kept = Some(old);
-        }
-        done.push((target.clone(), kept));
-        std::fs::copy(from.join(name), &target).map(drop).map_err(|e| format!("{}을(를) 복사하지 못했습니다: {e}", target.display()))
-    };
-    let outcome = names.iter().try_for_each(&mut put);
+    let outcome = names.iter().try_for_each(|name| put(&from.join(name), &to.join(name), stamp, &mut done));
     if let Err(text) = outcome {
-        for (target, kept) in done.iter().rev() {
-            let _ = std::fs::remove_file(target);
-            if let Some(old) = kept {
-                let _ = std::fs::rename(old, target);
-            }
-        }
+        undo(&done);
         return Err(text);
     }
     Ok(names.iter().map(|name| name.to_string_lossy().into_owned()).collect())
+}
+
+/// 묶음에 든 폴더 가운데 통째로 바꾸는 것: DB 실행 환경(JDK와 JDBC 드라이버).
+const FOLDERS: [&str; 1] = [crate::db::FOLDER];
+/// 새 폴더를 다 복사할 때까지 쓰는 이름의 꼬리(다 복사한 뒤에 제 이름으로 바꾼다).
+const NEW_MARK: &str = ".new-";
+
+/// 이름 뒤에 꼬리를 붙인 경로.
+fn with_tail(path: &Path, tail: &str) -> PathBuf {
+    let mut name = path.to_path_buf().into_os_string();
+    name.push(tail);
+    PathBuf::from(name)
+}
+
+/// `source`(파일이나 폴더)를 `target`에 놓는다. 이미 있던 것은 이름을 바꿔 둔다. 한 일은 `done`에 적는다(되돌릴 때 쓴다).
+fn put(source: &Path, target: &Path, stamp: &str, done: &mut Vec<(PathBuf, Option<PathBuf>)>) -> Result<(), String> {
+    let old = with_tail(target, &format!("{OLD_MARK}{stamp}"));
+    let keep = |done: &mut Vec<(PathBuf, Option<PathBuf>)>| -> Result<(), String> {
+        let mut kept = None;
+        if target.exists() {
+            std::fs::rename(target, &old).map_err(|e| {
+                let hint = if target.is_dir() { " 다른 Cypher 창에서 DB에 접속해 있으면 접속을 끊은 뒤 다시 해 주세요." } else { "" };
+                format!("{}의 이름을 바꾸지 못했습니다: {e}.{hint}", target.display())
+            })?;
+            kept = Some(old.clone());
+        }
+        done.push((target.to_path_buf(), kept));
+        Ok(())
+    };
+    if !source.is_dir() {
+        keep(done)?;
+        return std::fs::copy(source, target).map(drop).map_err(|e| format!("{}을(를) 복사하지 못했습니다: {e}", target.display()));
+    }
+    // 폴더는 옆에 다 복사해 둔 뒤에 바꿔치기한다(복사하다 실패해도 쓰던 폴더는 그대로다).
+    let fresh = with_tail(target, &format!("{NEW_MARK}{stamp}"));
+    let _ = std::fs::remove_dir_all(&fresh);
+    let placed = copy_dir(source, &fresh)
+        .map_err(|e| format!("{}을(를) 복사하지 못했습니다: {e}", target.display()))
+        .and_then(|()| keep(done))
+        .and_then(|()| std::fs::rename(&fresh, target).map_err(|e| format!("{}을(를) 놓지 못했습니다: {e}", target.display())));
+    if placed.is_err() {
+        let _ = std::fs::remove_dir_all(&fresh);
+    }
+    placed
+}
+
+/// 놓은 것을 치우고 옛 것의 이름을 되돌린다.
+fn undo(done: &[(PathBuf, Option<PathBuf>)]) {
+    for (target, kept) in done.iter().rev() {
+        let _ = if target.is_dir() { std::fs::remove_dir_all(target) } else { std::fs::remove_file(target) };
+        if let Some(old) = kept {
+            let _ = std::fs::rename(old, target);
+        }
+    }
+}
+
+/// 폴더를 통째로 복사한다(링크는 따라가지 않고 건너뛴다).
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 /// 업데이트가 이름을 바꿔 둔 옛 파일의 이름인지: `<원래 이름>.old-<바꾼 시각(초)>`으로 끝난다.
@@ -300,6 +356,14 @@ fn replace_files(from: &Path, to: &Path, stamp: &str) -> Result<Vec<String>, Str
 fn is_leftover(name: &str) -> bool {
     name.rsplit_once(OLD_MARK)
         .is_some_and(|(base, stamp)| !base.is_empty() && stamp.len() >= 9 && stamp.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// 업데이트가 남긴 폴더의 이름인지: 바꿔 둔 옛 실행 환경(`cypher-db.old-<시각>`)이나 복사하다 만 것(`cypher-db.new-<시각>`).
+/// 폴더는 통째로 지우므로 `FOLDERS`의 이름으로 시작하는 것만 본다.
+fn is_leftover_folder(name: &str) -> bool {
+    [OLD_MARK, NEW_MARK].iter().any(|mark| {
+        name.rsplit_once(mark).is_some_and(|(base, stamp)| FOLDERS.contains(&base) && stamp.len() >= 9 && stamp.bytes().all(|b| b.is_ascii_digit()))
+    })
 }
 
 /// 설치하고 있는 중인지(겹쳐 설치하지 않게 한다)와, 이번 실행에서 설치를 마친 버전.
@@ -340,8 +404,17 @@ fn clean_old_files() {
     }
     if let Ok(dir) = install_dir() {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            if is_leftover(&entry.file_name().to_string_lossy()) && entry.path().is_file() {
-                let _ = std::fs::remove_file(entry.path()); // 아직 쓰이고 있으면 지워지지 않는다. 다음에 다시 시도한다.
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if is_leftover(&name) && path.is_file() {
+                let _ = std::fs::remove_file(path); // 아직 쓰이고 있으면 지워지지 않는다. 다음에 다시 시도한다.
+            } else if is_leftover_folder(&name) && path.is_dir() {
+                // 바꿔 둔 옛 폴더인데 제자리에 온전한 것이 없으면(새것을 놓지 못했고 되돌리지도 못한 채 끝났다) 지우지 않고 되돌린다.
+                let home = name.rsplit_once(OLD_MARK).map(|(base, _)| path.with_file_name(base)).filter(|home| !crate::db::is_runtime(home));
+                let _ = match home {
+                    Some(home) => std::fs::remove_dir_all(&home).or_else(|e| if home.exists() { Err(e) } else { Ok(()) }).and_then(|()| std::fs::rename(&path, home)),
+                    None => std::fs::remove_dir_all(path),
+                };
             }
         }
     }
@@ -357,10 +430,87 @@ fn install(asset: &Asset, dir: &Path, work: &Path, report: Report) -> Result<Vec
     let unpacked = work.join("unpacked");
     unzip(&zip, &unpacked)?;
     report("replace", asset.size, asset.size);
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string();
-    let placed = replace_files(&package_dir(&unpacked)?, dir, &stamp)?;
+    let package = package_dir(&unpacked)?;
+    // DB 실행 환경 폴더를 바꾸려면 그 안의 프로그램이 떠 있지 않아야 한다(열린 접속이 있으면 여기서 그만둔다).
+    if FOLDERS.iter().any(|folder| package.join(folder).is_dir()) {
+        crate::db::stop_host()?;
+    }
+    let placed = replace_files(&package, dir, &stamp())?;
     let _ = std::fs::remove_dir_all(work);
     Ok(placed)
+}
+
+/// 바꿔 둔 옛 파일의 이름에 붙일 글(지금 시각, 초).
+fn stamp() -> String {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string()
+}
+
+/// 이 버전의 릴리스(묶음을 다시 받을 때 쓴다).
+fn release_of(version: &str) -> Result<Release, String> {
+    let body = agent(15)
+        .get(&format!("{TAG_URL}v{version}"))
+        .set("User-Agent", "Cypher")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("{version} 릴리스를 확인하지 못했습니다: {e}"))?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    parse_release(&serde_json::from_str(&body).map_err(|e| e.to_string())?)
+}
+
+/// DB 실행 환경(cypher-db 폴더)만 받아 cypher.exe 옆에 놓는다: 이 버전의 릴리스 묶음을 받아 확인하고 그 폴더만 꺼낸다.
+///
+/// 0.28까지의 업데이트는 실행 파일만 바꾸었다. 그 버전에서 올라온 사용자는 폴더가 없으므로 DB 화면의 단추로 이것을 부른다
+/// (사용자가 눌렀을 때만 인터넷에 나간다). 진행은 `db-runtime-progress`로 알린다.
+#[tauri::command]
+pub async fn db_runtime_install(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        install_runtime(&|stage, done, total| {
+            let _ = app.emit_to("main", "db-runtime-progress", Progress { stage, done, total });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn install_runtime(report: Report) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if crate::db::connected() > 0 {
+        return Err("DB에 접속해 있습니다. 접속을 끊은 뒤 다시 해 주세요.".into());
+    }
+    report("check", 0, 0);
+    let release = release_of(VERSION)?;
+    if let Some(reason) = blocked(&release) {
+        return Err(reason);
+    }
+    let asset = release.asset.as_ref().ok_or("패키지가 없습니다")?;
+    let work = crate::data_dir().ok_or("다운로드할 폴더를 찾지 못했습니다")?.join("update").join(std::process::id().to_string());
+    let target = install_dir()?;
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("이미 다운로드해 설치하고 있습니다. 잠시 뒤에 다시 확인하세요.".into());
+    }
+    let outcome = (|| {
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let zip = work.join(&asset.name);
+        download(asset, &zip, report)?;
+        report("unpack", asset.size, asset.size);
+        let unpacked = work.join("unpacked");
+        unzip(&zip, &unpacked)?;
+        report("replace", asset.size, asset.size);
+        let folder = package_dir(&unpacked)?.join(crate::db::FOLDER);
+        if !folder.is_dir() {
+            return Err("이 릴리스의 패키지에는 DB 실행 환경이 없습니다.".to_string());
+        }
+        crate::db::stop_host()?;
+        let mut done = Vec::new();
+        put(&folder, &target.join(crate::db::FOLDER), &stamp(), &mut done).inspect_err(|_| undo(&done))
+    })();
+    INSTALLING.store(false, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&work);
+    outcome?;
+    crate::log("DB 실행 환경을 설치했습니다");
+    Ok(())
 }
 
 /// 지금 버전(인터넷에 나가지 않는다).
@@ -408,6 +558,10 @@ fn install_latest(report: Report) -> Result<String, String> {
     }
     if let Some(reason) = blocked(&release) {
         return Err(reason);
+    }
+    // DB 실행 환경 폴더는 그 안의 프로그램이 떠 있으면 바꿀 수 없다. 받기 전에 알린다.
+    if crate::db::connected() > 0 {
+        return Err("DB에 접속해 있는 동안에는 업데이트하지 않습니다. DB 접속을 끊은 뒤 다시 눌러 주세요.".into());
     }
     let asset = release.asset.as_ref().ok_or("패키지가 없습니다")?;
     let work = crate::data_dir().ok_or("다운로드할 폴더를 찾지 못했습니다")?.join("update").join(std::process::id().to_string());
@@ -637,6 +791,65 @@ mod tests {
         let read = |name: &str| std::fs::read_to_string(to.join(name)).unwrap();
         assert_eq!((read("a.txt"), read("b.txt")), (text("옛 a"), text("옛 b")));
         assert!(!to.join("a.txt.old-9").exists());
+        done(&root);
+    }
+
+    #[test]
+    fn 실행_환경_폴더는_통째로_바꾸고_다른_폴더는_두다() {
+        let root = test_dir("cypher-update-folder-test");
+        let (from, to) = (root.join("new"), root.join("app"));
+        let text = |what: &str| format!("Cypher 단위 시험이 만든 글자 파일입니다: {what}\n");
+        let folder = crate::db::FOLDER;
+        std::fs::create_dir_all(from.join(folder).join("drivers")).unwrap();
+        std::fs::create_dir_all(from.join("docs")).unwrap();
+        std::fs::write(from.join("main.txt"), text("새 본체")).unwrap();
+        std::fs::write(from.join(folder).join("VERSION"), text("새 실행 환경")).unwrap();
+        std::fs::write(from.join(folder).join("drivers").join("새.txt"), text("새 드라이버")).unwrap();
+        std::fs::write(from.join("docs").join("x.txt"), text("다른 폴더는 놓지 않는다")).unwrap();
+        std::fs::create_dir_all(to.join(folder).join("drivers")).unwrap();
+        std::fs::write(to.join(folder).join("VERSION"), text("옛 실행 환경")).unwrap();
+        std::fs::write(to.join(folder).join("drivers").join("옛.txt"), text("옛 드라이버")).unwrap();
+
+        let mut placed = replace_files(&from, &to, "1765000000").unwrap();
+        placed.sort();
+        assert_eq!(placed, [folder, "main.txt"]);
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        assert_eq!(read(to.join(folder).join("VERSION")), text("새 실행 환경"));
+        assert_eq!(read(to.join(folder).join("drivers").join("새.txt")), text("새 드라이버"));
+        // 옛 폴더에만 있던 파일은 새 폴더에 남지 않는다(통째로 바꾼다). 옛 폴더는 이름만 바뀌어 남는다.
+        assert!(!to.join(folder).join("drivers").join("옛.txt").exists());
+        let old = format!("{folder}.old-1765000000");
+        assert_eq!(read(to.join(&old).join("drivers").join("옛.txt")), text("옛 드라이버"));
+        assert!(!to.join("docs").exists());
+        assert!(!to.join(format!("{folder}.new-1765000000")).exists());
+        // 남은 옛 폴더는 다음에 치울 것으로 본다. 사용자의 폴더는 아니다.
+        assert!(is_leftover_folder(&old) && is_leftover_folder(&format!("{folder}.new-1765000000")));
+        for theirs in ["자료.old-1765000000", "cypher-db", "cypher-db.old-2024", "cypher-db-backup.old-1765000000"] {
+            assert!(!is_leftover_folder(theirs), "{theirs}");
+        }
+        done(&root);
+    }
+
+    #[test]
+    fn 폴더를_바꾸다_실패하면_되돌린다() {
+        let root = test_dir("cypher-update-folder-rollback-test");
+        let (from, to) = (root.join("new"), root.join("app"));
+        let text = |what: &str| format!("Cypher 단위 시험이 만든 글자 파일입니다: {what}\n");
+        let folder = crate::db::FOLDER;
+        std::fs::create_dir_all(from.join(folder)).unwrap();
+        std::fs::write(from.join("a.txt"), text("새 a")).unwrap();
+        std::fs::write(from.join(folder).join("VERSION"), text("새 실행 환경")).unwrap();
+        std::fs::create_dir_all(to.join(folder)).unwrap();
+        std::fs::write(to.join("a.txt"), text("옛 a")).unwrap();
+        std::fs::write(to.join(folder).join("VERSION"), text("옛 실행 환경")).unwrap();
+        // 옛 폴더가 옮겨 갈 이름의 자리에 비지 않은 폴더를 두어 이름 바꾸기가 실패하게 한다.
+        std::fs::create_dir_all(to.join(format!("{folder}.old-9")).join("안")).unwrap();
+
+        assert!(replace_files(&from, &to, "9").is_err());
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        assert_eq!(read(to.join("a.txt")), text("옛 a"));
+        assert_eq!(read(to.join(folder).join("VERSION")), text("옛 실행 환경"));
+        assert!(!to.join(format!("{folder}.new-9")).exists());
         done(&root);
     }
 

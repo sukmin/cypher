@@ -9,6 +9,8 @@ mod code;
 mod commands;
 mod conn_io;
 mod created;
+mod db;
+mod db_vault;
 mod drops;
 mod engine;
 mod update;
@@ -273,6 +275,12 @@ fn app_close(app: tauri::AppHandle) {
     }
 }
 
+/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
+#[tauri::command]
+fn app_close_cancel() {
+    CLOSING.store(false, Ordering::SeqCst);
+}
+
 fn main() {
     use tauri_plugin_window_state::StateFlags;
     // "다시 시작"(업데이트 뒤)으로 떴으면 본창을 숨긴 채 만들고, 화면이 준비됐다고 알려 올 때 보여 준다.
@@ -301,12 +309,17 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     if !CLOSING.swap(true, Ordering::SeqCst) {
                         api.prevent_close();
-                        let _ = window.emit_to("main", "app-closing", ());
-                        let window = window.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(CLOSE_WAIT);
-                            let _ = window.destroy();
-                        });
+                        // 커밋하지 않은 DB 변경이 있으면 화면이 먼저 사용자에게 묻는다. 그 답을 기다려야 하므로 시간이 지났다고
+                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다).
+                        let ask = db::unsaved() > 0;
+                        let _ = window.emit_to("main", "app-closing", ask);
+                        if !ask {
+                            let window = window.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(CLOSE_WAIT);
+                                let _ = window.destroy();
+                            });
+                        }
                     }
                 }
                 // 창이 다시 맨 앞이 되면 초점은 마지막으로 초점을 쥐었던 웹뷰로 돌아간다. 그것이 숨긴 사이트 웹뷰였거나
@@ -375,6 +388,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             app_close,
+            app_close_cancel,
             commands::app_config,
             commands::open_config,
             commands::open_claude_file,
@@ -425,6 +439,29 @@ fn main() {
             s3::s3_history,
             s3::s3_history_clear,
             s3::s3_drag_out,
+            db::db_runtime,
+            update::db_runtime_install,
+            db::db_connect,
+            db::db_conn_test,
+            db::db_disconnect,
+            db::db_cancel,
+            db::db_commit,
+            db::db_rollback,
+            db::db_schemas,
+            db::db_objects,
+            db::db_columns,
+            db::db_ddl,
+            db::db_run,
+            db::db_requery,
+            db::db_fetch,
+            db::db_cursor_close,
+            db::db_export,
+            db::db_format,
+            db::db_keywords,
+            db::db_quote,
+            db_vault::db_conns,
+            db_vault::db_conn_save,
+            db_vault::db_conn_remove,
             commands::ssh_hosts,
             ssh_vault::ssh_saved,
             ssh_vault::ssh_saved_save,

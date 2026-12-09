@@ -11,3 +11,4 @@ pub mod ssh;
 pub mod termlog;
 pub mod textfile;
 pub mod s3;
+pub mod sql;

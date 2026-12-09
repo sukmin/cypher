@@ -91,6 +91,7 @@
   <li><a href="#hex">헥사 에디터</a></li>
   <li><a href="#s3">S3 저장소 탐색기</a></li>
   <li><a href="#memory">메모리 관리</a></li>
+  <li><a href="#db">DB 클라이언트</a></li>
   <li><a href="#storage">어디에 무엇을 저장하나</a></li>
   <li><a href="#limits">막지 못하는 것</a></li>
   <li><a href="#files">코드 위치</a></li>
@@ -688,7 +689,24 @@
   <li><b>내보내기·가져오기</b>(<code>memory_export</code>·<code>memory_import</code>): 메모리 폴더를 통째로 복사합니다. 가져올 때는 기존 폴더를 먼저 백업하고, <code>.md</code>만 가져오며, 색인은 줄 단위로 합칩니다. 이 항목이 파일을 쓰는 곳은 여기뿐입니다.</li>
 </ul>
 
-<h2 id="storage">19. 어디에 무엇을 저장하나</h2>
+<h2 id="db">19. DB 클라이언트 <span class="new">0.29부터</span></h2>
+<p>Oracle·MySQL에 접속해 SQL을 실행하는 항목입니다. DB와 말하는 일은 JDBC 드라이버가 하고, 드라이버는 Cypher와 함께 든 Java 실행 환경에서 도는 <b>중계 프로그램</b>(<code>cypher-db.exe</code>, 소스는 <code>dbhost/</code>)이 부릅니다. 앱(Rust, <code>db.rs</code>)은 중계 프로그램을 자식 프로세스로 띄워 표준 입출력으로 한 줄짜리 JSON을 주고받고, 화면(<code>ui/db.js</code>)은 Tauri 명령으로 앱에 시킵니다.</p>
+<ul>
+  <li><b>왜 JDBC인가</b>: Oracle은 순수 Rust 드라이버가 없어 Oracle Instant Client를 따로 깔아야 합니다. JDBC 드라이버는 파일 하나로 옛 서버(9i)부터 새 서버까지 닿고, 사용자가 설치할 것이 없습니다. MySQL도 같은 길로 맞춰 두 DB의 동작(자동 커밋, 취소, 결과 나눠 읽기)을 한 코드로 다룹니다.</li>
+  <li><b>실행 환경</b>(<code>cypher-db</code> 폴더): <code>dbhost\build.ps1</code>이 Eclipse Temurin JDK와 드라이버를 내려받아(<code>drivers.json</code>의 SHA-256과 비교) jlink·jpackage로 필요한 모듈만 든 실행 환경을 만듭니다. 릴리스 패키지에서는 <code>cypher.exe</code> 옆에 있고, 없으면 항목이 [DB 실행 환경 다운로드] 버튼을 보입니다(<code>db_runtime_install</code>: 지금 버전의 릴리스 패키지에서 이 폴더만 꺼냄).</li>
+  <li><b>드라이버 버전</b>: 버전마다 따로 된 클래스 로더로 읽어, 한 프로세스 안에서 접속마다 다른 버전을 씁니다. 목록의 첫 줄이 기본입니다.</li>
+  <li><b>중계 프로토콜</b>: 요청은 <code>{id, op, session, …}</code>, 답은 <code>{id, ok, …}</code> 한 줄. <code>hello</code>(판 번호: 앱이 아는 번호와 다르면 접속을 거절, 업데이트를 설치하고 다시 시작하지 않은 경우)·<code>open</code>·<code>forget</code>(기다리다 그만둔 접속을 되는 대로 닫음)·<code>close</code>(롤백하고 닫음)·<code>abort</code>(닫기가 5초 안에 끝나지 않으면 소켓을 끊음)·<code>exec</code>·<code>fetch</code>·<code>commit</code>·<code>rollback</code>·<code>cancel</code>·<code>export</code>(옆의 임시 파일에 쓰고 성공하면 제 이름으로 옮김)·<code>state</code>·<code>rezone</code>·<code>output</code>. 세션마다 일꾼 스레드가 하나이고, <code>cancel</code>·<code>abort</code>는 따로 둔 스레드에서 돕니다(드라이버가 문장을 죽이려고 새로 접속하는 동안 다른 세션의 요청이 막히지 않게). 포트를 열지 않으며, 표준 입력이 닫히면(앱이 죽으면) 스스로 끝납니다. 앱 쪽에서는 세션마다 잠금 하나로 명령을 차례로 돌려, 목록을 읽은 뒤의 조용한 롤백이 그 사이에 실행된 사용자의 변경을 되돌리지 않게 합니다.</li>
+  <li><b>자동 커밋 끔과 dirty 추적</b>: 접속하자마자 자동 커밋을 끕니다. 앱은 문장의 종류(<code>cypher-core/src/sql.rs</code>)로 "커밋하지 않은 변경이 있을 수 있음"을 켜고, Oracle은 문장 뒤에 <code>DBMS_TRANSACTION.LOCAL_TRANSACTION_ID</code>로 실제 트랜잭션이 열려 있는지 물어 바로잡습니다. MySQL은 서버가 답에 실어 보내는 "트랜잭션이 열려 있음" 표시(<code>state</code>)로 바로잡습니다: 닫혀 있으면 남은 변경이 없습니다(실패한 DDL도 하던 일을 커밋하고, 교착 상태는 통째로 되돌리고, 자동 커밋을 켰으면 문장마다 커밋됨). 조회만 했으면 조용히 롤백해 오래 열린 스냅숏을 남기지 않습니다. 화면은 이 값으로 테두리 색과 사이드바 표시를 바꾸고, 변경이 사라지는 길(끊기·닫기·앱 종료)에서 먼저 묻습니다.</li>
+  <li><b>앱 닫기</b>: 커밋하지 않은 변경이 있거나 문장을 돌리는 중이면 <code>CloseRequested</code>에서 3초 뒤 닫는 타이머를 걸지 않고 화면에 묻게 합니다. 취소하면 <code>app_close_cancel</code>로 닫기를 물립니다.</li>
+  <li><b>문장 나누기</b>(<code>sql::split</code>): 문자열·주석·따옴표 이름을 건너뛰며 <code>;</code>으로 나누고, Oracle의 PL/SQL 블록(<code>BEGIN…END</code> 중첩, <code>/</code>)과 SQL*Plus 줄(<code>EXEC</code>, <code>SET</code> …), MySQL의 <code>DELIMITER</code>와 프로시저·트리거 본문(<code>BEGIN…END</code>), 실행 주석(<code>/*! … */</code>: 속을 코드로 봄)을 알아봅니다. 드라이버의 <code>{…}</code> 줄임 문법 풀이는 끄고 사용자가 적은 글을 그대로 보냅니다.</li>
+  <li><b>안전장치</b>: 읽기 전용 접속은 앱이 조회로 알아본 문장만 보내고, 서버에 건 읽기 전용 트랜잭션을 푸는 문장(<code>SET TRANSACTION READ WRITE</code> 등)도 막습니다. WHERE 없는 UPDATE·DELETE, DROP, TRUNCATE, 열·파티션을 지우는 ALTER는 화면이 확인을 받아 <code>confirmed</code>를 붙여 다시 부를 때만 실행합니다.</li>
+  <li><b>결과 읽기</b>: 한 번에 500줄. Oracle은 결과를 열어 둔 채(<code>keep</code>) 이어 읽고, MySQL은 드라이버가 결과를 통째로 받으므로 줄 수 한도를 늘려 다시 실행합니다. 줄을 잠그는 조회(<code>FOR UPDATE</code>)는 서버에 줄 수를 정해 주지 않습니다(MySQL은 읽은 줄만 잠그므로). 칸 값은 글자로 보내고, 긴 글과 바이트는 앞부분과 전체 길이만 보냅니다. CSV 내보내기는 중계 프로그램이 문장을 다시 돌려 파일에 바로 씁니다.</li>
+  <li><b>시간 값</b>: 자료형이 담는 단위까지 보입니다. MySQL은 서버가 적어 보낸 글자를 그대로 씁니다(드라이버의 <code>getString</code>은 끝의 0을 떼고, 옛 드라이버는 24시간을 넘는 <code>TIME</code>을 읽지 못함). 그래서 MySQL은 결과를 늘 글자로 받게 서버 쪽 준비된 문장을 끕니다. Oracle은 <code>DATE</code>·<code>TIMESTAMP</code>를 읽어 열의 자릿수만큼 초 아래를 채웁니다. 중계 프로그램 자신의 시간대는 UTC로 두어(PC의 시간대에는 서머타임으로 건너뛴 시각이 있음) 드라이버가 값을 옮기지 않게 합니다.</li>
+  <li><b>세션 시간대</b>: 접속 정보의 시간대(기본 <code>Asia/Seoul</code>)를 접속 직후 세션에 맞춥니다(Oracle <code>ALTER SESSION SET TIME_ZONE</code>, MySQL <code>SET time_zone</code>). MySQL 서버에 시간대 이름 표가 없으면 그 시각의 시차(<code>+09:00</code>)로 맞추고, 서머타임이 있는 시간대면 그 사실을 알립니다. 사용자가 SQL로 세션 시간대를 바꾸면 표시와 Oracle의 값 변환이 따라갑니다.</li>
+  <li><b>접속 정보 금고</b>(<code>%APPDATA%\cypher\db\connections.json</code>, <code>db_vault.rs</code>): 비밀번호는 DPAPI로 암호화하고 접속 정보의 번호에 묶습니다. 화면에는 "저장해 두었는지"만 돌아갑니다. 주소·계정이 바뀌면 저장한 비밀번호를 버립니다. 접속 요청 줄(비밀번호가 든)은 보낸 뒤 바로 지웁니다. 접속 주소(JDBC URL)에 적은 비밀번호는 받지 않고, MySQL의 <code>allowLoadLocalInfile</code>·<code>allowUrlInLocalInfile</code>·<code>autoDeserialize</code>는 추가 속성에 적어도 켜지지 않습니다.</li>
+  <li><b>업데이트</b>: 패키지의 <code>cypher-db</code> 폴더는 통째로 바꿉니다(옆에 새 폴더를 다 만든 뒤 이름 바꾸기). DB에 접속 중이면 업데이트를 거절하고, 바꾸기 전에 중계 프로그램을 끕니다.</li>
+</ul>
+<h2 id="storage">20. 어디에 무엇을 저장하나</h2>
 <table>
   <tr><th>곳</th><th>담는 것</th></tr>
   <tr><td><code>%APPDATA%\cypher</code></td><td>사용자의 것: 설정(<code>config.toml</code>, 예시 <code>config.example.toml</code>), 메모(<code>memos</code>), 마인드맵(<code>mindmaps</code>), ERD(<code>erds</code>), TODO(<code>todos</code>), 이미지(<code>images</code>), 워크스페이스 템플릿(<code>templates</code>), 삭제한 워크스페이스의 기록(<code>history</code>, 3년). 닫은 것은 각 폴더의 <code>closed</code>에 30일</td></tr>
@@ -699,9 +717,10 @@
   <tr><td>실행 파일이 있는 폴더</td><td><code>cypher.exe</code>, <code>cypher-bridge.exe</code>와 패키지에 함께 든 파일(README 등). 업데이트 직후에는 이름을 바꿔 둔 옛 파일(<code>*.old-*</code>)이 다음 시작 때까지 남음</td></tr>
 </table>
 <p>S3 저장소의 접속 정보는 <code>%APPDATA%\cypher\s3\connections.json</code>에 있습니다: 저장소 주소·리전·들어갈 버킷·옵션과, 암호화한 Access key·Secret key(<a href="#s3">17절</a>). 열린 S3 항목의 상태(<code>cypher.state</code>)에는 접속 정보의 번호와 이름, 보던 곳만 들어갑니다.</p>
+<p>DB 클라이언트의 접속 정보는 <code>%APPDATA%\cypher\db\connections.json</code>에 있습니다: 주소·계정·드라이버 버전·시간대와 암호화한 비밀번호(<a href="#db">19절</a>). 열린 DB 항목의 상태(<code>cypher.state</code>)에는 접속 정보의 번호와 SQL 탭의 글만 들어갑니다.</p>
 <p>Cypher는 사용자의 설정 파일을 수정하거나 덮어쓰지 않고(없을 때만 기본 파일을 만듦), 통계·오류 보고 같은 통신을 하지 않습니다. 업데이트 확인도 버튼을 눌렀을 때만 합니다.</p>
 
-<h2 id="limits">20. 막지 못하는 것</h2>
+<h2 id="limits">21. 막지 못하는 것</h2>
 <p>울타리는 <b>Cypher 도구</b>에 세운 것입니다. 그 바깥은 Cypher가 막을 수 없습니다.</p>
 <ul>
   <li><b>파일 직접 접근</b>: Claude Code는 자기 권한 설정 안에서 이 컴퓨터의 파일을 읽고 씁니다. 다른 워크스페이스의 메모가 저장된 파일도 파일로는 읽을 수 있습니다. 이것은 Claude Code의 권한 설정으로 다룹니다.</li>
@@ -711,7 +730,7 @@
   <li><b>업데이트의 믿음</b>: 체크섬은 GitHub가 알려 주는 값입니다. 패키지가 업로드된 뒤에 바뀌지 않았다는 것과 이 저장소의 릴리스에서 받았다는 것은 확인하지만, 릴리스를 게시하는 계정 자체가 탈취된 경우까지 막지는 못합니다(업데이트는 실행 파일의 서명을 따로 확인하지 않습니다).</li>
 </ul>
 
-<h2 id="files">21. 코드 위치</h2>
+<h2 id="files">22. 코드 위치</h2>
 <table>
   <tr><th>하는 일</th><th>파일</th></tr>
   <tr><td>항목·워크스페이스·분할·북마크, 범위 판정(<code>canControl</code>), 도구 요청에 답하기(<code>mcpAction</code>), 프로필 번호(<code>profileOf</code>), 만든 파일 추가(<code>onCreatedFile</code>), 수정한 파일 새로 읽기(<code>onEditedFile</code>), 세션 상태(<code>onStatus</code>·<code>onHook</code>·<code>onTool</code>), 복원(<code>restore</code>·<code>wake</code>), 다시 맞추기(<code>realign</code>)</td><td><code>ui/main.js</code></td></tr>
@@ -740,6 +759,7 @@
   <tr><td>전달 프로그램과 끼움 프로그램</td><td><code>crates/cypher-bridge/src/main.rs</code></td></tr>
   <tr><td>ConPTY 세션(띄우기·입출력·흐름 제어·종료), 띄울 프로그램 찾기(실행 파일·배치 파일·PowerShell 스크립트, 없으면 PowerShell의 별칭·함수)</td><td><code>crates/cypher-pty/src/lib.rs</code></td></tr>
   <tr><td>설정 파일, 프로필과 실행 명령 읽기, 링크 인식, <code>.http</code> 형식, 텍스트 파일 인코딩, 창 자석 위치 계산</td><td><code>crates/cypher-core/src/config.rs</code>, <code>profile.rs</code>, <code>links.rs</code>, <code>http.rs</code>, <code>textfile.rs</code>, <code>magnet.rs</code></td></tr>
+  <tr><td>DB 클라이언트: 화면, 중계 프로그램 띄우기·접속·실행, 접속 정보 금고, SQL 나누기·포맷, JDBC 중계 프로그램</td><td><code>ui/db.js</code>, <code>crates/cypher-app/src/db.rs</code>, <code>db_vault.rs</code>, <code>crates/cypher-core/src/sql.rs</code>, <code>dbhost/</code></td></tr>
 </table>
 <p>쓰는 법은 <a href="manual.html">사용 설명서</a>에, 단축키와 도구별 설명·설정 항목은 저장소의 <code>README.md</code>에 있습니다.</p>
 </main>
