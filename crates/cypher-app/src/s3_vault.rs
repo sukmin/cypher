@@ -897,7 +897,7 @@ pub fn preview_at(path: &Path, list: &[PlainConn]) -> Result<Vec<ConnPreview>, S
         .collect())
 }
 
-/// 미리 확인만 한다(가져오기 전에 S3·SSH를 모두 확인해, 한쪽만 들어가는 일이 없게).
+/// 미리 확인만 한다(가져오기 전에 줄을 모두 확인해, 일부만 들어가는 일이 없게).
 pub fn validate(list: &[PlainConn]) -> Result<(), String> {
     checked(list).map(drop)
 }
@@ -1150,7 +1150,8 @@ mod tests {
         let old: ConnInput = serde_json::from_str(r#"{"name":"x","endpoint":"http://h","start":"s3://b/","access":"a","secret":"b"}"#).unwrap();
         save_at(&path, &old).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(r#""version": 2"#) && !text.contains("zz"));
+        // (암호문은 무작위 Base64라 "zz"만 찾으면 우연히 걸린다: 지역 칸을 본다.)
+        assert!(text.contains(r#""version": 2"#) && !text.contains(r#""region": "zz""#));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

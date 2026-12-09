@@ -21,7 +21,7 @@ import { initRun, createRun } from './run.js';
 import { initTable, createTable } from './table.js';
 import { setPty, windowsPty, matchWidths } from './widths.js';
 import { initSsh, showSsh, cleanSpec, specLabel, saveHost, savedHosts, isSaved } from './ssh.js';
-import { initConns, exportConnections, importConnections } from './conns.js';
+import { initConns, showConnections } from './conns.js';
 import { initTimer, showTimers, nextTimer, addTimer, removeTimer, timers } from './timer.js';
 import { initCode, createCode } from './code.js';
 import { initMemory, createMemory } from './memory.js';
@@ -272,7 +272,7 @@ async function init() {
   initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude });
   initMemory({ invoke, make, setStatus, showMenu, openDoc: openAsDoc });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
-  // 접속 정보(S3·SSH) 내보내기·가져오기. SSH 접속 창과 S3 화면이 함께 쓴다.
+  // 접속 정보(S3·SSH·DB) 보기·내보내기·가져오기. 설정 → "접속 정보…"와 S3 화면, SSH 접속 창, DB 화면이 함께 쓴다.
   initConns({ invoke, make, openPopup, setStatus });
   // SSH 접속 창에서 고르거나 적은 곳으로 세션을 연다.
   initSsh({ invoke, make, openPopup, setStatus, connect: (spec, opts) => newSession(SSH, { ...opts, ssh: spec }) });
@@ -455,6 +455,7 @@ function runMenu(id) {
     look: showLook,
     home: askHomePage,
     'claude-command': askClaudeCommand,
+    connections: showConnections,
     settings: () => {
       invoke('open_config').catch((err) => setStatus(String(err)));
       setStatus('설정 파일은 저장한 뒤 Cypher를 다시 시작하면 적용됩니다.');
@@ -3983,8 +3984,7 @@ function paletteEntries() {
       : []),
     command('프롬프트 편집기로 가기', focusComposer, '명령 · Ctrl+Shift+E'),
     ...(visible.length > 1 && active ? [command('분할 해제', () => showOnly(active))] : []),
-    command('접속 정보 내보내기…', () => exportConnections(), '명령 · S3·SSH'),
-    command('접속 정보 가져오기…', () => importConnections(), '명령 · S3·SSH'),
+    command('접속 정보: 보기·내보내기·가져오기…', showConnections, '설정 · S3·SSH·DB'),
     command('모양: 테마·글꼴·글자 크기', showLook, '설정'),
     command(`드래그로 선택한 텍스트 바로 복사 ${copyOnSelect ? '끄기' : '켜기'}`, () => setCopyOnSelect(!copyOnSelect), `설정 · 지금: ${copyOnSelect ? '켬' : '끔'}`),
     ...(active?.ssh ? [

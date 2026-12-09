@@ -5,7 +5,7 @@
 // - 접속 정보(저장소 주소, 접근 키, 비밀 키)는 앱이 암호화해 저장한다. 키는 저장할 때 한 번 넘길 뿐, 화면으로 돌아오지 않는다.
 //   지역과 들어갈 버킷은 선택 칸이다: 지역을 비우면 앱이 주소를 보고 정하고, 버킷을 비우면 접속했을 때 버킷 목록을 연다.
 //   [접속 테스트]는 적은 그대로(저장하지 않고) 한 번 물어보고, [설정 JSON 고치기]는 저장해 둔 파일을 글로 고친다(키는 암호화한 덩어리로만 보인다).
-//   [가져오기]·[내보내기]는 SSH 서버와 함께 다른 PC로 옮긴다(conns.js: 암호화된 파일과 암호화 토큰 두 가지가 함께 있어야 열린다).
+//   [가져오기]·[내보내기]는 S3 접속 정보를 다른 PC로 옮긴다(conns.js: 암호화된 파일이나 텍스트와 암호화 토큰 두 가지가 함께 있어야 열린다).
 // - 접속은 사용자가 [접속]을 눌렀을 때만 한다. Cypher를 다시 켜면 항목은 "접속 안 함" 상태로 되살아나고 아무 요청도 보내지 않는다.
 // - 목록은 그 층만, 한 쪽(500개)씩 읽는다. 다음 쪽은 끝까지 내렸을 때나 [더 불러오기]를 눌렀을 때만 읽고,
 //   한 번 읽은 폴더는 기억해 두어 뒤로·앞으로·위로 갈 때 다시 읽지 않는다(새로 읽으려면 새로 고침, F5).
@@ -663,7 +663,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         // 고르는 화면은 저장해 둔 접속 정보를 다시 읽어 보여 준다(다른 S3 항목에서 더하거나 지운 것이 보이게. 이 PC의 파일만 읽는다).
         button('다른 접속 정보…', '', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
         button('설정 JSON 편집…', '', () => editVault()),
-        button('내보내기…', 'S3·SSH 접속 정보를 암호화된 파일로 내보내기', () => exportConnections()),
+        button('내보내기…', 'S3 접속 정보를 암호화해 내보내기(파일이나 텍스트)', () => exportConnections('s3')),
       );
       box.append(others, make('div', 'empty-hint s3-quiet', '[접속]을 누를 때만 저장소에 연결합니다.'));
     } else {
@@ -704,15 +704,15 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       })), button('설정 JSON 편집…', '', () => editVault()));
       const io = make('div', 'empty-actions');
       io.append(
-        button('가져오기…', '암호화된 파일과 토큰으로 S3·SSH 접속 정보 가져오기', () => importConnections()),
-        button('내보내기…', 'S3·SSH 접속 정보를 암호화된 파일로 내보내기', () => exportConnections()),
+        button('가져오기…', '암호화된 파일(또는 텍스트)과 토큰으로 S3 접속 정보 가져오기', () => importConnections('s3')),
+        button('내보내기…', 'S3 접속 정보를 암호화해 내보내기(파일이나 텍스트)', () => exportConnections('s3')),
       );
       box.append(row, io);
     }
     $gate.replaceChildren(box);
   }
 
-  const offImported = onConnsImported(() => { if (!disposed) loadKnown(); });
+  const offImported = onConnsImported((kind) => { if (kind === 's3' && !disposed) loadKnown(); });
 
   /** 설정 JSON 고치기 창을 띄운다. 저장하면 접속 정보 목록을 다시 읽는다(접속해 있으면 그 접속은 그대로 쓴다). */
   const editVault = () => showVaultEditor(() => { gateProblem = ''; loadKnown(); });
@@ -796,7 +796,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       { label: '접속 끊기', action: () => disconnect() },
       { label: '이 주소 복사', action: () => copyText(addressOf(at)) },
       { label: '설정 JSON 편집…', action: () => editVault() },
-      { label: '접속 정보 내보내기…', action: () => exportConnections() },
+      { label: '접속 정보 내보내기…', action: () => exportConnections('s3') },
     ]);
   }
 

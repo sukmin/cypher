@@ -247,6 +247,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&item("home", "브라우저 시작 페이지…")?)
         .item(&item("claude-command", "Claude 실행 명령…")?)
         .item(&item("copy-select", "드래그로 선택한 텍스트 바로 복사 켜기/끄기")?)
+        .item(&item("connections", "접속 정보: S3·SSH·DB…")?)
         .item(&item("settings", "Cypher 설정 파일 열기")?)
         .separator()
         .item(&item("claude-settings", "Claude 공통 설정 열기 (settings.json)")?)

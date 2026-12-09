@@ -9,6 +9,8 @@
 // - DB와 말하는 일, 문장을 나누고 위험한 문장을 가리는 일, 비밀번호를 보관하는 일은 모두 앱(db.rs)이 한다.
 //   화면에는 비밀번호가 돌아오지 않는다.
 
+import { exportConnections, importConnections, onConnsImported } from './conns.js';
+
 let api = null; // { invoke, listen, make, openPopup, ask, setStatus, showMenu }
 /** 실행 환경을 받는 중이면 그 진행을 받을 함수(받는 화면 하나만 그린다). */
 let installSink = null;
@@ -614,7 +616,12 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       box.append(list);
       const row = make('div', 'empty-actions');
       row.append(button('+ 접속 정보 추가…', '', () => showDbConnForm(null, afterForm)));
-      box.append(row);
+      // 접속 정보를 다른 PC로 옮긴다(conns.js): 암호화된 파일(또는 텍스트)과 암호화 토큰. S3·SSH와는 따로 옮긴다.
+      const io = make('div', 'empty-actions');
+      const send = button('내보내기…', 'DB 접속 정보를 암호화해 내보내기(파일이나 텍스트)', () => exportConnections('db'));
+      send.disabled = !known.length;
+      io.append(button('가져오기…', '암호화된 파일(또는 텍스트)과 토큰으로 DB 접속 정보 가져오기', () => importConnections('db')), send);
+      box.append(row, io);
     }
     $gate.replaceChildren(box);
   }
@@ -1552,6 +1559,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
 
   const reloadAfterInstall = () => { if (!disposed && !connected()) loadKnown(); };
   installWatchers.add(reloadAfterInstall);
+  // DB 접속 정보를 가져왔으면(이 화면이나 설정 → 접속 정보에서) 목록을 다시 읽는다. 접속해 있는 것은 그대로 쓴다.
+  const offImported = onConnsImported((kind) => { if (kind === 'db' && !disposed) loadKnown(); });
 
   drawBar();
   drawGate();
@@ -1580,6 +1589,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     dispose() {
       disposed = true;
       installWatchers.delete(reloadAfterInstall);
+      offImported();
       clearTimeout(saveTimer);
       if (handle != null) {
         const own = handle;

@@ -481,6 +481,259 @@ pub fn draft_at(path: &Path, input: &ConnInput) -> Result<Opened, String> {
     Ok(Opened { info: ConnInfo::from(&stored), password })
 }
 
+// ───────────────────────── 내보내기·가져오기 ─────────────────────────
+// 다른 PC로 옮기려고 접속 정보를 내보내고 가져온다(`conn_io.rs`). 여기서는 비밀번호를 풀어 꺼내고(내보내기) 받은 비밀번호를
+// 이 PC의 Windows 계정으로 다시 암호화해 저장한다(가져오기). 꺼낸 비밀번호는 디스크에 그대로 쓰지 않는다.
+
+/// 내보내는 DB 접속 정보 하나(비밀번호는 원문. 내보낼 때 암호화 토큰으로 통째로 암호화한다: conn_io.rs).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainDb {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sid: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub database: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    pub user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub driver: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub props: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub time_zone: String,
+}
+
+fn is_zero(port: &u16) -> bool {
+    *port == 0
+}
+
+fn is_false(on: &bool) -> bool {
+    !*on
+}
+
+impl Drop for PlainDb {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
+}
+
+/// 화면과 기록에 적는 이름: 붙인 이름, 없으면 `계정@주소`.
+fn label_of(stored: &Stored) -> String {
+    if !stored.name.is_empty() {
+        stored.name.clone()
+    } else if stored.host.is_empty() {
+        stored.user.clone()
+    } else {
+        format!("{}@{}", stored.user, stored.host)
+    }
+}
+
+/// 어디에 누구로 접속하는지(화면의 표기와 같다): 직접 적은 접속 주소, 아니면 `계정@주소:포트/서비스`.
+fn place_of(stored: &Stored) -> String {
+    if !stored.url.is_empty() {
+        return stored.url.clone();
+    }
+    let oracle = stored.kind == ORACLE;
+    let port = match stored.port {
+        0 if oracle => 1521,
+        0 => 3306,
+        port => port,
+    };
+    if oracle {
+        format!("{}@{}:{port}{}{}", stored.user, stored.host, if stored.sid { ':' } else { '/' }, stored.service)
+    } else if stored.database.is_empty() {
+        format!("{}@{}:{port}", stored.user, stored.host)
+    } else {
+        format!("{}@{}:{port}/{}", stored.user, stored.host, stored.database)
+    }
+}
+
+/// 저장한 접속 정보를 모두 내보낼 모양으로 꺼낸다(비밀번호는 풀어서). 풀 수 없는 비밀번호는 빼고, 그 접속 정보의 이름을 함께 돌려준다.
+pub fn export_at(path: &Path) -> Result<(Vec<PlainDb>, Vec<String>), String> {
+    let connections = {
+        let _guard = guard();
+        load(path)?.unwrap_or_default().connections
+    };
+    let mut out = Vec::with_capacity(connections.len());
+    let mut missing = Vec::new();
+    for stored in connections {
+        let password = if stored.password.trim().is_empty() {
+            String::new()
+        } else {
+            match open(&stored.id, &stored.password) {
+                Ok(password) => password.to_string(),
+                Err(_) => {
+                    missing.push(label_of(&stored));
+                    String::new()
+                }
+            }
+        };
+        out.push(PlainDb {
+            name: stored.name.clone(),
+            kind: stored.kind.clone(),
+            host: stored.host.clone(),
+            port: stored.port,
+            service: stored.service.clone(),
+            sid: stored.sid,
+            database: stored.database.clone(),
+            url: stored.url.clone(),
+            user: stored.user.clone(),
+            password,
+            driver: stored.driver.clone(),
+            read_only: stored.read_only,
+            props: stored.props.clone(),
+            time_zone: stored.time_zone.clone(),
+        });
+    }
+    Ok((out, missing))
+}
+
+/// 가져올 접속 정보 하나를 미리 본 것.
+#[derive(Debug, Serialize)]
+pub struct DbPreview {
+    pub name: String,
+    pub kind: String,
+    /// 어디에 누구로 접속하는지(`계정@주소:포트/서비스`나 직접 적은 접속 주소).
+    pub place: String,
+    pub password: bool,
+    pub read_only: bool,
+    /// 드라이버에 넘길 추가 속성이 있는지.
+    pub props: bool,
+    /// 같은 것(이름·서버·계정)이 이미 있어 그 줄을 고치게 되는지.
+    pub replaces: bool,
+    /// 고치면 그 줄의 읽기 전용이 풀리는지(지금은 읽기 전용인데 가져올 것은 아니다).
+    pub loosens: bool,
+    /// 고치면 저장해 둔 비밀번호가 지워지는지(가져올 것에 비밀번호가 없고 추가 속성이 달라졌다).
+    pub drops_password: bool,
+}
+
+/// 가져올 것을 다듬는다(화면에서 저장할 때와 같은 검사. 잘못된 줄이 있으면 몇 번째인지 알린다). 번호와 비밀번호는 비어 있다.
+fn checked(list: &[PlainDb]) -> Result<Vec<Stored>, String> {
+    let mut out = Vec::with_capacity(list.len());
+    for (index, plain) in list.iter().enumerate() {
+        let input = ConnInput {
+            id: None,
+            name: plain.name.clone(),
+            kind: plain.kind.clone(),
+            host: plain.host.clone(),
+            port: plain.port,
+            service: plain.service.clone(),
+            sid: plain.sid,
+            database: plain.database.clone(),
+            url: plain.url.clone(),
+            user: plain.user.clone(),
+            password: plain.password.clone(),
+            forget_password: false,
+            driver: plain.driver.clone(),
+            read_only: plain.read_only,
+            props: plain.props.clone(),
+            time_zone: plain.time_zone.clone(),
+        };
+        out.push(check(&input).map_err(|why| format!("DB {}번째 접속 정보: {why}", index + 1))?);
+    }
+    Ok(out)
+}
+
+/// 가져올 때 같은 것으로 보는 사이: 이름과 접속하는 곳(서버·계정·데이터베이스)이 같다.
+/// 같은 서버에 이름만 달리해 둔 것(읽기 전용과 보통 등)은 서로 다른 접속 정보다.
+fn same_entry(a: &Stored, b: &Stored) -> bool {
+    a.name == b.name
+        && a.kind == b.kind
+        && a.host.eq_ignore_ascii_case(&b.host)
+        && a.port == b.port
+        && a.service == b.service
+        && a.sid == b.sid
+        && a.database == b.database
+        && a.url == b.url
+        && a.user == b.user
+}
+
+pub fn preview_at(path: &Path, list: &[PlainDb]) -> Result<Vec<DbPreview>, String> {
+    let rows = checked(list)?;
+    let existing = {
+        let _guard = guard();
+        load(path)?.unwrap_or_default().connections
+    };
+    Ok(rows
+        .iter()
+        .zip(list)
+        .map(|(row, plain)| {
+            // `import_at`이 고칠 줄과 같은 줄을 본다(같은 것이 여럿이면 앞의 것).
+            let old = existing.iter().find(|old| same_entry(old, row));
+            DbPreview {
+                name: label_of(row),
+                kind: row.kind.clone(),
+                place: place_of(row),
+                password: !plain.password.is_empty(),
+                read_only: row.read_only,
+                props: !row.props.is_empty(),
+                replaces: old.is_some(),
+                loosens: old.is_some_and(|old| old.read_only && !row.read_only),
+                drops_password: old.is_some_and(|old| !old.password.trim().is_empty() && plain.password.is_empty() && !same_account(old, row)),
+            }
+        })
+        .collect())
+}
+
+/// 미리 확인만 한다.
+pub fn validate(list: &[PlainDb]) -> Result<(), String> {
+    checked(list).map(drop)
+}
+
+/// 가져온다: 같은 것이 있으면 그 줄을 고치고, 없으면 더한다. (더한 수, 고친 수)를 돌려준다.
+/// 고칠 때 파일에 비밀번호가 없으면 저장해 둔 것을 둔다(추가 속성까지 그대로일 때만: `same_account`).
+pub fn import_at(path: &Path, list: &[PlainDb]) -> Result<(usize, usize), String> {
+    let rows = checked(list)?;
+    let _guard = guard();
+    let mut vault = load(path)?.unwrap_or_default();
+    let (mut added, mut replaced) = (0, 0);
+    for (mut row, plain) in rows.into_iter().zip(list) {
+        match vault.connections.iter().position(|old| same_entry(old, &row)) {
+            Some(at) => {
+                let old = &vault.connections[at];
+                row.id = old.id.clone();
+                row.password = if !plain.password.is_empty() {
+                    seal(&row.id, &plain.password)?
+                } else if same_account(old, &row) {
+                    old.password.clone()
+                } else {
+                    String::new()
+                };
+                vault.connections[at] = row;
+                replaced += 1;
+            }
+            None => {
+                if vault.connections.len() >= MAX_CONNECTIONS {
+                    return Err(format!("DB 접속 정보는 {MAX_CONNECTIONS}개까지 저장합니다. 지금 {}개가 있어 더 가져올 수 없습니다.", vault.connections.len()));
+                }
+                row.id = new_id()?;
+                if !plain.password.is_empty() {
+                    row.password = seal(&row.id, &plain.password)?;
+                }
+                vault.connections.push(row);
+                added += 1;
+            }
+        }
+    }
+    vault.version = VERSION;
+    store(path, &vault)?;
+    Ok((added, replaced))
+}
+
 // ───────────────────────── 명령 ─────────────────────────
 
 #[tauri::command]
@@ -704,6 +957,103 @@ mod tests {
         gone.id = Some(a.id);
         assert!(save_at(&path, &gone).is_err());
         done(&path);
+    }
+
+    #[test]
+    fn 내보낸_것을_가져오면_같은_것은_고치고_없는_것은_더한다() {
+        let from = temp("export");
+        save_at(&from, &oracle("tiger")).unwrap();
+        let mut mysql = oracle("");
+        mysql.name = "주문".into();
+        mysql.kind = "mysql".into();
+        mysql.service = String::new();
+        mysql.port = 0;
+        mysql.database = "shop".into();
+        mysql.read_only = true;
+        mysql.props = "sslMode=DISABLED".into();
+        mysql.time_zone = "UTC".into();
+        save_at(&from, &mysql).unwrap();
+        let (list, missing) = export_at(&from).unwrap();
+        assert!(missing.is_empty());
+        assert_eq!(list.len(), 2);
+        // save_at은 새 것을 앞에 넣는다: 주문(MySQL), 개발(Oracle) 순서.
+        assert_eq!((list[0].name.as_str(), list[0].password.as_str(), list[0].time_zone.as_str()), ("주문", "", "UTC"));
+        assert_eq!((list[1].name.as_str(), list[1].password.as_str(), list[1].time_zone.as_str()), ("개발", "tiger", ""));
+
+        let to = temp("import");
+        let seen = preview_at(&to, &list).unwrap();
+        assert_eq!(seen[0].place, "scott@db.example.com:3306/shop");
+        assert_eq!(seen[1].place, "scott@db.example.com:1521/ORCL");
+        assert!(!seen[0].password && seen[0].read_only && seen[0].props && !seen[0].replaces);
+        assert!(seen[1].password && !seen[1].replaces);
+        assert_eq!(import_at(&to, &list).unwrap(), (2, 0));
+        let listed = list_at(&to).unwrap();
+        assert_eq!(listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["주문", "개발"]);
+        assert!(listed[0].read_only && listed[0].props == "sslMode=DISABLED" && listed[0].time_zone == "UTC" && !listed[0].has_password);
+        assert_eq!(listed[1].time_zone, DEFAULT_ZONE);
+        assert_eq!(open_at(&to, &listed[1].id).unwrap().password.as_deref().map(String::as_str), Some("tiger"));
+        assert!(!std::fs::read_to_string(&to).unwrap().contains("tiger"));
+
+        // 다시 가져오면 고친다(늘지 않고 번호도 그대로). 파일에 비밀번호가 없는 줄은 저장해 둔 것을 둔다.
+        let mut again = list.clone();
+        again[1].password = String::new();
+        again[1].read_only = true;
+        assert!(preview_at(&to, &again).unwrap().iter().all(|p| p.replaces));
+        assert_eq!(import_at(&to, &again).unwrap(), (0, 2));
+        let after = list_at(&to).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[1].id, listed[1].id);
+        assert!(after[1].read_only);
+        assert_eq!(open_at(&to, &after[1].id).unwrap().password.as_deref().map(String::as_str), Some("tiger"));
+        // 덮어쓰면 읽기 전용이 풀리는 줄은 미리 보기가 알린다.
+        let mut loose = again.clone();
+        loose[1].read_only = false;
+        let seen = preview_at(&to, &loose).unwrap();
+        assert!(seen[1].loosens && !seen[1].drops_password && !seen[0].loosens);
+        // 추가 속성이 달라졌으면 저장해 둔 비밀번호를 버린다(그 속성으로 다른 곳에 나갈 수 있다). 미리 보기도 알린다.
+        again[1].props = "oracle.net.x=1".into();
+        let seen = preview_at(&to, &again).unwrap();
+        assert!(seen[1].drops_password && !seen[1].loosens && !seen[0].drops_password);
+        assert_eq!(import_at(&to, &again).unwrap(), (0, 2));
+        assert!(!list_at(&to).unwrap()[1].has_password);
+        // 이름이 다르면 다른 접속 정보다.
+        again[1].name = "운영".into();
+        assert_eq!(import_at(&to, &again).unwrap(), (1, 1));
+        assert_eq!(list_at(&to).unwrap().len(), 3);
+        done(&from);
+        done(&to);
+    }
+
+    #[test]
+    fn 가져올_것도_저장할_때와_같이_검사하고_하나라도_틀리면_넣지_않는다() {
+        let from = temp("bad-export");
+        save_at(&from, &oracle("tiger")).unwrap();
+        let (good, _) = export_at(&from).unwrap();
+        let to = temp("bad-import");
+        for change in [
+            |c: &mut PlainDb| c.kind = "postgres".into(),
+            |c: &mut PlainDb| c.user = String::new(),
+            |c: &mut PlainDb| c.url = "jdbc:oracle:thin:scott/tiger@//h:1521/ORCL".into(),
+            |c: &mut PlainDb| c.props = "password=x".into(),
+            |c: &mut PlainDb| c.password = "a\nb".into(),
+            |c: &mut PlainDb| c.time_zone = "x'; drop".into(),
+        ] {
+            let mut list = vec![good[0].clone(), good[0].clone()];
+            change(&mut list[1]);
+            assert!(preview_at(&to, &list).unwrap_err().starts_with("DB 2번째 접속 정보: "));
+            assert!(validate(&list).is_err());
+            assert!(import_at(&to, &list).is_err());
+            assert!(!to.exists(), "하나라도 틀리면 아무것도 저장하지 않는다");
+        }
+        // MySQL 주소에 앱이 꺼 두는 속성을 적은 것도 받지 않는다.
+        let mut mysql = good[0].clone();
+        mysql.kind = "mysql".into();
+        mysql.url = "jdbc:mysql://h:3306/db?allowLoadLocalInfile=true".into();
+        assert!(import_at(&to, &[mysql]).is_err());
+        // 모르는 칸이 있으면 읽지 않는다.
+        assert!(serde_json::from_str::<PlainDb>(r#"{"kind":"mysql","user":"u","host":"h","extra":1}"#).is_err());
+        done(&from);
+        done(&to);
     }
 
     #[test]

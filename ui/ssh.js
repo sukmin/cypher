@@ -26,8 +26,8 @@ let loaded = null; // 처음 읽기(옮겨 오기 포함)를 기다리는 약속
 export function initSsh(given) {
   api = given;
   loaded = refreshHosts();
-  // 다른 곳(S3 화면)에서 접속 정보를 가져왔으면 목록을 다시 읽는다.
-  onConnsImported(() => { loaded = refreshHosts(); });
+  // SSH 서버를 가져왔으면(이 창이나 설정 → 접속 정보에서) 목록을 다시 읽는다.
+  onConnsImported((kind) => { if (kind === 'ssh') loaded = refreshHosts(); });
 }
 
 /** 저장한 서버 목록을 앱에서 다시 읽는다. 앱의 파일이 아직 없고 예전 목록이 있으면 옮겨 온다. */
@@ -274,14 +274,20 @@ export async function showSsh(opts = {}, fill = null) {
       null,
     ));
 
-  // 가져오기·내보내기: S3 접속 정보와 함께 암호화된 파일 하나와 암호화 토큰으로 옮긴다(conns.js).
+  // 가져오기·내보내기: 저장한 SSH 서버를 암호화된 파일(또는 텍스트)과 암호화 토큰으로 옮긴다(conns.js. S3·DB 접속 정보는 따로 옮긴다).
   const io = make('div', 'ssh-buttons ssh-io');
   const importButton = make('button', '', '가져오기…');
-  importButton.title = '암호화된 파일과 토큰으로 S3·SSH 접속 정보 가져오기';
-  importButton.onclick = async () => { close(); await importConnections(); await loaded; showSsh(opts); };
+  importButton.title = '암호화된 파일(또는 텍스트)과 토큰으로 SSH 서버 가져오기';
+  importButton.onclick = async () => {
+    close();
+    // 가져오기 창이 닫히기 전에 다른 창이 그 자리를 차지했으면(null) 이 창을 다시 열지 않는다.
+    if (await importConnections('ssh') === null) return;
+    await loaded;
+    showSsh(opts);
+  };
   const exportButton = make('button', '', '내보내기…');
-  exportButton.title = 'S3·SSH 접속 정보를 암호화된 파일로 내보내기';
-  exportButton.onclick = () => { close(); exportConnections(); };
+  exportButton.title = '저장한 SSH 서버를 암호화해 내보내기(파일이나 텍스트)';
+  exportButton.onclick = () => { close(); exportConnections('ssh'); };
   io.append(importButton, exportButton);
 
   const close = openPopup(`SSH 접속${opts.group ? ` — 워크스페이스 "${opts.group}"` : ''}`, [

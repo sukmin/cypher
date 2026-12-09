@@ -463,7 +463,7 @@ pub fn preview_at(path: &Path, list: &[PlainHost]) -> Result<Vec<HostPreview>, S
         .collect())
 }
 
-/// 미리 확인만 한다(가져오기 전에 S3·SSH를 모두 확인해, 한쪽만 들어가는 일이 없게).
+/// 미리 확인만 한다(가져오기 전에 줄을 모두 확인해, 일부만 들어가는 일이 없게).
 pub fn validate(list: &[PlainHost]) -> Result<(), String> {
     checked(list).map(drop)
 }
