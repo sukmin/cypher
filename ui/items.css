@@ -1466,6 +1466,8 @@ button.mem-tile:hover { border-color: var(--accent); }
 .db-txn { flex: none; font-size: 12px; color: var(--dim); }
 .db-txn:empty { display: none; }
 .db-txn.dirty { padding: 2px 9px; font-weight: bold; color: #fff; background: var(--db-dirty); border-radius: 10px; }
+.db-idle { flex: none; font-size: 12px; color: var(--busy); }
+.db-idle:empty { display: none; }
 .db-server { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--dim); }
 .db-gate[hidden], .db-main[hidden] { display: none; }
 .db-main { flex: 1; min-height: 0; display: flex; }

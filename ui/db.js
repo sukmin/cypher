@@ -1,11 +1,15 @@
 // DB 항목: Oracle·MySQL에 접속해 SQL을 돌리고 결과를 본다.
 //
 // - 왼쪽에 접근할 수 있는 스키마(Oracle)·데이터베이스(MySQL)와 그 테이블·뷰·열이 목록으로 보인다(펼칠 때만 읽는다).
+//   테이블을 두 번 누르면 조회 문장(SELECT * FROM …;)을 편집기에 넣기만 한다: 실행은 사용자가 한다.
 // - 가운데는 SQL 편집기(탭 여러 개), 아래는 결과 표와 메시지다. Ctrl+Enter는 커서가 놓인 문장(고른 부분이 있으면 그것),
-//   F5·Ctrl+Shift+Enter는 전체를 돌린다. Alt+Shift+F는 SQL을 보기 좋게 다시 쓴다(포맷).
+//   F5·Ctrl+Shift+Enter는 전체를 돌린다. Alt+Shift+F는 SQL을 보기 좋게 다시 쓴다(포맷: 줄을 나누고 예약어·함수를 대문자로).
 // - 자동 커밋은 꺼져 있다. 커밋하지 않은 변경이 있으면 창 전체의 색이 바뀌고, [커밋]·[롤백]을 누를 때까지 그대로다.
 //   그 상태로 접속을 끊거나 항목·앱을 닫으려 하면 먼저 묻는다(닫으면 되돌린다).
 // - 스스로 접속하지 않는다: [접속]을 누를 때만 DB에 붙는다. 다시 켠 뒤에도 적어 둔 SQL만 되살린다.
+// - 접속은 항목 하나에 하나다(풀이 아니다). [접속 끊기]·[다시 접속]으로 사용자가 끊고, 한동안 쓰지 않으면 앱이 끊는다
+//   (창을 보고만 있는 것은 쓰는 것이 아니다. 이 항목에서 글쇠·마우스를 쓰면 시간을 다시 센다).
+//   커밋하지 않은 변경이 있으면 끊지 않는다(버튼으로도, 앱 스스로도): 커밋할지 롤백할지는 사용자가 먼저 정한다.
 // - DB와 말하는 일, 문장을 나누고 위험한 문장을 가리는 일, 비밀번호를 보관하는 일은 모두 앱(db.rs)이 한다.
 //   화면에는 비밀번호가 돌아오지 않는다.
 
@@ -18,9 +22,15 @@ let installing = false;
 /** 실행 환경 설치가 끝나면(되든 안 되든) 다시 읽을 DB 항목들. */
 const installWatchers = new Set();
 
+/** 접속 번호 → "앱이 그 접속을 끊었다"를 받을 함수(그 접속을 쥔 DB 항목). */
+const closedSinks = new Map();
+
 export function initDb(given) {
   api = given;
   api.listen?.('db-runtime-progress', ({ payload }) => installSink?.(payload));
+  api.listen?.('db-closed', ({ payload }) => closedSinks.get(payload.handle)?.(payload));
+  // 화면이 새로 떴을 때 앱에 남아 있는 접속에는 주인이 없다(화면을 다시 읽었다): 닫게 한다(하던 일은 되돌린다).
+  api.invoke('db_reset').catch(() => {});
 }
 
 /** 실행 환경을 받는 단계의 글. */
@@ -49,6 +59,8 @@ const MAX_HIGHLIGHT = 60000;   // 이보다 긴 SQL은 강조하지 않는다(�
 const MAX_LOG = 500;           // 메시지 줄 수
 const COPY_ROWS = 5000;        // 한 번에 복사하는 줄 수
 const SAVE_MS = 800;           // 친 글을 상태에 적기까지 기다리는 시간
+const IDLE_TICK_MS = 20000;    // 쓰고 있음을 앱에 알리고 끊기까지 남은 시간을 묻는 간격
+const IDLE_WARN_SECS = 300;    // 끊기까지 이만큼 남으면 도구 줄에 알린다
 
 const count = (n) => Number(n).toLocaleString('ko-KR');
 const escapeHtml = (text) => text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -416,9 +428,12 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   $runAll.classList.add('db-run');
   $commit.classList.add('db-commit');
   const $txn = make('span', 'db-txn', '');
+  const $idle = make('span', 'db-idle', '');
   const $server = make('span', 'db-server', '');
+  const $reconnect = button('다시 접속', '접속을 끊고 새로 접속', () => reconnect());
+  const $disconnect = button('접속 끊기', '접속을 끊음', () => disconnect());
   const bar = make('div', 'doc-bar db-bar');
-  bar.append($conn, $run, $runAll, $stop, $format, make('span', 'db-gap'), $commit, $rollback, $txn, $server);
+  bar.append($conn, $run, $runAll, $stop, $format, make('span', 'db-gap'), $commit, $rollback, $txn, $idle, $server, $reconnect, $disconnect);
 
   const $gate = make('div', 's3-gate db-gate');
   $gate.tabIndex = -1;
@@ -648,6 +663,10 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       session = made;
       conn = made.info;
       status = { dirty: false, autocommit: false, lost: false };
+      closedSinks.delete(goneHandle);
+      goneHandle = null;
+      closedSinks.set(handle, onClosed);
+      startIdle();
       words = await keywordsOf(made.info.kind);
       schemas = [];
       treeError = '';
@@ -673,15 +692,102 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     return true;
   }
 
-  /** 접속을 끊는다. 커밋하지 않은 변경이 있으면 먼저 묻는다. */
+  /** 커밋하지 않은 변경이 있으면 끊지 않는다: 커밋할지 롤백할지는 사용자가 먼저 정한다. */
+  function holdsChanges() {
+    if (!status.dirty) return false;
+    setStatus('커밋하지 않은 변경이 있습니다. 먼저 [커밋]하거나 [롤백]하세요.');
+    return true;
+  }
+
+  /** 접속을 끊는다. 커밋하지 않은 변경이 있으면 끊지 않는다. */
   async function disconnect(asked = false) {
     if (!connected()) return true;
-    if (!asked && !mayDrop('접속을 끊을까요?')) return false;
+    if (!asked && (holdsChanges() || !mayDrop('접속을 끊을까요?'))) return false;
     const own = handle;
     dropSession('');
     await invoke('db_disconnect', { handle: own }).catch(() => {});
     setStatus('DB 접속을 끊었습니다.');
     return true;
+  }
+
+  /** 접속을 끊고 같은 접속 정보로 새로 접속한다. 저장해 둔 비밀번호가 없으면 접속 화면에서 다시 묻는다. */
+  async function reconnect() {
+    if (!connected() || connecting) return false;
+    if (holdsChanges() || !mayDrop('접속을 끊고 다시 접속할까요?')) return false;
+    await disconnect(true);
+    if (disposed || connected() || !conn) return false;
+    if (!conn.has_password) {
+      setStatus('비밀번호를 입력하고 [접속]을 누르세요.');
+      $gate.querySelector('input')?.focus();
+      return false;
+    }
+    return connect(null);
+  }
+
+  /** 앱이 접속을 끊었다: 오래 쓰지 않았거나 이미 끊겨 있었다. */
+  function onClosed(closed) {
+    const idle = closed.why === 'idle';
+    const why = idle ? `${count(closed.minutes)}분 동안 쓰지 않아 접속을 끊었습니다.` : '접속이 끊겼습니다. 커밋하지 않은 변경은 서버가 되돌렸습니다. 다시 접속해 주세요.';
+    if (handle === closed.handle) {
+      dropSession(why);
+      setStatus(why);
+    } else if (idle && goneHandle === closed.handle && !connected() && !connecting) {
+      // 그 접속으로 보낸 요청의 오류("끊겼습니다")가 이 알림보다 먼저 와서 이미 접속 화면으로 돌아갔다: 까닭을 바로잡는다.
+      gateProblem = why;
+      drawGate();
+      setStatus(why);
+    }
+  }
+
+  // ── 쓰지 않는 접속 ──
+  // 끊는 것은 앱이 한다(화면이 멈춰도 끊긴다). 화면은 사용자가 이 항목을 쓰고 있음을 알리고, 끊기까지 남은 시간을 받아 보여 준다.
+  let idleTimer = 0;
+  let touched = false;   // 지난번에 알린 뒤로 사용자가 이 항목에서 글쇠·마우스를 썼다
+  let touchedAt = 0;     // 마지막으로 앱에 알린 때
+  let idleLeft = Infinity;
+  let goneHandle = null; // 마지막으로 끊긴 접속(뒤늦게 온 "앱이 끊었다"는 알림을 알아보려고)
+
+  function startIdle() {
+    stopIdle();
+    touched = false;
+    touchedAt = Date.now();
+    idleTimer = setInterval(idleTick, IDLE_TICK_MS);
+  }
+
+  function stopIdle() {
+    clearInterval(idleTimer);
+    idleTimer = 0;
+    idleLeft = Infinity;
+  }
+
+  async function idleTick() {
+    if (!connected()) return;
+    const own = handle;
+    const touch = touched;
+    touched = false;
+    if (touch) touchedAt = Date.now();
+    try {
+      const left = await invoke('db_idle', { handle: own, touch });
+      if (handle !== own) return;
+      // 커밋하지 않은 변경이 있으면 앱이 끊지 않는다(남은 시간이 없다).
+      idleLeft = left ?? Infinity;
+      drawIdle();
+    } catch (err) {
+      if (handle === own) applyLost(err);
+    }
+  }
+
+  /** 사용자가 이 항목을 쓰고 있다. 한동안 쉬다 돌아왔으면 바로 알린다(다음 알림을 기다리는 사이에 끊기지 않게). */
+  function active() {
+    if (!connected()) return;
+    touched = true;
+    if (Date.now() - touchedAt >= IDLE_TICK_MS) idleTick();
+  }
+
+  function drawIdle() {
+    const soon = connected() && !running && !status.dirty && idleLeft <= Math.min(IDLE_WARN_SECS, (session.idle_minutes * 60) / 2);
+    $idle.textContent = soon ? `${count(Math.max(1, Math.ceil(idleLeft / 60)))}분 뒤 접속 끊김` : '';
+    $idle.title = soon ? `${count(session.idle_minutes)}분 동안 쓰지 않으면 접속을 끊습니다. 이 항목을 쓰면 다시 셉니다.` : '';
   }
 
   /** 버려도 되는지 묻는다(실행 중이거나 커밋하지 않은 변경이 있을 때). */
@@ -694,6 +800,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   /** 접속이 없어진 화면으로 돌아간다(적어 둔 SQL은 남는다). */
   function dropSession(why) {
     syncTab();
+    goneHandle = handle;
+    stopIdle();
     handle = null;
     session = null;
     status = { dirty: false, autocommit: false, lost: false };
@@ -725,7 +833,14 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function drawBar() {
     const on = connected();
     $conn.textContent = conn ? `${title()} ▾` : '접속 정보 ▾';
-    for (const el of [$run, $runAll, $format, $commit, $rollback, $stop]) el.hidden = !on;
+    for (const el of [$run, $runAll, $format, $commit, $rollback, $stop, $reconnect, $disconnect]) el.hidden = !on;
+    // 커밋하지 않은 변경이 있으면 끊지 못한다.
+    const held = on && status.dirty;
+    $reconnect.disabled = connecting || held;
+    $disconnect.disabled = held;
+    $reconnect.title = held ? '커밋하거나 롤백한 뒤에 다시 접속할 수 있습니다' : '접속을 끊고 새로 접속';
+    $disconnect.title = held ? '커밋하거나 롤백한 뒤에 끊을 수 있습니다' : '접속을 끊음';
+    drawIdle();
     $run.disabled = running;
     $runAll.disabled = running;
     $stop.disabled = !running;
@@ -745,7 +860,9 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     if (connected()) {
       items.push(
         { caption: `${session.product} · 드라이버 ${session.driver} · 시간대 ${session.zone}` },
+        { caption: `${count(session.idle_minutes)}분 동안 쓰지 않으면 접속을 끊습니다(커밋하지 않은 변경이 있으면 끊지 않음)` },
         { label: '접속 끊기', action: () => disconnect() },
+        { label: '다시 접속', action: () => reconnect() },
         { label: '목록 새로 고침', action: () => loadSchemas() },
       );
     } else if (conn) {
@@ -889,7 +1006,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
         for (const object of list) {
           const row = line(2, object.open ? '▾' : '▸', object.kind === 'view' ? '◫' : '▦', object.name, '', object.comment ? `${object.name}\n${object.comment}` : object.name, 'db-object');
           row.onclick = () => { if (object.open) { object.open = false; drawTree(); } else openObject(schema, object); };
-          row.ondblclick = () => peek(schema, object);
+          row.ondblclick = () => putQuery(schema, object);
           row.oncontextmenu = (ev) => objectMenu(ev, schema, object);
           if (!object.open) continue;
           if (object.loading) note(3, '읽는 중…');
@@ -923,15 +1040,66 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     insertText(quoted.join(', '));
   }
 
-  function insertText(text) {
+  /**
+   * 편집기의 `start`~`end`를 `text`로 바꾼다. 되돌리기(Ctrl+Z)가 되게 편집 명령으로 넣는다.
+   * 이 항목이 가려져 초점을 받지 못하면(목록을 읽느라 기다리는 사이 사용자가 다른 항목으로 갔다) 편집 명령은 초점이 있는
+   * 다른 칸(터미널일 수도 있다)에 들어간다: 그때는 칸에 바로 적는다.
+   */
+  function typeInto(start, end, text) {
     $text.focus();
-    document.execCommand('insertText', false, text);
+    if (document.activeElement === $text) {
+      $text.setSelectionRange(start, end);
+      document.execCommand('insertText', false, text);
+    } else {
+      $text.setRangeText(text, start, end, 'end');
+      $text.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   }
 
-  /** 테이블의 앞부분을 본다: 편집기는 건드리지 않고 SELECT * 를 돌린다. */
-  async function peek(schema, object) {
-    const name = await qualified(schema, object).catch(() => null);
-    if (name) runSource(`SELECT * FROM ${name}`, 0, 0, 'all', current);
+  function insertText(text) {
+    typeInto($text.selectionStart, $text.selectionEnd, text);
+  }
+
+  /**
+   * 문장을 편집기의 끝에 새 문장으로 붙이고, 바로 조건을 이어 적거나 Ctrl+Enter로 돌릴 수 있게 그 문장의 끝(`;` 앞)에 커서를 둔다.
+   * 앞의 글이 끝나지 않았으면 새 문장이 거기에 이어져 한 문장으로 실행된다(`;`가 없는 조회, `/`가 있어야 끝나는 Oracle의
+   * 패키지, DELIMITER를 바꿔 둔 글): 사이에 무엇을 넣어야 따로 떨어지는지는 문장을 나누는 쪽(앱)에 묻는다.
+   */
+  async function putStatement(sql) {
+    for (let tries = 0; tries < 3; tries++) {
+      const whole = $text.value;
+      const body = whole.replace(/\s+$/, '');
+      const glue = body ? await invoke('db_joiner', { text: body, sql, kind: kindOf() }) : '';
+      // 기다리는 사이 글이 바뀌었으면 다시 본다.
+      if ($text.value !== whole) continue;
+      if (glue == null) {
+        setStatus('편집기의 글이 끝나지 않아(닫지 않은 주석이나 문자열) 문장을 넣지 않았습니다.');
+        return false;
+      }
+      typeInto(body.length, whole.length, glue + sql);
+      const at = $text.value.length - (sql.endsWith(';') ? 1 : 0);
+      $text.setSelectionRange(at, at);
+      $text.scrollTop = $text.scrollHeight;
+      $text.scrollLeft = 0;
+      syncScroll();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * 테이블을 조회하는 문장을 포맷해 편집기에 넣는다. 실행하지는 않는다: 조건을 적고 돌리는 것은 사용자가 한다
+   * (큰 테이블을 눌렀다고 바로 조회가 나가지 않게).
+   */
+  async function putQuery(schema, object, what = '*') {
+    const own = handle;
+    try {
+      const name = await qualified(schema, object);
+      const sql = await invoke('db_format', { text: `select ${what} from ${name};`, kind: kindOf() });
+      if (handle === own && connected()) await putStatement(sql);
+    } catch (err) {
+      setStatus(String(err));
+    }
   }
 
   function schemaMenu(ev, schema) {
@@ -951,20 +1119,20 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     ev.preventDefault();
     showMenu(ev, [
       { caption: object.comment ? `${object.name} — ${object.comment}` : object.name },
-      { label: `앞 ${count(PAGE)}줄 보기`, action: () => peek(schema, object) },
-      { label: '줄 수 세기', action: async () => runSource(`SELECT COUNT(*) FROM ${await qualified(schema, object)}`, 0, 0, 'all', current) },
+      { label: 'SELECT 문을 편집기에 넣기', action: () => putQuery(schema, object) },
+      { label: '열 이름을 적은 SELECT 문을 편집기에 넣기', action: () => insertSelect(schema, object) },
+      { label: 'COUNT 문을 편집기에 넣기', action: () => putQuery(schema, object, 'count(*)') },
       { label: '이름을 편집기에 넣기', action: async () => insertText(await qualified(schema, object)) },
-      { label: 'SELECT 문을 편집기에 넣기', action: () => insertSelect(schema, object) },
       { label: 'DDL 보기', action: () => showDdl(schema, object) },
       { label: '열 새로 고침', action: () => { object.columns = null; openObject(schema, object); } },
     ]);
   }
 
+  /** 열 이름을 모두 적은 조회 문장을 편집기에 넣는다(열을 골라 지우기 좋게). */
   async function insertSelect(schema, object) {
     if (!object.columns) await openObject(schema, object);
-    const name = await qualified(schema, object);
-    const columns = object.columns?.length ? await invoke('db_quote', { names: object.columns.map((column) => column.name), kind: kindOf() }) : ['*'];
-    insertText(`SELECT\n    ${columns.join(',\n    ')}\nFROM ${name}`);
+    const columns = object.columns?.length ? await invoke('db_quote', { names: object.columns.map((column) => column.name), kind: kindOf() }).catch(() => null) : null;
+    return putQuery(schema, object, columns ? columns.join(', ') : '*');
   }
 
   async function showDdl(schema, object) {
@@ -1176,6 +1344,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
 
   function setRunning(on) {
     running = on;
+    // 문장이 끝난 때부터 다시 센다(남은 시간은 다음 알림 때 새로 받는다).
+    idleLeft = Infinity;
     drawBar();
     onChange();
   }
@@ -1550,6 +1720,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   });
 
   $filter.addEventListener('input', () => { filter = $filter.value; drawTree(); });
+  for (const type of ['keydown', 'pointerdown', 'wheel']) root.addEventListener(type, active, { passive: true, capture: true });
   root.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && ev.ctrlKey && connected() && ev.target !== $text) {
       ev.preventDefault();
@@ -1591,8 +1762,11 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       installWatchers.delete(reloadAfterInstall);
       offImported();
       clearTimeout(saveTimer);
+      stopIdle();
+      closedSinks.delete(goneHandle);
       if (handle != null) {
         const own = handle;
+        closedSinks.delete(own);
         handle = null;
         invoke('db_cancel', { handle: own }).catch(() => {}).finally(() => invoke('db_disconnect', { handle: own }).catch(() => {}));
       }
@@ -1609,7 +1783,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     product: () => session?.product || '',
     run,
     // 아래는 시험과 다른 모듈이 쓰는 창구다.
-    connect, disconnect, cancel, format, addTab, showTab, loadSchemas, openSchema, openObject, peek, fetchMore, runSource,
+    connect, disconnect, reconnect, cancel, format, addTab, showTab, loadSchemas, openSchema, openObject, putQuery, insertSelect, fetchMore, runSource,
+    idleLeft: () => idleLeft,
     commit: () => finish('db_commit', '커밋했습니다.'),
     rollback: () => finish('db_rollback', '롤백했습니다.'),
     text: () => { syncTab(); return current.text; },

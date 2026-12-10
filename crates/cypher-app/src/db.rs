@@ -10,6 +10,10 @@
 //! - MySQL에서 조회만 한 뒤에는 조용히 롤백한다: 자동 커밋을 끈 접속은 조회만 해도 트랜잭션이 열려,
 //!   가만히 둔 창이 테이블의 메타데이터 잠금을 쥐고 다른 사람의 ALTER TABLE을 막는다.
 //! - 스스로 접속하지 않는다: 접속은 사용자가 화면에서 [접속]을 눌렀을 때만 한다.
+//! - 접속은 풀이 아니다: DB 항목 하나가 접속 하나를 쥔다. 열어 둔 채 잊어도 서버의 접속 자리와 잠금을 계속 쥐지 않게,
+//!   한동안(`IDLE_LIMIT`) 쓰지 않은 접속은 앱이 끊는다. 다만 커밋하지 않은 변경이 있는 접속은 끊지 않는다(사용자가
+//!   커밋할지 롤백할지 정해야 한다. 그 뒤부터 다시 센다). 끊긴 접속과 주인 없는 접속도 여기서 치우고,
+//!   접속이 하나도 없으면 중계 프로그램도 내린다.
 //! - 비밀번호는 `db_vault`가 암호화해 두고, 접속할 때 여기서 꺼내 중계 프로그램의 입력으로만 넘긴다(명령줄·환경 변수 아님).
 
 use crate::db_vault::{self as vault, ConnInfo, ConnInput, MYSQL, ORACLE};
@@ -21,9 +25,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, Once, TryLockError};
+use std::time::{Duration, Instant};
+use tauri::Emitter;
 use zeroize::Zeroize;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -49,6 +54,14 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const MAX_STATEMENTS: usize = 5000;
 /// DDL 글처럼 통째로 봐야 하는 칸의 글자 수.
 const LONG_CELL: u32 = 2_000_000;
+/// 쓰지 않는 접속을 끊기까지의 시간. 접속을 열어 둔 채 자리를 비우면 DB 서버의 접속 자리와 (커밋하지 않은 변경이 있으면)
+/// 잠금을 계속 쥐게 되므로, 이만큼 아무것도 하지 않으면 되돌리고(롤백) 끊는다. 화면을 보고만 있는 것은 쓰는 것이 아니다:
+/// 문장을 돌리거나 목록을 읽거나 그 항목에서 글쇠·마우스를 써야 시간을 다시 센다. 문장이 도는 동안에는 끊지 않는다.
+const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// 접속이 하나도 없으면 중계 프로그램을 내리기까지의 시간.
+const HOST_LINGER: Duration = Duration::from_secs(5 * 60);
+/// 쓰지 않는 접속을 살피는 간격.
+const SWEEP_EVERY: Duration = Duration::from_secs(15);
 
 // ───────────────────────── 실행 환경 ─────────────────────────
 
@@ -337,18 +350,46 @@ struct Session {
     /// 한 번에 한 가지 일만 한다. 목록을 읽은 뒤의 조용한 롤백(`release`)이 그 사이에 끼어든 사용자의 변경을
     /// 되돌리는 일이 없게, 명령 하나가 "돌리고 → 상태를 정하는" 동안 쥔다. 취소와 끊기는 이 차례를 기다리지 않는다.
     turn: Mutex<()>,
+    /// 마지막으로 쓴 때(DB에 요청을 보냈거나 사용자가 그 항목에서 글쇠·마우스를 썼다).
+    used: Mutex<Instant>,
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<u32, Arc<Session>>>> = LazyLock::new(Default::default);
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
+/// 요청이 쓸 접속을 찾는다. 찾은 때를 "쓴 때"로 적는다: 차례를 기다리는 사이에 쓰지 않는 접속으로 보아 끊지 않게
+/// (살핌 스레드는 같은 잠금 아래에서 다시 보고 지운다).
 fn session(handle: u32) -> Result<Arc<Session>, String> {
-    lock(&SESSIONS).get(&handle).cloned().ok_or_else(|| "접속이 끊겼습니다. 다시 접속해 주세요.".to_string())
+    let sessions = lock(&SESSIONS);
+    let session = sessions.get(&handle).cloned().ok_or_else(|| "접속이 끊겼습니다. 다시 접속해 주세요.".to_string())?;
+    session.touch();
+    Ok(session)
 }
+
+/// 화면이 새로 뜬 횟수. 접속하는 사이에 화면이 새로 떴으면 그 접속에는 주인이 없다.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// 열려 있는 접속 수(업데이트가 실행 환경 폴더를 바꿔도 되는지 볼 때 쓴다).
 pub fn connected() -> usize {
     lock(&SESSIONS).len()
+}
+
+/// 접속하는 중인 요청 수. 그동안에는 중계 프로그램을 내리지 않는다.
+static OPENING: AtomicUsize = AtomicUsize::new(0);
+
+struct Opening;
+
+impl Opening {
+    fn begin() -> Opening {
+        OPENING.fetch_add(1, Ordering::SeqCst);
+        Opening
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// 중계 프로그램을 내린다. 업데이트가 실행 환경 폴더를 바꾸기 전에 부른다(떠 있으면 그 안의 파일을 바꿀 수 없다).
@@ -357,6 +398,10 @@ pub fn stop_host() -> Result<(), String> {
     let mut slot = lock(&HOST);
     if connected() > 0 {
         return Err("DB에 접속해 있습니다. 접속을 끊은 뒤 다시 해 주세요.".into());
+    }
+    // 접속하는 쪽은 이 수를 올린 뒤에 중계 프로그램을 찾으므로(HOST 잠금), 여기서 0이면 내려도 접속이 끊기지 않는다.
+    if OPENING.load(Ordering::SeqCst) > 0 {
+        return Err("DB에 접속하는 중입니다. 잠시 뒤에 다시 해 주세요.".into());
     }
     if let Some(host) = slot.take() {
         host.dead.store(true, Ordering::SeqCst);
@@ -407,11 +452,23 @@ impl Session {
         }
         request["op"] = json!(op);
         request["session"] = json!(self.key);
+        self.touch();
         let answer = self.host.call(request, wait);
+        // 오래 걸린 문장이 끝난 때부터 다시 센다.
+        self.touch();
         if answer.as_ref().is_err_and(|failure| failure.lost) {
             self.lost.store(true, Ordering::SeqCst);
         }
         answer
+    }
+
+    fn touch(&self) {
+        *lock(&self.used) = Instant::now();
+    }
+
+    /// 쓰지 않은 시간.
+    fn idle(&self) -> Duration {
+        lock(&self.used).elapsed()
     }
 
     /// 앱이 만든 조회(목록·상태)를 돌려 첫 결과의 줄을 글자로 받는다.
@@ -601,6 +658,7 @@ fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
         zone: Mutex::new(zone.clone()),
         applied_zone: Mutex::new(if applied.is_empty() { info.time_zone.clone() } else { applied }),
         turn: Mutex::new(()),
+        used: Mutex::new(Instant::now()),
     });
     let mut schema = if dialect == Dialect::Oracle { text("schema") } else { text("catalog") };
     if dialect == Dialect::Oracle {
@@ -620,10 +678,136 @@ fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
     Ok(Opened { session, product: product.lines().next().unwrap_or("").trim().to_string(), driver: driver.version, user: text("user"), schema, zone, zone_note: text("zoneNote") })
 }
 
+/// 접속을 닫고 버린다: 되돌리고(롤백) 닫되, 서버가 답하지 않으면 소켓을 끊는다(서버가 하던 일을 되돌린다).
+/// 이미 끊긴 접속도 중계 프로그램에 남은 것(접속 객체와 일꾼 스레드)을 치운다.
 fn discard(session: &Session) {
-    if session.call("close", json!({}), Some(CLOSE_WAIT)).is_err() {
+    let closed = !session.lost.load(Ordering::SeqCst) && session.call("close", json!({}), Some(CLOSE_WAIT)).is_ok();
+    if !closed && !session.host.dead.load(Ordering::SeqCst) {
         let _ = session.host.call(json!({ "op": "abort", "session": session.key }), Some(CLOSE_WAIT));
     }
+    // 이 접속을 쥐고 차례를 기다리던 요청은 서버에 가지 않고 바로 실패한다.
+    session.lost.store(true, Ordering::SeqCst);
+}
+
+// ───────────────────────── 쓰지 않는 접속 끊기 ─────────────────────────
+
+/// 쓰지 않는 접속을 끊기까지의 시간. 환경 변수 `CYPHER_DB_IDLE_SECS`(초, 5 이상)로 바꿀 수 있다(시험에서 줄여 쓴다).
+fn idle_limit() -> Duration {
+    static LIMIT: LazyLock<Duration> = LazyLock::new(|| {
+        let given = std::env::var("CYPHER_DB_IDLE_SECS").ok().and_then(|text| text.trim().parse::<u64>().ok());
+        given.filter(|secs| *secs >= 5).map_or(IDLE_LIMIT, Duration::from_secs)
+    });
+    *LIMIT
+}
+
+/// 앱이 스스로 끊은 접속. 화면에 `db-closed`로 알린다.
+#[derive(Serialize, Clone)]
+struct Closed {
+    handle: u32,
+    /// idle(오래 쓰지 않았다), lost(이미 끊겨 있었다)
+    why: &'static str,
+    /// 쓰지 않는 접속을 끊는 시간(분).
+    minutes: u64,
+}
+
+/// 오래 쓰지 않은 접속을 끊는다. 이미 끊긴 것으로 드러난 접속(요청이 실패했거나 중계 프로그램이 죽었다)도 목록에서 치운다.
+/// 커밋하지 않은 변경이 있는 접속은 아무리 오래 쓰지 않았어도 끊지 않는다: 끊으면 변경이 사라진다.
+/// 끊기로 한 접속은 목록에서 지운 바로 뒤, 닫기 전에 `tell`로 알린다(닫는 데 몇 초 걸릴 수 있고, 그 사이 화면이 까닭을 알아야 한다).
+fn sweep(limit: Duration, tell: &dyn Fn(Closed)) {
+    let held = |session: &Session| !session.lost.load(Ordering::SeqCst) && session.dirty.load(Ordering::SeqCst);
+    let due: Vec<(u32, Arc<Session>)> = lock(&SESSIONS)
+        .iter()
+        .filter(|(_, session)| session.lost.load(Ordering::SeqCst) || (session.idle() >= limit && !held(session)))
+        .map(|(handle, session)| (*handle, session.clone()))
+        .collect();
+    for (handle, session) in due {
+        // 일하는 중인 접속(문장을 돌리거나 목록을 읽는 중)은 두었다가 다음에 본다.
+        let _turn = match session.turn.try_lock() {
+            Ok(turn) => turn,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => continue,
+        };
+        let lost = session.lost.load(Ordering::SeqCst);
+        {
+            // 요청은 이 잠금 아래에서 접속을 찾으며 쓴 때를 적는다: 여기서 다시 보고 지우면 그 사이로 요청이 끼어들지 못한다.
+            let mut sessions = lock(&SESSIONS);
+            // busy: 방금 사용자가 문장을 돌리려고 차례를 기다리고 있다.
+            if session.busy.load(Ordering::SeqCst) || (!lost && (session.idle() < limit || held(&session))) {
+                continue;
+            }
+            // 그 사이에 사용자가 끊었으면 할 일이 없다.
+            if sessions.remove(&handle).is_none() {
+                continue;
+            }
+        }
+        session.stop.store(true, Ordering::SeqCst);
+        tell(Closed { handle, why: if lost { "lost" } else { "idle" }, minutes: limit.as_secs().div_ceil(60) });
+        discard(&session);
+    }
+}
+
+/// 쓰지 않는 접속을 살피는 스레드를 띄운다(중계 프로그램을 처음 쓸 때 한 번: 접속, 접속 테스트).
+fn watch(app: &tauri::AppHandle) {
+    static STARTED: Once = Once::new();
+    let app = app.clone();
+    STARTED.call_once(move || {
+        std::thread::spawn(move || {
+            let limit = idle_limit();
+            let every = (limit / 4).clamp(Duration::from_secs(1), SWEEP_EVERY);
+            let linger = HOST_LINGER.min(limit);
+            let mut empty: Option<Instant> = None;
+            loop {
+                std::thread::sleep(every);
+                sweep(limit, &|closed| {
+                    crate::log(&format!("cypher-db: 접속 {}을(를) 끊었습니다({})", closed.handle, closed.why));
+                    let _ = app.emit_to("main", "db-closed", closed);
+                });
+                // 접속이 하나도 없는 채로 한동안 지나면 중계 프로그램도 내린다(다음에 접속할 때 다시 뜬다).
+                if connected() == 0 && OPENING.load(Ordering::SeqCst) == 0 {
+                    if empty.get_or_insert_with(Instant::now).elapsed() >= linger {
+                        let _ = stop_host();
+                        empty = None;
+                    }
+                } else {
+                    empty = None;
+                }
+            }
+        });
+    });
+}
+
+/// 접속을 스스로 끊기까지 남은 시간(초). `touch`면 사용자가 그 항목을 쓰고 있다는 뜻이라 처음부터 다시 센다.
+/// 커밋하지 않은 변경이 있으면 끊지 않으므로 남은 시간이 없다(`None`).
+#[tauri::command]
+pub fn db_idle(handle: u32, touch: bool) -> Result<Option<u64>, String> {
+    // 묻기만 하는 것은 쓰는 것이 아니다(`session()`은 쓴 때를 적는다).
+    let session = lock(&SESSIONS).get(&handle).cloned().ok_or_else(|| "접속이 끊겼습니다. 다시 접속해 주세요.".to_string())?;
+    if touch {
+        session.touch();
+    }
+    if session.dirty.load(Ordering::SeqCst) && !session.lost.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    Ok(Some(idle_limit().saturating_sub(session.idle()).as_secs()))
+}
+
+/// 화면이 새로 떴다: 화면이 모르는 접속(화면을 다시 읽기 전에 열어 둔 것)을 모두 되돌리고 끊는다.
+#[tauri::command]
+pub async fn db_reset() -> Result<usize, String> {
+    blocking(|| {
+        let orphans: Vec<Arc<Session>> = {
+            let mut sessions = lock(&SESSIONS);
+            // 지금 접속하는 중인 것도 주인이 없다: 접속이 끝나면 스스로 닫게 한다(`db_connect`).
+            EPOCH.fetch_add(1, Ordering::SeqCst);
+            sessions.drain().map(|(_, session)| session).collect()
+        };
+        for session in &orphans {
+            session.stop.store(true, Ordering::SeqCst);
+            discard(session);
+        }
+        Ok(orphans.len())
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -640,20 +824,36 @@ pub struct Connected {
     /// 세션 시간대(실제로 맞춘 것)와 그 안내.
     zone: String,
     zone_note: String,
+    /// 쓰지 않으면 스스로 끊는 시간(분).
+    idle_minutes: u64,
 }
 
 /// 저장한 접속 정보로 접속한다. `password`는 저장해 둔 비밀번호가 없을 때 화면이 물어서 넘긴다.
 #[tauri::command]
-pub async fn db_connect(id: String, password: Option<String>) -> Result<Connected, String> {
+pub async fn db_connect(app: tauri::AppHandle, id: String, password: Option<String>) -> Result<Connected, String> {
     blocking(move || {
+        let _opening = Opening::begin();
+        watch(&app);
+        let epoch = EPOCH.load(Ordering::SeqCst);
         let mut typed = password;
         let opened = vault::open_at(&vault::vault_path(), &id);
         let result = opened.and_then(|opened| {
             let password = typed.as_deref().filter(|p| !p.is_empty()).or(opened.password.as_deref().map(String::as_str)).ok_or("비밀번호를 입력하세요.")?;
             let made = establish(&opened.info, password)?;
             let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-            lock(&SESSIONS).insert(handle, made.session);
-            Ok(Connected { handle, info: opened.info, product: made.product, driver: made.driver, user: made.user, schema: made.schema, zone: made.zone, zone_note: made.zone_note })
+            {
+                let mut sessions = lock(&SESSIONS);
+                if EPOCH.load(Ordering::SeqCst) == epoch {
+                    sessions.insert(handle, made.session.clone());
+                }
+            }
+            // 접속하는 사이에 화면이 새로 떴다: 이 접속을 아는 화면이 없으니 닫는다.
+            if !lock(&SESSIONS).contains_key(&handle) {
+                discard(&made.session);
+                return Err("화면이 새로 떠서 접속을 닫았습니다. 다시 접속해 주세요.".into());
+            }
+            let idle_minutes = idle_limit().as_secs().div_ceil(60);
+            Ok(Connected { handle, info: opened.info, product: made.product, driver: made.driver, user: made.user, schema: made.schema, zone: made.zone, zone_note: made.zone_note, idle_minutes })
         });
         if let Some(typed) = typed.as_mut() {
             typed.zeroize();
@@ -665,8 +865,11 @@ pub async fn db_connect(id: String, password: Option<String>) -> Result<Connecte
 
 /// 적은 그대로(저장하지 않고) 접속해 본다. 접속되면 바로 끊고 서버 이름을 돌려준다.
 #[tauri::command]
-pub async fn db_conn_test(input: ConnInput) -> Result<String, String> {
+pub async fn db_conn_test(app: tauri::AppHandle, input: ConnInput) -> Result<String, String> {
     blocking(move || {
+        let _opening = Opening::begin();
+        // 접속 테스트만 해도 중계 프로그램이 뜬다: 쓰지 않으면 내리게 살핌 스레드를 띄운다.
+        watch(&app);
         let opened = vault::draft_at(&vault::vault_path(), &input)?;
         let password = opened.password.as_deref().map(String::as_str).ok_or("비밀번호를 입력하세요.")?;
         let made = establish(&opened.info, password)?;
@@ -683,9 +886,7 @@ pub async fn db_disconnect(handle: u32) -> Result<(), String> {
     blocking(move || {
         let Some(session) = lock(&SESSIONS).remove(&handle) else { return Ok(()) };
         session.stop.store(true, Ordering::SeqCst);
-        if !session.lost.load(Ordering::SeqCst) {
-            discard(&session);
-        }
+        discard(&session);
         Ok(())
     })
     .await
@@ -1272,6 +1473,13 @@ fn dialect_of(kind: &str) -> Dialect {
 #[tauri::command]
 pub fn db_format(text: String, kind: String) -> String {
     sql::format(&text, dialect_of(&kind))
+}
+
+/// 편집기의 글 `text` 뒤에 새 문장 `sql`을 붙일 때 사이에 넣을 글(앞 문장이 끝나지 않았으면 끝 표시가 든다).
+/// 무엇을 넣어도 새 문장이 따로 떨어지지 않으면(닫지 않은 주석·문자열) `None`.
+#[tauri::command]
+pub fn db_joiner(text: String, sql: String, kind: String) -> Option<&'static str> {
+    sql::joiner(&text, &sql, dialect_of(&kind))
 }
 
 /// 편집기가 강조할 예약어.

@@ -161,10 +161,11 @@ final class Session {
             answer.put("user", safe(meta::getUserName));
             answer.put("catalog", safe(conn::getCatalog));
             answer.put("schema", safe(conn::getSchema)); // JDBC 4.1: 옛 드라이버에는 없다
-        } catch (SQLException | RuntimeException err) {
+        } catch (Throwable err) {
+            // 무엇으로 실패했든(옛 드라이버에 없는 메서드를 불러 난 오류도) 열린 접속을 남기지 않는다.
             try {
                 conn.close();
-            } catch (SQLException ignored) {
+            } catch (Throwable ignored) {
                 // 접속하자마자 실패했다: 닫기 실패는 덮는다.
             }
             throw err;
@@ -343,15 +344,23 @@ final class Session {
     void close() {
         for (Cursor cursor : cursors.values()) release(cursor);
         cursors.clear();
+        boolean rolled = false;
         try {
             if (!conn.isClosed()) conn.rollback();
-        } catch (SQLException | RuntimeException ignored) {
+            rolled = true;
+        } catch (Throwable ignored) {
             // 끊긴 접속이면 서버가 이미 되돌렸다.
+        }
+        if (!rolled) {
+            // 되돌리지 못한 접속을 얌전히 닫으면 드라이버가 하던 일을 커밋할 수 있다(Oracle): 소켓을 끊어 서버가 되돌리게 한다.
+            abort();
+            return;
         }
         try {
             conn.close();
-        } catch (SQLException | RuntimeException ignored) {
-            // 닫는 중의 오류는 알릴 곳이 없다.
+        } catch (Throwable ignored) {
+            // 닫는 중의 오류는 알릴 곳이 없다. 접속이 남지 않게 소켓을 끊는다.
+            abort();
         }
     }
 
