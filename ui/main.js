@@ -29,7 +29,7 @@ import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
 import { initDb, createDb } from './db.js';
-import { steadyComposition, settleComposition, clearHiddenInput } from './term-ime.js';
+import { steadyComposition, settleComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -61,6 +61,7 @@ const SIDEBAR_WIDTH = 240;      // 사이드바 기본 너비
 const COMPOSER_HEIGHT = 110;    // 프롬프트 편집기 기본 높이
 const MAX_FOLDERS = 8;          // 기억해 둘 최근 폴더 수
 const MAX_PROMPTS = 50;         // 기억해 둘 보낸 프롬프트 수
+const MAX_PROMPT_CHARS = 20000; // 이보다 긴 글은 보낸 글 기록에 남기지 않는다
 
 /**
  * 사이드바에 놓을 수 있는 항목의 종류. 터미널 세션(Claude·PowerShell 등 프로필)은 따로 다루고,
@@ -606,7 +607,9 @@ function rememberFolder(path) {
   localStorage.setItem('cypher.folders', JSON.stringify(recentFolders));
 }
 
-const quote = (p) => (p.includes(' ') ? `"${p}"` : p);
+// 셸에 넣는 경로: 영문 글자·숫자·`_`·`.`·`:`·`\`·`/`·`-`만 있으면 그대로, 아니면 따옴표로 감싼다. 공백만 보고 감싸면
+// `&`·`(`·`,`·`;`가 든 경로(예: `R&D`, `보고서(1).txt`)가 셸에서 명령이나 식으로 읽힌다.
+const quote = (p) => (/^[\w.:\\/-]+$/.test(p) ? p : `"${p}"`);
 const baseName = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 const setStatus = (text) => { $('status-text').textContent = text; };
 /** 항목의 원래 이름(종류와 폴더, 메모는 파일 이름이나 첫 줄). */
@@ -626,7 +629,7 @@ function focusItem(s) {
 /** 글자를 그 항목에 넣는다(터미널은 붙여넣기, 메모·HTTP는 커서 위치에 넣기). */
 function pasteInto(s, text) {
   if (!s) return;
-  if (s.term) s.term.paste(text); else s.view?.insert?.(text);
+  if (s.term) pasteText(s.term, text); else s.view?.insert?.(text);
 }
 
 function make(tag, className, text) {
@@ -1244,6 +1247,8 @@ function askCloseTab(s) {
   const live = s.id != null && !s.exited && !s.dormant;
   if (!confirm(`SSH 세션 "${what}"을(를) 닫을까요?${live ? '\n접속이 끊깁니다.' : ''}`)) return;
   closeSession(s);
+  // 터미널 닫기는 기다리는 것 없이 끝난다: 보고 있는 것(옆 탭 등)에 초점을 돌려 둔다(확인 창·× 단추가 초점을 가져갔다).
+  if (active && visible.includes(active)) focusItem(active);
 }
 
 /** SSH 세션의 탭(창 위쪽 탭 줄에 놓인다): [이름] 사용자@서버 ×. 누르면 그 탭으로, 끌면 옮기거나 나눠 열고, 오른쪽 클릭하면 메뉴. */
@@ -1253,7 +1258,7 @@ function sshTabFor(s) {
   const text = make('span', 'ssh-tab-label');
   const close = make('button', 'ssh-tab-close', '×');
   close.title = '세션 닫기';
-  close.onmousedown = (ev) => ev.stopPropagation(); // 끌기를 시작하지 않는다.
+  close.onmousedown = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; // 끌기를 시작하지 않고, 초점도 가져가지 않는다.
   close.onclick = (ev) => { ev.stopPropagation(); askCloseTab(s); };
   tab.append(text, close);
   tab.dataset.key = s.key;
@@ -1561,6 +1566,7 @@ function fitVisible() {
  */
 function dropOnPane(d, hit) {
   const { s } = d;
+  if (s && !sessions.has(s.key)) return; // 끄는 사이에 닫혔다
   let { target } = hit;
   const { zone } = hit;
   if (hit.blocked) return setStatus('SSH 탭은 SSH 창 안에서만 옮길 수 있습니다. SSH 전체는 사이드바의 SSH 줄을 끌어 옮기세요.');
@@ -1798,6 +1804,7 @@ async function closeSession(s, { forget = false, still = false } = {}) {
     setStatus(`닫았습니다: ${record.label} · 다시 열기: Ctrl+Shift+R`);
   }
   const shown = visible.includes(s);
+  const wasActive = active === s;
   s.pane.remove();
   s.shots.forEach((shot) => URL.revokeObjectURL(shot.url));
   // 창에 보이던 SSH 탭이면 그 창에 옆 탭을 대신 보인다(브라우저의 탭처럼). 그다음 탭 묶음에서 뺀다.
@@ -1817,6 +1824,8 @@ async function closeSession(s, { forget = false, still = false } = {}) {
     if (next) activate(next);
   }
   if (!still || shown || visible.length < 2) layout();
+  // 닫은 탭의 자리를 받은 옆 탭은 activate 때 아직 화면 밖(숨은 곳)에 있어 초점을 받지 못했다: 배치한 뒤에 다시 준다.
+  if (wasActive && active && visible.includes(active)) focusItem(active);
   renderShots();
   render();
   saveState();
@@ -2202,9 +2211,15 @@ function onExit({ id, code }) {
   s.heldStop = false;
   placeHeld(s);      // 끝나기 전에 만든 파일 가운데 최종 파일을 사이드바에 놓는다.
   markBroadcast();   // 끝난 세션은 동시 입력을 받지 않는다.
-  s.term.write(`\r\n\x1b[90m[세션 종료${code == null ? '' : `: 코드 ${code}`} · 사이드바에서 오른쪽 클릭 → 다시 시작]\x1b[0m\r\n`);
-  // 정해 둔 실행 명령으로 띄운 Claude 세션이 뜨자마자 오류로 끝났으면 그 명령이 문제일 수 있다.
-  if (s.launch?.command && code && Date.now() - s.launch.at < QUICK_EXIT_MS) s.term.write(commandHint(s.launch.command));
+  // 끝난 줄은 조금 뒤에 쓴다: 마지막 출력(1KB가 넘는 조각)은 화면이 따로 가져오느라 이 알림보다 늦게 올 수 있어,
+  // 바로 쓰면 끝난 줄이 마지막 출력 앞에 끼어든다(run.js도 같은 까닭으로 늦춘다).
+  const term = s.term, hint = s.launch?.command && code && Date.now() - s.launch.at < QUICK_EXIT_MS ? commandHint(s.launch.command) : '';
+  setTimeout(() => {
+    if (sessions.get(s.key) !== s || s.term !== term || !s.exited) return; // 그사이 닫았거나 다시 시작했다
+    term.write(`\r\n\x1b[90m[세션 종료${code == null ? '' : `: 코드 ${code}`} · 사이드바에서 오른쪽 클릭 → 다시 시작]\x1b[0m\r\n`);
+    // 정해 둔 실행 명령으로 띄운 Claude 세션이 뜨자마자 오류로 끝났으면 그 명령이 문제일 수 있다.
+    if (hint) term.write(hint);
+  }, 80);
   render();
   saveState();
 }
@@ -2251,7 +2266,8 @@ function onStatus({ id, model, effort, context, cwd, project, session, worktree,
   }
   // 상태줄 신호는 바뀐 것이 없어도 온다(원래 상태줄이 정해 둔 갱신 주기 등). 그때마다 사이드바 전체를
   // 다시 만들지 않는다.
-  if (statusShown(s) !== before) render();
+  // 비용·문맥은 일하는 동안 신호마다 바뀌므로 바로 그리지 않고 모아서 그린다.
+  if (statusShown(s) !== before) renderSoon();
 }
 
 /** 알림(Notification) 가운데 알려 주기만 하는 것: 사용자의 입력·승인을 기다린다는 뜻이 아니다. */
@@ -2326,6 +2342,9 @@ function onHook({ id, event, kind, message, agent, agent_type: agentType, backgr
     // Claude 프로필의 세션은 곧 프로세스가 끝나며 onExit가 정리한다.
     // /clear로 대화를 비우거나 /resume으로 다른 대화로 바꾼 것은 끝난 것이 아니다.
     if (!s.profile?.claude && kind !== 'clear' && kind !== 'resume') endClaude(s);
+    // /clear 뒤의 새 대화 번호는 프롬프트를 보내기 전까지 대화 파일이 없다: 그 번호로 재개하지 않게 한다
+    // (다음 요청(UserPromptSubmit)에서 다시 이어 갈 수 있게 된다).
+    if (s.profile?.claude && kind === 'clear' && s.resumable) { s.resumable = false; saveState(); }
     return;
   }
   if (!s.profile?.claude && !force) s.claudeLive = true;
@@ -2336,7 +2355,7 @@ function onHook({ id, event, kind, message, agent, agent_type: agentType, backgr
       if (event === 'SubagentStart') s.agents.set(agentKey(agent), agentType || ''); else s.agents.delete(agentKey(agent));
     }
     if (s.heldStop) s.heldAt = performance.now(); // 서브에이전트에 움직임이 있으면 조용한 시간을 다시 잰다.
-    return render();
+    return renderSoon(); // 병렬 서브에이전트가 잇달아 시작·종료할 때마다 사이드바 전체를 다시 그리지 않는다
   }
   if (event !== 'UserPromptSubmit' && event !== 'Stop' && event !== 'Notification') return;
   if (event === 'UserPromptSubmit') {
@@ -2376,7 +2395,7 @@ function onHook({ id, event, kind, message, agent, agent_type: agentType, backgr
   if (event === 'Stop') {
     s.heldStop = false;
     // 걸린 시간: 요청을 보낸 때부터 지금까지. 미뤄 둔 완료를 뒤늦게 알리는 경우에는 그 완료 신호가 온 때까지.
-    if (s.workStart) s.took = (force && s.heldEpoch ? s.heldEpoch : Date.now()) - s.workStart;
+    s.took = s.workStart ? (force && s.heldEpoch ? s.heldEpoch : Date.now()) - s.workStart : 0; // 재지 않은 것은 앞 요청 값을 쓰지 않는다
     s.workStart = 0;
     s.tools.clear(); // 응답이 끝났으니 쓰고 있는 도구도 없다.
     placeHeld(s);    // 이 요청에서 만든 파일 가운데 최종 파일을 사이드바에 놓는다.
@@ -2425,6 +2444,16 @@ function onTool({ id, phase, tool, detail, full, use_id: useId, agent }) {
   const s = byId(id);
   if (!s || !tool) return;
   const lane = agent || ''; // 갈래: 본 세션('')이나 서브에이전트 하나
+  if (s.heldStop) s.heldAt = performance.now(); // 미뤄 둔 완료: 서브에이전트가 도구를 쓰는 동안은 조용한 것이 아니다
+  // 완료 뒤에 사용자 요청 없이 본 세션이 다시 도구를 쓰면(멈춤을 막는 Stop 훅, 배경 작업이 끝나 이어 답함) 다시 일하는 중이다.
+  // 그대로 두면 "완료"로 남고, 다음 완료 알림의 걸린 시간이 앞 요청 값으로 나온다.
+  if (phase === 'start' && !lane && !s.workStart && !s.exited && runsClaude(s)) {
+    s.workStart = Date.now();
+    s.took = 0;
+    s.interruptAt = 0;
+    s.asked = false;
+    if (s.waiting === 'done') s.waiting = '';
+  }
   const sig = `${tool}\n${detail || ''}`;
   const key = useId || `${lane}\n${sig}`;
   if (phase === 'start') {
@@ -3065,6 +3094,9 @@ async function renameGroup(group) {
   else if (!merging) delete groupFolders[name];
   delete groupFolders[group.name];
   localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
+  // 접어 둔 상태도 이름을 따라간다(합치는 것이면 그쪽의 상태를 따른다).
+  if (collapsed.delete(`g:${group.name}`) && !merging) collapsed.add(`g:${name}`);
+  localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
   moveToGroup(membersOf(group.name), name);
 }
 
@@ -3103,6 +3135,8 @@ async function deleteGroup(group) {
   saveGroups();
   delete groupFolders[group.name];
   localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
+  // 접어 둔 상태도 지운다(같은 이름으로 다시 만들면 접힌 채로 나타나 옮긴 항목이 보이지 않는다).
+  if (collapsed.delete(`g:${group.name}`)) localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
   rooms.delete(group.name);
   render();
   const where = kept ? ' · 기록: 도구 → 삭제한 워크스페이스 기록' : '';
@@ -3233,7 +3267,8 @@ function templateItem(s) {
     case 'table': return state.path ? { ...base, saved: { path: state.path } } : null;
     case 'hex': return state.path ? { ...base, saved: { path: state.path } } : null;
     // S3 저장소는 접속 정보의 번호와 이름, 보던 곳만 담는다(키는 화면에 없고, 주소도 담지 않는다).
-    case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path } } : null;
+    // 버킷도 담는다: 없으면 버킷 칸을 채워 둔 접속에서 보던 곳(path)을 버리고 버킷 첫 화면을 연다.
+    case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path, bucket: state.bucket } } : null;
     // DB 클라이언트는 접속 정보의 번호·이름·종류와 적어 둔 SQL을 담는다(비밀번호·주소는 담지 않는다).
     case 'db': return { ...base, saved: { conn: state.conn, name: state.name, kind: state.kind, tabs: state.tabs } };
     // 코드 보기는 프로젝트 폴더만 담는다(열어 둔 파일은 담지 않는다).
@@ -3247,7 +3282,9 @@ function templateItem(s) {
 /** 묶음의 항목을 틀에 담는다: { items, skipped(담지 않은 것의 이름), summary("Claude 2 · 메모 1") } */
 function packGroup(group) {
   const items = [], skipped = [], counts = new Map();
-  for (const s of group.list.filter((other) => sessions.has(other.key)).slice(0, MAX_TEMPLATE_ITEMS)) {
+  const live = group.list.filter((other) => sessions.has(other.key));
+  if (live.length > MAX_TEMPLATE_ITEMS) skipped.push(`${MAX_TEMPLATE_ITEMS}개를 넘는 항목 ${live.length - MAX_TEMPLATE_ITEMS}개`);
+  for (const s of live.slice(0, MAX_TEMPLATE_ITEMS)) {
     const kind = isTerm(s) ? s.profile.label : KINDS[s.kind].label;
     let item = null;
     try { item = templateItem(s); } catch { /* 상태를 내놓지 못하는 항목은 담지 않는다 */ }
@@ -3279,7 +3316,7 @@ function templateSaved(kind, saved) {
     case 'hex': return { ...text('path') };
     // 접속 정보의 번호는 이 PC의 금고에 있는 것만 통한다(없는 번호면 그 항목이 접속 정보를 고르라고 한다).
     // 어느 쪽이든 펼치기만 해서는 접속하지 않는다.
-    case 's3': return typeof from.conn === 'string' && /^c[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...(typeof from.path === 'string' && from.path.startsWith('s3://') ? text('path') : {}) } : null;
+    case 's3': return typeof from.conn === 'string' && /^c[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('bucket'), ...(typeof from.path === 'string' && from.path.startsWith('s3://') ? text('path') : {}) } : null;
     // DB 접속 정보의 번호도 이 PC의 금고에 있는 것만 통한다. 적어 둔 SQL은 받되, 펼치기만 해서는 접속도 실행도 하지 않는다.
     case 'db': return {
       ...(typeof from.conn === 'string' && /^d[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('kind') } : {}),
@@ -3388,6 +3425,8 @@ function groupMenu(group, ev) {
 // (창에 파일을 끌어다 놓는 기능과 겹치지 않도록 브라우저의 끌어다 놓기 대신 마우스 이동으로 처리한다.)
 document.addEventListener('mousemove', (ev) => {
   if (!drag) return;
+  // 놓는 신호를 놓쳤다(단추를 누른 채 Alt+Tab 등): 끌기를 그만둔다. 그대로 두면 사이드바가 다시 그려지지 않고, 다음 클릭이 놓기가 된다.
+  if (!(ev.buttons & 1)) { cancelDrag(); return; }
   if (!drag.active) {
     if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 6) return;
     drag.active = true;
@@ -3428,6 +3467,8 @@ document.addEventListener('mouseup', (ev) => {
   $list.classList.remove('dragging');
   showDropHint(null);
   draggedAt = performance.now();
+  // 끄는 사이에 닫힌 항목(응답이 끝나 치운 자동 배치 항목 등)은 놓지 않는다(닫힌 창이 배치에 다시 들어간다).
+  if (s && !sessions.has(s.key)) return render();
   const point = document.elementFromPoint(ev.clientX, ev.clientY);
   if (draggedGroup) {
     // 워크스페이스를 다른 워크스페이스의 위나 아래에 놓음: 사이드바에서의 순서를 바꾼다.
@@ -4075,7 +4116,8 @@ function logFileName(s) {
   const d = new Date();
   const two = (n) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
-  const name = label(s).replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'session';
+  // 글자 단위로 자른다(UTF-16 단위로 자르면 이모지가 반으로 잘려 파일 이름을 넘기지 못한다).
+  const name = Array.from(label(s).replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 60).join('') || 'session';
   return `${name}-${stamp}.log`;
 }
 
@@ -4409,7 +4451,9 @@ async function erdWrite(s, { item, title, text }) {
     let target = itemInGroup(s, item, 'erd');
     await target.view.ready;
     target = itemInGroup(s, item, 'erd'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
-    target.view.setText(text);
+    if (target.view.setText(text) === false) {
+      throw new Error(`ERD #${target.key}은(는) 사용자가 코드를 고치는 중이라 바꾸지 않았습니다(아직 저장하지 않은 글이 있습니다). 잠시 뒤에 다시 시도하세요.`);
+    }
     if (name) target.name = name;
     reveal([target]);
     saveState();
@@ -4515,7 +4559,8 @@ async function todoWrite(s, { item, title, text, replace }) {
     let target = itemInGroup(s, item, 'todo');
     await target.view.ready;
     target = itemInGroup(s, item, 'todo'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
-    if (replace) target.view.setText(text); else target.view.append(text);
+    // 사용자가 텍스트 화면에서 한글을 조합하는 중이면 끝날 때까지 기다렸다가 넣는다.
+    if (replace) await target.view.setText(text); else await target.view.append(text);
     if (name) target.name = name;
     saveState();
     announce(target, s, replace ? 'TODO를 바꿨습니다' : '할 일을 추가했습니다');
@@ -4531,7 +4576,7 @@ async function todoCheck(s, { item, items, done }) {
   let target = itemInGroup(s, item, 'todo');
   await target.view.ready;
   target = itemInGroup(s, item, 'todo'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
-  const { changed, already, problems } = target.view.check(items, done !== false);
+  const { changed, already, problems } = await target.view.check(items, done !== false);
   const { done: finished, total } = target.view.progress();
   const listing = `지금의 목록(끝낸 일 ${finished}/${total}):\n${target.view.listing()}`;
   // 하나도 찾지 못했으면 실패로 알린다(번호나 글을 고쳐 다시 부를 수 있게 목록을 함께 준다).
@@ -4627,7 +4672,11 @@ const pathKey = (path) => path.replace(/\//g, '\\').toLowerCase();
 function showsFile(other, path) {
   switch (other.kind) {
     case 'reader': case 'table': case 'hex': return samePath(other.view.path(), path);
-    case 'memo': return samePath(other.view.state().path || '', path);
+    // 메모는 연결된 파일과 임시 저장 파일(파일로 저장하지 않은 메모의 내용. Claude 세션에 그 경로를 알려 준다)을 본다.
+    case 'memo': {
+      const st = other.view.state();
+      return samePath(st.path || '', path) || (!!storeDirs.memos && samePath(`${storeDirs.memos}\\${st.memo}.txt`, path));
+    }
     case 'http': return samePath(other.view.state().file || '', path);
     case 'site': return sameFileUrl(other.view.url() || '', fileUrl(path));
     case 'image': return samePath(other.view.state().source || '', path);
@@ -4654,7 +4703,7 @@ function refreshShown(s, path) {
     // 코드 보기는 열어 둔 파일이 아니어도 프로젝트의 파일이 바뀐 것을 알아야 한다(나무와 바뀐 파일 목록).
     try { other.view?.fileChanged?.(path); } catch { /* 그 화면의 문제로 다른 항목까지 멈추지 않게 */ }
     if (!showsFile(other, path)) continue;
-    Promise.resolve(other.view.refresh?.()).catch(() => {});
+    Promise.resolve(other.view.refresh?.(path)).catch(() => {});
   }
 }
 
@@ -5271,6 +5320,9 @@ let promptDraft = '';   // 기록을 넘기기 전에 쓰던 글
 let recalling = false;  // 기록의 글을 편집기에 넣는 중(이때의 입력 사건은 사용자가 친 것이 아니다)
 
 function rememberPrompt(text) {
+  // 아주 긴 글(붙여 넣은 로그 등)은 기록하지 않는다: 기록은 배치 저장과 같은 저장 공간(약 500만 글자)을 나눠 써서,
+  // 쌓이면 배치를 저장하지 못하게 된다.
+  if (text.length > MAX_PROMPT_CHARS) return;
   promptLog = [...promptLog.filter((old) => old !== text), text].slice(-MAX_PROMPTS);
   try { localStorage.setItem('cypher.prompts', JSON.stringify(promptLog)); } catch { /* 저장 공간 문제는 무시 */ }
 }
@@ -5918,13 +5970,16 @@ function sendAfterComposition(s, data) {
 
 function wireTerminal(s) {
   const { term } = s;
-  term.onData((data) => send(s, data));
+  // 붙여넣기가 클립보드를 읽는 동안 친 글은 붙인 글 뒤에 보낸다(먼저 보내면 순서가 뒤집혀, 붙이고 바로 친 Enter가 먼저 실행된다).
+  term.onData((data) => { if (s.pasteWait) s.pasteHeld = (s.pasteHeld || '') + data; else send(s, data); });
   term.onResize(() => syncSize(s));
   // 이 터미널로 돌아올 때 크기를 한 번 더 알린다. 세션 안의 프로그램이 콘솔 크기를 바꿔 놓았어도(`mode con …`) 제 크기로 돌아오고,
   // 가상 터미널이 화면을 통째로 다시 그려 보내므로 어긋나 있던 화면도 바로잡힌다.
   term.textarea?.addEventListener('focus', () => syncSize(s, true));
-  term.onTitleChange((title) => { s.title = title; render(); });
-  term.onBell(() => { if (s !== active) { s.attention = true; render(); } });
+  // 제목·벨은 출력 속에 얼마든지 섞여 온다(제목을 자주 바꾸는 프로그램, 이진 파일을 쏟은 출력의 0x07). 신호마다 목록을 통째로
+  // 다시 그리면 그 출력이 끝날 때까지 화면이 그리기만 한다. 달라진 것이 있을 때만, 모아서 한 번 그린다.
+  term.onTitleChange((title) => { if (title === s.title) return; s.title = title; renderSoon(); });
+  term.onBell(() => { if (s !== active && !s.attention) { s.attention = true; renderSoon(); } });
   term.textarea?.addEventListener('focus', () => { s.focusedAt = performance.now(); });
   // 지난 출력을 보다가 내용의 끝으로 내려왔을 때, 그 아래에 빈 공간이 남아 있으면 메운다.
   s.pane.querySelector('.xterm-viewport')?.addEventListener('scroll', () => closeGapSoon(s), { passive: true });
@@ -5932,20 +5987,25 @@ function wireTerminal(s) {
   // 셸이 알려 주는 현재 폴더(OSC 9;9 경로, OSC 7 file://…)를 따라간다.
   term.parser.registerOscHandler(9, (data) => {
     if (!data.startsWith('9;')) return false;
+    if (s.ssh) return true; // 원격 셸의 폴더는 이 컴퓨터의 폴더가 아니다
     s.cwd = data.slice(2).replace(/^"|"$/g, '');
     // 셸이 프롬프트를 다시 그렸다: 이 셸에서 돌던 Claude는 끝났다. 끝 신호 없이 끝난 경우(강제 종료, 충돌)에도
     // 그 줄이 "Claude 실행 중"으로 남지 않게 여기서 정리한다.
-    if (s.claudeLive) endClaude(s); else render();
+    if (s.claudeLive) endClaude(s); else renderSoon();
     return true;
   });
   term.parser.registerOscHandler(7, (data) => {
+    if (s.ssh) return true; // 원격 셸의 폴더는 이 컴퓨터의 폴더가 아니다
     const m = /^file:\/\/[^/]*\/(.+)$/.exec(data);
     if (m) {
       let dir = m[1];
       // 인코딩하지 않은 경로(이름에 %가 든 폴더)는 그대로 쓴다. 여기서 예외가 나면 터미널의 출력 처리가 그 자리에서 멈춘다.
       try { dir = decodeURIComponent(dir); } catch { /* 그대로 */ }
-      s.cwd = dir.replace(/\//g, '\\');
-      render();
+      // 드라이브 경로만 받는다(WSL 등의 `/home/user`를 `home\user` 같은 상대 경로로 두지 않게).
+      if (/^[A-Za-z]:[\\/]/.test(dir)) {
+        s.cwd = dir.replace(/\//g, '\\');
+        renderSoon();
+      }
     }
     return true;
   });
@@ -6078,15 +6138,38 @@ window.addEventListener('blur', () => { picking = null; });
  * - 그 밖의 세션, 또는 Ctrl+Shift+V: PNG 파일로 저장하고 그 경로를 붙여넣는다.
  */
 async function paste(s, forceFile) {
+  // 클립보드를 읽는 동안 친 글은 잡아 두었다가 붙인 글 뒤에 보낸다. 읽기가 오래 걸려도 2초 뒤에는 풀어 준다(입력이 멈추지 않게).
+  s.pasteWait = (s.pasteWait || 0) + 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    s.pasteWait = Math.max(0, (s.pasteWait || 0) - 1);
+    if (s.pasteWait || !s.pasteHeld) return;
+    const held = s.pasteHeld;
+    s.pasteHeld = '';
+    send(s, held);
+  };
+  const safety = setTimeout(release, 2000);
   try {
     const clip = await invoke('clipboard_read');
+    clearTimeout(safety);
+    if (!released) {
+      // 붙인 글은 잡아 두지 않고 바로 보낸다(잡아 둔 글은 아래 finally에서 그 뒤에 보낸다).
+      released = true;
+      s.pasteWait = Math.max(0, (s.pasteWait || 0) - 1);
+    }
     if (clip.kind === 'empty') return;
-    if (clip.kind !== 'image') return s.term.paste(clip.text);
+    if (clip.kind !== 'image') return pasteText(s.term, clip.text);
     if (runsClaude(s) && !forceFile) send(s, '\x1bv');
-    else s.term.paste(clip.text);
+    else pasteText(s.term, clip.text);
     addShot(s, clip);
   } catch (err) {
     setStatus(`붙여넣기 실패: ${err}`);
+  } finally {
+    clearTimeout(safety);
+    if (!released) release();
+    else if (!s.pasteWait && s.pasteHeld) { const held = s.pasteHeld; s.pasteHeld = ''; send(s, held); }
   }
 }
 
@@ -6220,6 +6303,8 @@ function readLogicalLine(term, y) {
       const cell = line.getCell(x);
       const width = cell?.getWidth() ?? 0;
       if (!width) continue; // 두 칸 글자의 뒤쪽 칸
+      // 줄 끝에 들어가지 못한 두 칸 글자(한글)가 다음 줄로 넘어가며 남긴 빈칸은 글에 없는 것이다(공백으로 이으면 경로·주소가 거기서 잘린다).
+      if (x === line.length - 1 && !cell.getChars() && buffer.getLine(row + 1)?.isWrapped && buffer.getLine(row + 1).getCell(0)?.getWidth() === 2) continue;
       const chars = cell.getChars() || ' ';
       for (let i = 0; i < chars.length; i++) {
         first.push({ x: x + 1, y: row + 1 });
@@ -6255,7 +6340,8 @@ function hint(span) {
 async function provideLinks(s, y, callback) {
   const row = readLogicalLine(s.term, y);
   if (!row.text.trim()) return callback(undefined);
-  const spans = await detect(row.text.trimEnd(), s.cwd);
+  // SSH 세션의 출력은 원격 서버의 글이다: 경로를 이 컴퓨터의 파일로 잡지 않고 웹 주소만 링크로 둔다.
+  const spans = (await detect(row.text.trimEnd(), s.cwd)).filter((sp) => !s.ssh || sp.kind === 'url');
   const links = spans
     .filter((sp) => sp.end > sp.start && sp.end <= row.first.length)
     .map((sp) => ({
@@ -6293,7 +6379,7 @@ window.addEventListener('keydown', (ev) => {
   // 마지막에 연 것이 SSH 세션이고 지금 SSH 세션을 보고 있으면 그 연결을 복제한다(아니면 접속 창이 뜬다).
   // Ctrl+Shift+T·D: 새 세션을 지금 창 자리에 연다(화면은 나누지 않는다). SSH 세션을 보고 있으면 그 연결을 옆 탭으로 복제한다.
   else if (combo && (key === 't' || key === 'd')) { if (lastProfile === SSH && active?.ssh) cloneSsh(active); else newSession(lastProfile); }
-  else if (combo && key === 'w') { if (active) closeSession(active); }
+  else if (combo && key === 'w') { if (active) (active.ssh ? askCloseTab(active) : closeSession(active)); } // SSH 탭은 ×처럼 묻고 닫는다
   else if (combo && key === 'x') { if (active) toggleShown(active); }
   else if (combo && key === 'f') openSearch();
   else if (combo && key === 'b') setBroadcast(!broadcast);

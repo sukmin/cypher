@@ -182,6 +182,8 @@ export async function showSsh(opts = {}, fill = null) {
     const kept = keeps && sameAsSaved();
     password.input.placeholder = kept ? '(저장됨 · 비워 두면 그대로)' : '(선택) 비우면 접속할 때 묻습니다';
     forget.hidden = !kept;
+    // 체크 칸을 숨길 때 체크와 비밀번호 칸 잠금도 푼다(그대로 두면 새 계정의 비밀번호를 칠 수 없다).
+    if (!kept && forgetBox.checked) { forgetBox.checked = false; password.input.disabled = false; }
   };
   for (const input of [target.input, port.input, user.input]) input.addEventListener('input', syncKeep);
 

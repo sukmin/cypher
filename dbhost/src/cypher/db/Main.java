@@ -360,7 +360,9 @@ public final class Main {
     private static void shutdown() {
         List<Future<?>> closing = new ArrayList<>();
         for (Session session : SESSIONS.values()) {
-            session.cancel();
+            // 취소는 옆 스레드에서 한다: 드라이버가 취소하려고 서버에 새로 접속하는 동안(답 없는 서버면 접속 시간 한도까지)
+            // 여기서 기다리면 아래의 3초 한도가 그 뒤에야 시작된다.
+            SIDE.execute(session::cancel);
             try {
                 closing.add(session.worker.submit(session::close));
             } catch (RejectedExecutionException ignored) {

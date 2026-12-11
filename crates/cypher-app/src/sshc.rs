@@ -395,6 +395,15 @@ impl Io {
 
     /// 한 줄을 묻는다. `echo`가 거짓이면 친 글을 보이지 않는다(비밀번호). Ctrl+C·Ctrl+D(빈 줄)·세션 닫기면 None.
     async fn ask(&mut self, prompt: &str, echo: bool) -> Option<String> {
+        // 비밀번호를 묻기 전에 미리 친 것(접속을 기다리며 친 Enter 등)은 버린다: 그대로 읽으면 빈 비밀번호가 나가
+        // 인증 실패 한 번으로 세어진다(OpenSSH도 묻기 전의 입력을 버린다). 창 크기 바뀜은 반영한다.
+        if !echo {
+            while let Ok(input) = self.input.try_recv() {
+                if let Input::Resize(cols, rows) = input {
+                    self.size = (cols, rows);
+                }
+            }
+        }
         self.say(prompt);
         let mut answer = String::new();
         let mut pending: Vec<u8> = Vec::new();
@@ -984,6 +993,12 @@ async fn connect(io: &mut Io, plan: &Plan, env: &SshEnv, scope: &str) -> Login {
     }
     let handshake = client::connect_stream(Arc::new(config), stream, handler);
     tokio::pin!(handshake);
+    // TCP는 받았지만 SSH로 답하지 않는 곳(포트를 잘못 적음, 로드밸런서 뒤의 죽은 서버)이면 키 교환이 끝없이 기다린다.
+    // 연결 시간 제한(ConnectTimeout)만큼 기다리고 그만둔다. 처음 보는 서버의 키를 물은 뒤로는 사용자가 답하는 시간이라 재지 않는다.
+    let wait = plan.timeout.max(Duration::from_secs(10));
+    let deadline = tokio::time::sleep(wait);
+    tokio::pin!(deadline);
+    let mut asked = false;
     // 키 교환이 끝날 때까지, 연결 쪽이 묻는 것(처음 보는 서버의 키)에 답한다.
     let mut handle = loop {
         tokio::select! {
@@ -1000,9 +1015,18 @@ async fn connect(io: &mut Io, plan: &Plan, env: &SshEnv, scope: &str) -> Login {
                     return Login::Stop;
                 }
             },
+            _ = &mut deadline, if !asked => {
+                io.fail(&format!(
+                    "{}이(가) {}초 동안 SSH로 응답하지 않았습니다(SSH 포트가 맞는지 확인하세요)",
+                    host_port(&plan.host, plan.port),
+                    wait.as_secs()
+                ));
+                return Login::Stop;
+            }
             Some(question) = questions.recv() => match question {
                 Ask::Notice(text) => io.say(&format!("{text}\n")),
                 Ask::YesNo(text, reply) => {
+                    asked = true;
                     let mut answer = io.ask(&text, true).await;
                     loop {
                         match answer.as_deref().map(|a| a.trim().to_lowercase()) {

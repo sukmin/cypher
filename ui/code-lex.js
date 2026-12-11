@@ -80,7 +80,7 @@ const SPECS = {
   shell: {
     kw: words('if then else elif fi for while until do done case esac in function select return exit break continue local export readonly declare unset shift source alias set echo cd'),
     consts: words('true false'),
-    line: ['#'], quotes: { '"': 'multi', "'": 'multi' }, raw: "'", dollarVar: true, backslash: true,
+    line: ['#'], quotes: { '"': 'multi', "'": 'multi' }, raw: "'", dollarVar: true, backslash: true, heredoc: true,
   },
   // 배치 파일: 작은따옴표는 문자열이 아니고(REM don't …), REM·::로 시작하는 줄이 주석이다.
   batch: {
@@ -271,6 +271,14 @@ function clikeLine(spec, line, state, out, base = 0, end = line.length) {
     return end;
   }
 
+  // 셸의 heredoc(`cat <<EOF` … `EOF`) 본문은 코드가 아니라 글이다. 그 안의 작은따옴표(It's)가 문자열을 열면
+  // 그 아래가 통째로 뒤집히므로, 끝 낱말 줄까지는 줄 전체를 글로 칠한다.
+  if (state.heredoc && base === 0) {
+    const { word, dash } = state.heredoc;
+    if ((dash ? line.replace(/^\t+/, '') : line).trimEnd() === word) { push(0, end, 'kw'); state.heredoc = null; }
+    else push(0, end, 'str');
+    return;
+  }
   continueBlock();
   while (i < end) {
     const ch = line[i];
@@ -299,6 +307,10 @@ function clikeLine(spec, line, state, out, base = 0, end = line.length) {
     const triple = spec.triple && [].concat(spec.triple).find((mark) => line.startsWith(mark, i));
     // Kotlin의 `"""`와 TOML의 `'''`는 날 문자열이다(역슬래시가 이스케이프가 아니다: `"""C:\Users\"""`).
     if (triple) { push(i, i + triple.length, 'str'); i = readString({ close: triple, multi: true, raw: !!spec.tripleRaw?.includes(triple) }, i + triple.length); prevSignificant = '"'; continue; }
+    if (spec.heredoc && ch === '<' && line.startsWith('<<', i) && line[i + 2] !== '<') {
+      const m = /^<<(-?)\s*(['"]?)([A-Za-z_]\w*)\2/.exec(line.slice(i, end));
+      if (m) { push(i, i + m[0].length, 'str'); state.heredoc = { word: m[3], dash: m[1] === '-' }; i += m[0].length; prevSignificant = '"'; continue; }
+    }
     // 셸: 문자열 밖의 `\'`·`\"`는 따옴표 글자다(문자열을 열지 않는다).
     if (spec.backslash && ch === '\\' && i + 1 < end) { i += 2; prevSignificant = 'a'; prevWord = ''; continue; }
     if (spec.rust && (ch === 'r' || ch === 'b')) {

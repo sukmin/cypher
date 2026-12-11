@@ -372,12 +372,22 @@ final class Session {
         }
     }
 
+    // MySQL은 SQL 글로 보낸다: 사용자가 SQL로 자동 커밋을 켠 뒤 START TRANSACTION으로 연 변경은 드라이버의 commit()이
+    // "자동 커밋이 켜져 있다"며 거절한다.
     void commit() throws SQLException {
-        conn.commit();
+        if (mysql) {
+            try (Statement statement = conn.createStatement()) { statement.execute("COMMIT"); }
+        } else {
+            conn.commit();
+        }
     }
 
     void rollback() throws SQLException {
-        conn.rollback();
+        if (mysql) {
+            try (Statement statement = conn.createStatement()) { statement.execute("ROLLBACK"); }
+        } else {
+            conn.rollback();
+        }
     }
 
     // ───────────────────────── 실행 ─────────────────────────
@@ -424,6 +434,7 @@ final class Session {
                 // 다 읽되 쌓아 두지는 않는다(MySQL): 화면에 보낼 줄만 남기고 나머지는 닫을 때 흘려보낸다.
                 if (whole && mysql && !keep) statement.setFetchSize(Integer.MIN_VALUE);
                 running = statement;
+                if (cancelled) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
                 rows = prepared.execute();
             } else {
                 statement = conn.createStatement();
@@ -433,6 +444,7 @@ final class Session {
                 // 다 읽되 쌓아 두지는 않는다(MySQL): 화면에 보낼 줄만 남기고 나머지는 닫을 때 흘려보낸다.
                 if (whole && mysql && !keep) statement.setFetchSize(Integer.MIN_VALUE);
                 running = statement;
+                if (cancelled) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
                 rows = statement.execute(sql);
             }
             while (results.size() < MAX_RESULTS) {
@@ -938,6 +950,7 @@ final class Session {
             statement.setEscapeProcessing(false);
             statement.setFetchSize(Json.flag(request, "stream") ? Integer.MIN_VALUE : 1000);
             running = statement;
+            if (cancelled) throw new SQLException("내보내기를 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
             try (ResultSet set = statement.executeQuery(sql);
                  Writer out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8), 1 << 16)) {
                 ResultSetMetaData meta = set.getMetaData();

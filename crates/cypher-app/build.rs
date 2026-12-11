@@ -40,7 +40,7 @@ const MAIN: &[&str] = &[
     "s3_conn_test", "s3_vault_text", "s3_vault_write", "s3_drag_out",
     "db_runtime", "db_runtime_install", "db_conns", "db_conn_save", "db_conn_remove", "db_conn_test", "db_connect", "db_disconnect",
     "db_cancel", "db_commit", "db_rollback", "db_schemas", "db_objects", "db_columns", "db_ddl", "db_run", "db_requery", "db_fetch",
-    "db_cursor_close", "db_export", "db_format", "db_keywords", "db_quote", "db_idle", "db_joiner", "db_reset", "app_close_cancel",
+    "db_cursor_close", "db_export", "db_format", "db_keywords", "db_quote", "db_idle", "db_joiner", "db_reset", "db_state", "app_close_cancel",
 ];
 
 fn permissions(commands: &[&str]) -> String {

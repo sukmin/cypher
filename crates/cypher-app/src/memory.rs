@@ -40,6 +40,8 @@ pub struct Transfer {
     target: String,
     /// 가져오기 전에 기존 메모리를 백업해 둔 곳(기존 메모리가 있었을 때만).
     backup: Option<String>,
+    /// 내보낼 곳에 이미 있는 같은 이름의 파일 수. 0이 아니면 아무것도 복사하지 않은 것이다(덮어쓸지 물은 뒤 다시 부른다).
+    clash: usize,
 }
 
 // ───────────────────────── 위치 ─────────────────────────
@@ -522,12 +524,61 @@ pub async fn memory_report(cwd: String, skip: Vec<String>) -> Result<String, Str
 // ───────────────────────── 내보내기·가져오기 ─────────────────────────
 
 /// 색인 두 개를 합친다: 기존 줄은 그대로 두고, 들어온 것 중 없는 줄만 뒤에 붙인다.
+///
+/// 같은 메모리를 가리키는 줄은 글자가 아니라 링크 대상으로 가린다(설명만 달라진 줄을 또 붙이면 가져올 때마다 같은 메모리의
+/// 줄이 늘어난다). 메모리 파일은 들어온 것으로 덮으므로, 그 메모리만 가리키는 줄끼리는 기존 줄을 들어온 줄로 바꿔 끼운다.
+/// 기존 색인의 줄 끝(CRLF)은 그대로 둔다.
 fn merge_index(existing: &str, incoming: &str) -> String {
-    let mut merged: Vec<&str> = existing.lines().collect();
-    let known: std::collections::HashSet<&str> = merged.iter().map(|l| l.trim()).collect();
-    merged.extend(incoming.lines().filter(|l| !l.trim().is_empty() && !known.contains(l.trim())));
-    let mut text = merged.join("\n");
-    text.push('\n');
+    use cypher_memory::memfolder::same_name;
+    let (have, theirs) = (Index::new(existing), Index::new(incoming));
+    let known: std::collections::HashSet<&str> = existing.lines().map(str::trim).collect();
+    let mut swapped: HashMap<usize, &str> = HashMap::new(); // 기존 줄 번호(1부터) → 바꿔 끼울 줄
+    let mut added: Vec<&str> = Vec::new();
+    let mut added_targets: Vec<&str> = Vec::new();
+    for (i, line) in incoming.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || known.contains(trimmed) {
+            continue;
+        }
+        let links: Vec<_> = theirs.entries().iter().filter(|e| e.line == i + 1).collect();
+        let Some(first) = links.first() else {
+            added.push(line); // 링크가 없는 줄(머리말, 설명 글)
+            continue;
+        };
+        if theirs.only_points_at(i + 1, &first.target) {
+            if let Some(old) = have.entries_for(&first.target).next() {
+                if have.only_points_at(old.line, &first.target) {
+                    swapped.insert(old.line, line);
+                }
+                continue;
+            }
+        }
+        let listed = |target: &str| have.has(target) || added_targets.iter().any(|t| same_name(t, target));
+        if links.iter().all(|e| listed(&e.target)) {
+            continue;
+        }
+        added_targets.extend(links.iter().map(|e| e.target.as_str()));
+        added.push(line);
+    }
+    let eol = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut text = String::with_capacity(existing.len() + incoming.len());
+    for (i, chunk) in existing.split_inclusive('\n').enumerate() {
+        match swapped.get(&(i + 1)) {
+            Some(line) => {
+                let body = chunk.trim_end_matches(['\r', '\n']);
+                text.push_str(line);
+                text.push_str(&chunk[body.len()..]);
+            }
+            None => text.push_str(chunk),
+        }
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push_str(eol);
+    }
+    for line in added {
+        text.push_str(line);
+        text.push_str(eol);
+    }
     text
 }
 
@@ -567,16 +618,26 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(&b) || b.starts_with(&a)
 }
 
-fn export(memory: &Path, dest: &Path) -> Result<Transfer, String> {
-    if list_files(memory).is_empty() {
+/// `overwrite`가 거짓이면 내보낼 곳에 같은 이름의 파일이 있을 때 복사하지 않고 그 수만 알린다
+/// (다른 프로젝트의 메모리 폴더를 골랐을 때 그쪽 색인과 메모리가 말없이 덮이지 않게).
+fn export(memory: &Path, dest: &Path, overwrite: bool) -> Result<Transfer, String> {
+    let files = list_files(memory);
+    if files.is_empty() {
         return Err("이 폴더에는 내보낼 메모리가 없습니다".into());
     }
     if overlaps(memory, dest) {
         return Err("메모리 폴더나 그 하위 폴더로는 내보낼 수 없습니다".into());
     }
+    let target = dest.to_string_lossy().into_owned();
+    if !overwrite {
+        let clash = files.iter().filter(|relative| dest.join(relative).exists()).count();
+        if clash > 0 {
+            return Ok(Transfer { copied: 0, target, backup: None, clash });
+        }
+    }
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let copied = copy_tree(memory, dest, false).map_err(|e| e.to_string())?;
-    Ok(Transfer { copied, target: dest.to_string_lossy().into_owned(), backup: None })
+    Ok(Transfer { copied, target, backup: None, clash: 0 })
 }
 
 fn import(memory: &Path, source: &Path) -> Result<Transfer, String> {
@@ -600,14 +661,18 @@ fn import(memory: &Path, source: &Path) -> Result<Transfer, String> {
         backup = Some(dir.to_string_lossy().into_owned());
     }
     fs::create_dir_all(memory).map_err(|e| e.to_string())?;
-    let copied = copy_tree(source, memory, true).map_err(|e| e.to_string())?;
-    Ok(Transfer { copied, target: memory.to_string_lossy().into_owned(), backup })
+    // 복사하다 멈추면 앞의 파일은 이미 들어와 있다. 그 사실과 백업해 둔 곳을 함께 알린다.
+    let copied = copy_tree(source, memory, true).map_err(|e| {
+        let kept = backup.as_ref().map(|dir| format!(" 가져오기 전의 메모리: {dir}")).unwrap_or_default();
+        format!("{e} (일부 파일은 이미 복사되었을 수 있습니다.{kept})")
+    })?;
+    Ok(Transfer { copied, target: memory.to_string_lossy().into_owned(), backup, clash: 0 })
 }
 
 /// 이 폴더의 메모리를 `dest`로 복사한다.
 #[tauri::command]
-pub async fn memory_export(cwd: String, dest: String) -> Result<Transfer, String> {
-    export(&memory_dir(&locations()?, &cwd), Path::new(&dest))
+pub async fn memory_export(cwd: String, dest: String, overwrite: Option<bool>) -> Result<Transfer, String> {
+    export(&memory_dir(&locations()?, &cwd), Path::new(&dest), overwrite.unwrap_or(false))
 }
 
 /// `source`의 메모리를 이 폴더의 메모리로 들여온다.
@@ -646,13 +711,34 @@ mod tests {
         fs::write(a.join("ga.md"), "가").unwrap();
         fs::write(a.join("sub").join("na.md"), "나").unwrap();
 
-        let exported = export(&a, &out).unwrap();
+        let exported = export(&a, &out, false).unwrap();
         assert_eq!(exported.copied, 3);
         assert_eq!(fs::read_to_string(out.join("sub").join("na.md")).unwrap(), "나");
+        // 같은 곳에 다시 내보내면 덮어쓰기 전에 묻는다(아무것도 복사하지 않고 겹치는 수만 알린다).
+        fs::write(out.join("ga.md"), "바뀜").unwrap();
+        let again = export(&a, &out, false).unwrap();
+        assert_eq!((again.copied, again.clash), (0, 3));
+        assert_eq!(fs::read_to_string(out.join("ga.md")).unwrap(), "바뀜");
+        assert_eq!(export(&a, &out, true).unwrap().copied, 3);
+        assert_eq!(fs::read_to_string(out.join("ga.md")).unwrap(), "가");
 
         let imported = import(&b, &out).unwrap();
         assert_eq!((imported.copied, imported.backup.is_none()), (3, true));
         assert_eq!(fs::read_to_string(b.join("ga.md")).unwrap(), "가");
+    }
+
+    #[test]
+    fn 색인을_합칠_때_같은_메모리의_줄은_하나만_둔다() {
+        // 설명만 달라진 줄은 들어온 것으로 바꾸고, 새 메모리만 덧붙인다. 기존 줄 끝(CRLF)은 그대로 둔다.
+        let existing = "# 메모리\r\n- [가](ga.md) — 옛 설명\r\n- [나](na.md) — 그대로\r\n";
+        let incoming = "- [가](ga.md) — 새 설명\n- [나](na.md) — 그대로\n- [다](da.md) — 새 메모리\n";
+        assert_eq!(
+            merge_index(existing, incoming),
+            "# 메모리\r\n- [가](ga.md) — 새 설명\r\n- [나](na.md) — 그대로\r\n- [다](da.md) — 새 메모리\r\n"
+        );
+        // 두 번 가져와도 늘지 않는다.
+        let once = merge_index(existing, incoming);
+        assert_eq!(merge_index(&once, incoming), once);
     }
 
     #[test]
@@ -687,9 +773,9 @@ mod tests {
         let root = fresh("reject");
         let memory = root.join("memory");
         fs::create_dir_all(&memory).unwrap();
-        assert!(export(&memory, &root.join("out")).is_err()); // 내보낼 것이 없음
+        assert!(export(&memory, &root.join("out"), false).is_err()); // 내보낼 것이 없음
         fs::write(memory.join("a.md"), "x").unwrap();
-        assert!(export(&memory, &memory.join("inside")).is_err()); // 자기 안으로
+        assert!(export(&memory, &memory.join("inside"), false).is_err()); // 자기 안으로
         assert!(import(&memory, &memory).is_err()); // 자기 자신에서
         let empty = root.join("empty");
         fs::create_dir_all(&empty).unwrap();

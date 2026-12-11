@@ -68,9 +68,10 @@ pub fn mindmap_read(id: String) -> Result<Option<String>, String> {
     }))
 }
 
+/// `base`: 화면이 마지막으로 읽거나 쓴 글(주면 파일이 그사이 밖에서 바뀌었을 때 쓰지 않는다. `memo::write_store`).
 #[tauri::command]
-pub fn mindmap_write(id: String, text: String) -> Result<(), String> {
-    crate::memo::write_safely(&stored(&id)?, text.as_bytes())
+pub fn mindmap_write(id: String, text: String, base: Option<String>) -> Result<(), String> {
+    crate::memo::write_store(&stored(&id)?, &text, base.as_deref())
 }
 
 /// 항목을 닫는다. `keep`이면 내용을 `closed` 폴더로 옮기고 그 경로를 돌려준다.

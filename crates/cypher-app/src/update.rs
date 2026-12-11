@@ -118,6 +118,12 @@ fn agent(seconds: u64) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(seconds)).redirects(5).build()
 }
 
+/// 패키지 내려받기용: 전체 시간 제한(본문 읽기까지 포함된다)을 두지 않고, 받는 것이 멈췄을 때만 그만둔다.
+/// 전체 제한이면 느린 연결(약 70MB를 300초에 받지 못하는 속도)에서 매번 끝까지 받지 못하고 실패한다.
+fn download_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(60)).redirects(5).build()
+}
+
 fn latest() -> Result<Release, String> {
     let body = agent(15)
         .get(LATEST_URL)
@@ -181,7 +187,7 @@ type Report<'a> = &'a dyn Fn(&'static str, u64, u64);
 /// 묶음을 받아 `to`에 저장한다. 받으면서 SHA-256을 구해 `asset`의 것과 견준다. 받는 양은 1%가 바뀔 때마다 알린다.
 fn download(asset: &Asset, to: &Path, report: Report) -> Result<(), String> {
     let expected = asset.sha256.as_deref().ok_or("패키지의 체크섬이 없습니다")?;
-    let response = agent(300).get(&asset.url).set("User-Agent", "Cypher").call().map_err(|e| format!("패키지를 다운로드하지 못했습니다: {e}"))?;
+    let response = download_agent().get(&asset.url).set("User-Agent", "Cypher").call().map_err(|e| format!("패키지를 다운로드하지 못했습니다: {e}"))?;
     let mut reader = response.into_reader().take(MAX_SIZE + 1);
     let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();

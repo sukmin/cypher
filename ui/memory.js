@@ -226,18 +226,23 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     for (const key of ['rules', 'memories']) {
       if (picked[key] && data && !entryOf(picked[key]) && !data.plan.some((row) => sameFile(row.path, picked[key]))) picked[key] = '';
     }
-    file = null;
+    // 보던 파일은 새 내용이 올 때까지 그대로 그린다(지우면 "읽는 중…"으로 바뀌었다가 맨 위로 올라가고, 줄을 보러 온 원문 보기가 풀린다).
+    const again = !!current() && sameFile(file?.path, current());
+    if (!again) file = null;
     draw();
-    if (current()) await loadFile(current());
+    if (current()) await loadFile(current(), 0, again);
     if (hits) find();
   }
 
   /** 지금 화면에서 고른 파일의 내용을 읽어 온다. */
-  async function loadFile(path, line = 0) {
+  /** `again`: 보던 파일을 다시 읽는다(보던 자리·원문 보기를 그대로 둔다). */
+  async function loadFile(path, line = 0, again = false) {
     const seq = ++fileSeq;
-    jump = line;
-    peek = line > 0;
-    file = null;
+    if (!again) {
+      jump = line;
+      peek = line > 0;
+      file = null;
+    }
     fileError = '';
     const entry = entryOf(path);
     if (!path || (entry && !entry.exists)) return drawView();
@@ -355,13 +360,18 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     if (!got) return;
     if (!out && !confirm(`선택한 폴더의 메모리 파일(.md)을 이 폴더의 메모리로 가져옵니다.\n이름이 같은 파일은 덮어쓰고 색인(MEMORY.md)은 합칩니다. 기존 메모리는 먼저 백업합니다.\n\n${got}`)) return;
     try {
-      const done = await invoke(command, out ? { cwd: root, dest: got } : { cwd: root, source: got });
+      let done = await invoke(command, out ? { cwd: root, dest: got } : { cwd: root, source: got });
+      if (out && done.clash) {
+        if (!confirm(`내보낼 폴더에 이름이 같은 파일이 ${done.clash}개 있습니다. 덮어쓸까요?\n\n${got}`)) return setStatus('내보내기를 취소했습니다.');
+        done = await invoke(command, { cwd: root, dest: got, overwrite: true });
+      }
       setStatus(out
         ? `메모리 파일 ${done.copied}개를 내보냈습니다: ${done.target}`
         : `메모리 파일 ${done.copied}개를 가져왔습니다(새 세션부터 적용).${done.backup ? ` 백업: ${done.backup}` : ''}`);
       if (!out) load();
     } catch (err) {
       setStatus(`메모리 ${out ? '내보내기' : '가져오기'} 실패: ${err}`);
+      if (!out) load(); // 일부 파일은 이미 들어왔을 수 있다: 목록을 지금 상태로 맞춘다.
     }
   }
 
@@ -603,6 +613,9 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
   // ── 파일 보기(지시·메모리 화면의 오른쪽)
   function drawView() {
     if (disposed || hits || (page !== 'rules' && page !== 'memories')) return;
+    // 오른쪽의 칸(규칙의 경로 확인)에서 한글을 조합하는 중이면 갈아 끼우지 않는다(칸이 DOM에서 떨어져 치던 글자가 끊긴다).
+    // 조합이 끝나면 미뤄 둔 다시 그리기가 돈다.
+    if (typingIn?.isConnected && $view.contains(typingIn) && document.activeElement === typingIn) { drawHeld = true; return; }
     const path = current();
     // 목록에서 고른 줄 표시를 맞춘다.
     for (const node of $body.querySelectorAll('.mem-row[data-path]')) node.classList.toggle('sel', sameFile(node.dataset.path, path));

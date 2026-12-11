@@ -122,6 +122,25 @@ pub(crate) fn write_safely(path: &Path, bytes: &[u8]) -> Result<(), String> {
     direct
 }
 
+/// 저장소 파일(할 일·마인드맵·ERD)을 쓴다. `base`를 주면 지금 파일의 글이 그것과 같을 때만 쓴다:
+/// 화면이 고치는 동안 밖에서(같은 워크스페이스의 Claude가 파일을 직접 고침) 바뀐 것을 말없이 덮지 않는다.
+/// 줄 끝(CRLF·CR)은 견주지 않는다. 파일이 없으면 덮을 것이 없으니 쓴다.
+pub(crate) fn write_store(path: &Path, text: &str, base: Option<&str>) -> Result<(), String> {
+    if let Some(base) = base {
+        if let Ok(bytes) = fs::read(path) {
+            let now = match cypher_core::textfile::decode(&bytes) {
+                Ok(decoded) => decoded.text,
+                Err(_) => String::from_utf8_lossy(&bytes).into_owned(),
+            };
+            let plain = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+            if plain(&now) != plain(base) {
+                return Err(format!("{CHANGED_ON_DISK}: 저장된 내용이 밖에서 바뀌었습니다"));
+            }
+        }
+    }
+    write_safely(path, text.as_bytes())
+}
+
 /// 파일의 고친 시각(1970년부터의 밀리초). 파일이 없거나 파일이 아니면 None.
 /// 문서 항목의 `reader_stamp`와 같은 기준이라, 화면은 그 명령으로 지금 시각을 물어 이 값과 견줄 수 있다.
 fn stamp_of(path: &Path) -> Option<f64> {
@@ -349,6 +368,29 @@ mod tests {
         assert_eq!((file.text.as_str(), file.encoding, file.eol), ("바꾼 줄\n둘째 줄", textfile::CP949, textfile::CRLF));
         // 임시 파일이 남지 않는다.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn 저장소_파일이_밖에서_바뀌었으면_자동_저장이_덮지_않는다() {
+        let dir = std::env::temp_dir().join("cypher-store-base-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t1.md");
+        // 파일이 없으면 덮을 것이 없으니 쓴다.
+        write_store(&path, "- [ ] 하나\n", Some("")).unwrap();
+        // 화면이 마지막으로 본 글과 같으면 쓴다(줄 끝 형식은 견주지 않는다).
+        fs::write(&path, "- [ ] 하나\r\n").unwrap();
+        write_store(&path, "- [x] 하나\n", Some("- [ ] 하나\n")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "- [x] 하나\n");
+        // 그사이 밖에서(Claude가 파일을 직접) 고쳤으면 쓰지 않고 구분되는 오류를 돌려준다.
+        fs::write(&path, "- [x] 하나\n- [ ] 둘\n").unwrap();
+        let refused = write_store(&path, "- [x] 하나\n- [x] 셋\n", Some("- [x] 하나\n")).unwrap_err();
+        assert!(refused.starts_with(CHANGED_ON_DISK), "{refused}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "- [x] 하나\n- [ ] 둘\n");
+        // 견주지 않으면(base 없음) 예전처럼 쓴다.
+        write_store(&path, "끝\n", None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "끝\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

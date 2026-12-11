@@ -449,6 +449,14 @@ impl Stream {
             request.headers.push(("range".into(), format!("bytes={from}-")));
         }
         let response = self.shared.client.send(&request, Body::None).map_err(|fail| fail.text)?;
+        // 이어 받기: 저장소가 범위 요청을 무시하고 처음부터 보내면(200) 앞부분이 뒤에 다시 붙은 파일이 된다. 받지 않고 실패로 둔다.
+        if from > 0 {
+            let ranged = response.status() == 206
+                && response.header("content-range").is_some_and(|range| range.trim().starts_with(&format!("bytes {from}-")));
+            if !ranged {
+                return Err("저장소가 이어 받기를 지원하지 않습니다. 처음부터 다시 받아 주세요.".into());
+            }
+        }
         Ok(Box::new(response.into_reader()))
     }
 
@@ -793,6 +801,7 @@ fn track(app: AppHandle, handle: u32, shared: Arc<Shared>) {
             }
             run.event.bytes = shared.bytes.load(Ordering::SeqCst);
             run.event.done = shared.files.load(Ordering::SeqCst);
+            run.event.succeeded = run.event.done; // 받아 간 파일 수(실패는 아래에서 따로 적는다)
             run.event.current = Shared::lock(&shared.current).clone();
             for (key, why) in std::mem::take(&mut *Shared::lock(&shared.failures)) {
                 run.note(&key, &why);
@@ -802,7 +811,14 @@ fn track(app: AppHandle, handle: u32, shared: Arc<Shared>) {
                 Some(Err(why)) => Some(why.clone()),
                 _ => None,
             };
-            let settled = shared.released.load(Ordering::SeqCst) && !shared.in_op.load(Ordering::SeqCst);
+            let released = shared.released.load(Ordering::SeqCst);
+            let settled = released && !shared.in_op.load(Ordering::SeqCst);
+            // 끝났다는 알림(EndOperation)은 이 객체로만 온다. 받는 중이라던 탐색기가 알리지 않고 객체를 놓았으면(탐색기가 죽거나
+            // 다시 시작됨) 그 알림은 영영 오지 않는다: 남은 일을 거두고 끝낸다(그러지 않으면 이 작업이 취소할 때까지 계속 돈다).
+            if end.is_none() && released && !settled {
+                shared.cancel();
+                return Err(listing_error.unwrap_or_else(|| "탐색기가 복사를 마치지 않고 끝났습니다.".into()));
+            }
             let finished = matches!(end, Some(End::Done)) || (end.is_none() && settled);
             match end {
                 _ if finished => {

@@ -446,6 +446,7 @@ fn main() {
             db::db_conn_test,
             db::db_disconnect,
             db::db_idle,
+            db::db_state,
             db::db_joiner,
             db::db_reset,
             db::db_cancel,

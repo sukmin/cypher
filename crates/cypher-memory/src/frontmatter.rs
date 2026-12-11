@@ -118,7 +118,28 @@ fn parse_map(lines: &[&str], i: &mut usize, indent: usize) -> Vec<(String, Value
         let v = v.trim();
         *i += 1;
         if !v.is_empty() {
-            out.push((key, parse_inline(v)));
+            // 여러 줄 값: `description: >`(접어 이음)·`|`(줄 그대로) 다음의 더 들여쓴 줄들이 값이다.
+            if let Some(folded) = block_scalar_style(v) {
+                out.push((key, Value::Str(block_scalar(lines, i, ind, folded))));
+                continue;
+            }
+            let mut value = parse_inline(v);
+            // 따옴표 없는 값이 더 들여쓴 다음 줄로 이어지면 공백 하나로 이어 붙인다.
+            if let Value::Str(text) = &mut value {
+                if !v.starts_with(['"', '\'', '[', '{']) {
+                    while *i < lines.len() {
+                        let next = lines[*i];
+                        let t = next.trim();
+                        if t.is_empty() || indent_of(next) <= ind || t.starts_with('#') || t.starts_with("- ") || t.contains(": ") || t.ends_with(':') {
+                            break;
+                        }
+                        text.push(' ');
+                        text.push_str(strip_comment(t));
+                        *i += 1;
+                    }
+                }
+            }
+            out.push((key, value));
             continue;
         }
         // 값이 비어 있으면 다음 줄들이 리스트이거나 중첩 맵이다.
@@ -142,6 +163,56 @@ fn parse_map(lines: &[&str], i: &mut usize, indent: usize) -> Vec<(String, Value
             }
         }
         out.push((key, Value::Str(String::new())));
+    }
+    out
+}
+
+/// `>`·`|`(뒤에 `-`·`+`·숫자, 주석이 붙을 수 있다)면 여러 줄 값의 시작이다. `>`(접어 이음)이면 `Some(true)`.
+fn block_scalar_style(v: &str) -> Option<bool> {
+    let head = v.split(" #").next().unwrap_or(v).trim_end();
+    let folded = match head.chars().next()? {
+        '>' => true,
+        '|' => false,
+        _ => return None,
+    };
+    head[1..].chars().all(|c| c == '-' || c == '+' || c.is_ascii_digit()).then_some(folded)
+}
+
+/// 여러 줄 값의 본문: 키보다 더 들여쓴 줄(사이의 빈 줄 포함)을 모은다. 접어 이음이면 줄을 공백으로, 빈 줄은 줄바꿈으로 잇는다.
+fn block_scalar(lines: &[&str], i: &mut usize, key_indent: usize, folded: bool) -> String {
+    let mut body: Vec<&str> = Vec::new();
+    let mut base: Option<usize> = None;
+    while *i < lines.len() {
+        let line = lines[*i];
+        if line.trim().is_empty() {
+            body.push("");
+            *i += 1;
+            continue;
+        }
+        let ind = indent_of(line);
+        if ind <= key_indent {
+            break;
+        }
+        let base = *base.get_or_insert(ind);
+        body.push(line.get(base.min(ind)..).unwrap_or(line.trim_start()));
+        *i += 1;
+    }
+    while body.last() == Some(&"") {
+        body.pop();
+    }
+    if !folded {
+        return body.join("\n");
+    }
+    let mut out = String::new();
+    for part in body {
+        if part.is_empty() {
+            out.push('\n');
+        } else {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push(' ');
+            }
+            out.push_str(part);
+        }
     }
     out
 }
@@ -278,6 +349,16 @@ pub fn yaml_scalar(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn 여러_줄_값을_읽는다() {
+        let fm = super::parse_block("name: 이름\ndescription: >\n  첫 줄\n  둘째 줄\nbody: |\n  가\n  나: 다\nplain: 하나\n  둘\ntype: user\n");
+        let get = |k: &str| fm.entries.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        assert_eq!(get("description"), Some(super::Value::Str("첫 줄 둘째 줄".into())));
+        assert_eq!(get("body"), Some(super::Value::Str("가\n나: 다".into())));
+        assert_eq!(get("plain"), Some(super::Value::Str("하나 둘".into())));
+        assert_eq!(get("type"), Some(super::Value::Str("user".into())));
+    }
+
     use super::*;
 
     #[test]

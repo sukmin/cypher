@@ -432,7 +432,7 @@ const MAX_PAGE_HEIGHT: f64 = 30_000.0;
 pub fn capture(cdp: &dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value, String>, full: bool) -> Result<Captured, String> {
     use serde_json::json;
     let script = "(() => { const d = document.documentElement, b = document.body; return { \
-        url: location.href, title: document.title, dpr: devicePixelRatio, \
+        url: location.href, title: (document.title.toWellFormed ? document.title.toWellFormed() : document.title), dpr: devicePixelRatio, \
         width: Math.max(d.scrollWidth, b ? b.scrollWidth : 0, innerWidth), \
         height: Math.max(d.scrollHeight, b ? b.scrollHeight : 0, innerHeight) }; })()";
     let reply = cdp("Runtime.evaluate", json!({ "expression": script, "returnByValue": true }))?;

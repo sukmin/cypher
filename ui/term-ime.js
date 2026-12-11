@@ -60,6 +60,21 @@ export function steadyComposition(term) {
     helper.updateCompositionElements();
   };
   helper.compositionend = () => {}; // 확정된 글은 아래에서 사건의 글로 보낸다(xterm.js는 이 함수에 사건을 넘기지 않는다).
+
+  // 창 전체가 초점을 잃을 때(Alt+Tab, 다른 프로그램을 누름, 확인 창)는 입력칸을 떠났다는 사건(blur)이 조합 확정보다 먼저 올 수 있다.
+  // xterm.js는 그때 입력칸을 비우는데, 조합 중에 비우면 조합이 깨져 확정 사건이 오지 않고 그 음절이 사라진다.
+  // 조합 중이면 떠남 처리를 확정 사건 뒤로 미룬다(돌아와 다시 초점을 받으면 미룬 것은 버린다).
+  const blur = typeof core._handleTextAreaBlur === 'function' ? core._handleTextAreaBlur.bind(core) : null;
+  let blurLater = false;
+  if (blur) {
+    core._handleTextAreaBlur = () => {
+      if (helper._isComposing) { blurLater = true; return; }
+      blurLater = false;
+      blur();
+    };
+    input.addEventListener('focus', () => { blurLater = false; });
+  }
+
   input.addEventListener('compositionend', (ev) => {
     stop();
     const data = ev.data || '';
@@ -67,6 +82,10 @@ export function steadyComposition(term) {
     sentEarly = null;
     if (before == null) emit(data);
     else if (data !== before) emit(data.startsWith(before) ? data.slice(before.length) : data);
+    if (blurLater) {
+      blurLater = false;
+      if (document.activeElement !== input || !document.hasFocus()) blur();
+    }
   });
   helper._finalizeComposition = () => early();
   helper.keydown = (ev) => {
@@ -104,6 +123,19 @@ export function settleComposition(term) {
   if (typeof helper?._finalizeComposition !== 'function') return false;
   if (helper._isComposing || helper._isSendingComposition) helper._finalizeComposition(false);
   return true;
+}
+
+/**
+ * 터미널에 글을 붙여넣는다. 한글을 조합하는 중이면 xterm.js의 붙여넣기(입력칸을 비운다)를 쓰지 않고 같은 가공만 해서 보낸다:
+ * 조합 중에 입력칸을 비우면 조합이 깨진다(클립보드를 읽는 사이에 사용자가 한글을 치기 시작한 경우).
+ */
+export function pasteText(term, text) {
+  const core = term?._core;
+  const composing = core?._compositionHelper?._isComposing;
+  if (!composing || typeof core?.coreService?.triggerDataEvent !== 'function') return term.paste(text);
+  let data = String(text ?? '').replace(/\r?\n/g, '\r');
+  if (term.modes?.bracketedPasteMode && term.options?.ignoreBracketedPasteMode !== true) data = `\x1b[200~${data}\x1b[201~`;
+  core.coreService.triggerDataEvent(data, true);
 }
 
 /** 터미널의 숨은 입력칸(xterm.js가 키 입력을 받는 textarea)을 비운다. 글자를 조합하는 중에는 건드리지 않는다. */

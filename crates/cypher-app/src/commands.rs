@@ -253,9 +253,14 @@ pub fn session_create(
     // SSH 세션: 앱의 기본 `ssh` 프로필. 사용자가 설정 파일에서 같은 번호로 인자까지 적어 둔 프로필(예전부터 쓰던 것)은
     // 그 인자대로 띄우는 보통 프로필로 둔다(접속할 곳을 덧붙이면 그것이 원격 명령으로 실행된다).
     let is_ssh = profile.id == cypher_core::profile::SSH_PROFILE && profile.args.is_empty();
-    let cwd = PathBuf::from(cwd);
+    let mut cwd = PathBuf::from(cwd);
     if !cwd.is_dir() {
-        return Err(format!("폴더가 없습니다: {}", cwd.display()));
+        // 내장 SSH는 이 컴퓨터의 폴더를 쓰지 않는다: 워크스페이스 폴더가 없어졌거나 아직 연결되지 않은 네트워크 드라이브여도
+        // 접속은 되게 사용자 폴더에서 띄운다(ssh.exe로 띄울 때도 그것으로 충분하다).
+        if !is_ssh {
+            return Err(format!("폴더가 없습니다: {}", cwd.display()));
+        }
+        cwd = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\"));
     }
     // 출력 기록: 출력이 화면으로 가는 길에서 함께 받는다(기록을 켜기 전에는 아무것도 하지 않는다).
     let log = Log::default();
@@ -370,6 +375,9 @@ pub fn session_create(
         let mcp = state.mcp.then(|| crate::write_mcp_config(state.status_port, &state.token, id)).flatten();
         Some((settings, mcp))
     };
+    // 이 세션에 붙인 설정 파일들(claude-settings-…·mcp-…). 세션이 끝나면 지운다: 앱을 켤 때만 치우면
+    // 며칠씩 띄워 둔 창에서 세션을 열고 닫을 때마다 쌓인다.
+    let mut made: Vec<PathBuf> = Vec::new();
     if profile.claude {
         if let Some(session) = resume {
             if !is_session_id(&session) {
@@ -392,15 +400,18 @@ pub fn session_create(
                 if let Some(mcp) = mcp {
                     args.push("--mcp-config".into());
                     args.push(mcp.to_string_lossy().into_owned());
+                    made.push(mcp);
                 }
                 args.push("--settings".into());
                 args.push(settings.to_string_lossy().into_owned());
+                made.push(settings);
             }
             // 전달 프로그램이 없어도 Cypher 도구는 붙일 수 있으면 붙인다(전달 프로그램이 없으면 설정 파일도 만들어지지 않는다).
             None => {
                 if let Some(mcp) = state.mcp.then(|| crate::write_mcp_config(state.status_port, &state.token, id)).flatten() {
                     args.push("--mcp-config".into());
                     args.push(mcp.to_string_lossy().into_owned());
+                    made.push(mcp);
                 }
             }
         }
@@ -418,8 +429,10 @@ pub fn session_create(
             if let Some(shim) = &state.shim {
                 if let Some((settings, mcp)) = attach(&mut env) {
                     env.push(("CYPHER_CLAUDE_SETTINGS".into(), settings.to_string_lossy().into_owned()));
+                    made.push(settings);
                     if let Some(mcp) = mcp {
                         env.push(("CYPHER_CLAUDE_MCP".into(), mcp.to_string_lossy().into_owned()));
+                        made.push(mcp);
                     }
                     path_first = Some(shim.clone());
                 }
@@ -457,6 +470,10 @@ pub fn session_create(
             // 표에서 먼저 빼야 그사이 기록을 새로 시작하지 못한다.
             exit_app.state::<AppState>().sessions.lock().unwrap().remove(&id);
             exit_log.close();
+            // 끝난 세션의 설정 파일은 다시 읽히지 않는다.
+            for path in &made {
+                let _ = std::fs::remove_file(path);
+            }
             let _ = exit_app.emit("session-exit", ExitPayload { id, code });
         },
     )
@@ -554,9 +571,12 @@ fn session(state: &State<'_, AppState>, id: u32) -> Result<Arc<Term>, String> {
 /// 창 스레드에서 하지 않는다: 세션이 입력을 받지 못하는 동안(출력이 밀려 읽기를 멈춰 둔 사이의 큰 붙여넣기)에는
 /// 쓰기가 막히는데, 창 스레드가 막히면 읽기를 다시 시작하라는 명령(`session_pause`)도 처리하지 못해 서로 기다리게 된다.
 /// 화면은 한 번에 하나씩 보내고 끝나기를 기다리므로 입력 순서는 그대로다.
-#[tauri::command(async)]
-pub fn session_write(state: State<'_, AppState>, id: u32, data: String) -> Result<(), String> {
-    session(&state, id)?.write(data.as_bytes())
+/// 막히는 쓰기는 tokio 작업 스레드가 아니라 막혀도 되는 스레드에서 한다: 작업 스레드가 모두 막히면 `session_pause` 같은
+/// 다른 비동기 명령을 돌릴 스레드가 없다(동시 입력으로 여러 세션에 큰 글을 붙인 경우).
+#[tauri::command]
+pub async fn session_write(state: State<'_, AppState>, id: u32, data: String) -> Result<(), String> {
+    let term = session(&state, id)?;
+    tauri::async_runtime::spawn_blocking(move || term.write(data.as_bytes())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -634,10 +654,11 @@ pub async fn session_log_stop(state: State<'_, AppState>, id: u32) -> Result<Opt
     tauri::async_runtime::spawn_blocking(move || term.log.stop().map(|path| path.to_string_lossy().into_owned())).await.map_err(|e| e.to_string())
 }
 
-/// 한 줄에서 링크를 찾는다. 느린 드라이브에서 창이 멈추지 않도록 작업 스레드에서 돈다.
+/// 한 줄에서 링크를 찾는다. 후보마다 파일이 있는지 보는데(막히는 호출), 느린 드라이브에서 창 스레드나 tokio 작업 스레드를
+/// 붙잡지 않도록(붙잡으면 터미널 입력 `session_write`까지 멈춘다) 막혀도 되는 스레드에서 한다.
 #[tauri::command]
 pub async fn link_detect(text: String, cwd: String) -> Vec<LinkSpan> {
-    links::detect(&text, Path::new(&cwd))
+    tauri::async_runtime::spawn_blocking(move || links::detect(&text, Path::new(&cwd))).await.unwrap_or_default()
 }
 
 /// PATH에서 프로그램을 찾는다. 확장자가 없으면 PATHEXT 순서로 붙여 본다(`code` → `code.cmd`).

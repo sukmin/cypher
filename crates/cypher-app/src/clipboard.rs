@@ -26,13 +26,14 @@ fn paste_dir() -> Option<PathBuf> {
     Some(crate::data_dir()?.join("paste"))
 }
 
-/// 공백이 든 경로는 따옴표로 감싼다.
+/// 셸에 넣는 경로: 영문 글자·숫자·`_`·`.`·`:`·`\`·`/`·`-`만 있으면 그대로, 아니면 따옴표로 감싼다
+/// (공백만 보면 `R&D`·`보고서(1).txt`가 cmd·PowerShell에서 명령이나 식으로 읽힌다). 화면(main.js)의 규칙과 같다.
 fn quote(path: &Path) -> String {
     let s = path.to_string_lossy();
-    if s.contains(' ') {
-        format!("\"{s}\"")
-    } else {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.:\\/-".contains(c)) {
         s.into_owned()
+    } else {
+        format!("\"{s}\"")
     }
 }
 

@@ -729,7 +729,8 @@ fn is_builtin(name: &str) -> bool {
     name == HMAC || BUILTINS.contains(&name)
 }
 
-fn masked_header<'a>(key: &str, value: &'a str) -> &'a str {
+/// 기록·도구 답에 적을 헤더 값: 인증·쿠키 헤더는 가린다.
+pub fn masked_header<'a>(key: &str, value: &'a str) -> &'a str {
     if SECRET_HEADERS.contains(&key.to_ascii_lowercase().as_str()) {
         "***"
     } else {

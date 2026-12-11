@@ -403,7 +403,10 @@ fn send(request: &HttpRequest, headers: &[(String, String)], payload: Option<&[u
         names.iter().flat_map(|name| response.all(name).into_iter().map(move |value| (name.clone(), value.to_string()))).collect();
     // gzip으로 줄여 온 본문은 풀어서 보여 준다(헤더에는 받은 그대로 `content-encoding: gzip`이 보인다).
     let gzipped = response.header("content-encoding").is_some_and(|value| value.trim().eq_ignore_ascii_case("gzip"));
-    let reader: Box<dyn Read> = if gzipped { Box::new(flate2::read::GzDecoder::new(response.into_reader())) } else { Box::new(response.into_reader()) };
+    // 본문이 빈 응답(HEAD, 204, 304)에 gzip 표시가 붙어 오면 풀 것이 없다(풀려고 하면 "파일이 끝났다" 오류로 요청 전체가 실패한다).
+    let mut raw = std::io::BufReader::new(response.into_reader());
+    let empty = std::io::BufRead::fill_buf(&mut raw).map_err(|e| e.to_string())?.is_empty();
+    let reader: Box<dyn Read> = if gzipped && !empty { Box::new(flate2::bufread::GzDecoder::new(raw)) } else { Box::new(raw) };
     let (bytes, truncated) = read_limited(reader, MAX_BODY_BYTES).map_err(|e| e.to_string())?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(Sent { code, status, headers, body: body_text(bytes, truncated), elapsed_ms, final_url, truncated })
@@ -538,19 +541,19 @@ fn pretty(body: &str) -> String {
     out
 }
 
-/// 요청 파일에서 이름(또는 1부터 센 번호)으로 고른 요청을 실행하고 기록한다.
-pub fn run(file: &Path, pick: &str) -> Result<HttpResponse, String> {
+/// 파일에서 이름(또는 1부터 센 순번)으로 요청 하나를 고른다.
+fn pick_request(file: &Path, pick: &str) -> Result<HttpRequest, String> {
     let text = read_text(file).map_err(|e| format!("요청 파일을 읽지 못했습니다: {e}"))?;
     let requests = http::parse(&text);
-    let request = requests
+    requests
         .iter()
         .find(|r| r.name == pick)
         .or_else(|| pick.trim().parse::<usize>().ok().and_then(|n| requests.get(n.checked_sub(1)?)))
+        .cloned()
         .ok_or_else(|| {
             let names: Vec<&str> = requests.iter().map(|r| r.name.as_str()).collect();
             format!("'{pick}' 요청이 없습니다. 이 파일의 요청: {}", names.join(", "))
-        })?;
-    execute(file, request)
+        })
 }
 
 /// 편집기에서 커서가 있는 줄(0부터)의 요청을 실행하고 기록한다.
@@ -741,8 +744,10 @@ pub fn call(name: &str, args: &Value) -> Result<Vec<Value>, String> {
         "http_run" => {
             let file = args["file"].as_str().ok_or("file이 필요합니다")?;
             let pick = args["name"].as_str().map(str::to_string).or_else(|| args["name"].as_u64().map(|n| n.to_string()));
-            let response = run(Path::new(file), &pick.ok_or("name이 필요합니다")?)?;
-            let headers: Vec<String> = response.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+            let request = pick_request(Path::new(file), &pick.ok_or("name이 필요합니다")?)?;
+            let response = execute(Path::new(file), &request)?;
+            // 기록 파일처럼 가린다: 인증·쿠키 헤더와, 환경 변수에서 읽은 비밀 값(응답이 되풀이해 돌려준 것 포함).
+            let headers: Vec<String> = response.headers.iter().map(|(k, v)| format!("{k}: {}", http::masked_header(k, v))).collect();
             let mut body: String = response.body.chars().take(MAX_TOOL_TEXT).collect();
             if response.body.chars().count() > MAX_TOOL_TEXT {
                 // 기록 파일도 긴 응답은 앞부분만 남긴다. 전체가 거기 있다고 말하지 않는다.
@@ -752,14 +757,14 @@ pub fn call(name: &str, args: &Value) -> Result<Vec<Value>, String> {
                 body.push_str("\n… (응답이 5MB를 넘어 앞부분만 받았습니다)");
             }
             let moved = response.final_url.as_ref().map(|url| format!(" → {url}")).unwrap_or_default();
-            format!(
+            request.masked(&format!(
                 "{} · {}ms{moved}\n{}\n\n{}\n\n기록: {}",
                 response.status,
                 response.elapsed_ms,
                 headers.join("\n"),
                 body,
                 response.history
-            )
+            ))
         }
         other => return Err(format!("없는 도구입니다: {other}")),
     };
@@ -1001,7 +1006,7 @@ mod tests {
         )
         .unwrap();
 
-        let response = run(&file, "만들기").unwrap();
+        let response = execute(&file, &pick_request(&file, "만들기").unwrap()).unwrap();
         assert_eq!((response.code, response.status.as_str()), (201, "201 Created"));
         assert!(response.body.contains("\"ok\": true")); // JSON은 들여써서 보여 준다.
         assert_eq!((response.final_url.as_deref(), response.truncated), (None, false)); // 리다이렉트도 잘림도 없었다.
@@ -1031,7 +1036,7 @@ mod tests {
         let listed = list(dir.parent().unwrap().parent().unwrap());
         assert_eq!(listed.files.len(), 1);
         assert_eq!(listed.files[0].requests[0].name, "만들기");
-        assert!(run(&file, "없는 요청").is_err());
+        assert!(pick_request(&file, "없는 요청").is_err());
 
         // 저장 위치: 찾은 요청 파일만 덮어쓰고, 새 파일은 정해진 폴더에만 만든다.
         let cwd = dir.parent().unwrap().parent().unwrap();

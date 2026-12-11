@@ -659,6 +659,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
   const id = typeof saved.erd === 'string' && /^[a-z0-9]{1,40}$/i.test(saved.erd) ? saved.erd : newId();
   let stored = '';             // 저장소에 실제로 들어 있는 글
   let unread = false;          // 시작할 때 저장소를 읽지 못했다(그동안은 자동 저장하지 않는다)
+  let previous = '';           // 밖에서(Claude의 erd_write, 바뀐 저장소 읽기) 글을 통째로 바꾸기 전의 글([문법] 메뉴에서 되돌린다)
   let model = parseErd('');
   let size = null;             // 지금 그림의 크기(둘레 여백 포함). 그릴 것이 없으면 null
   let view = { x: 0, y: 0, k: 1 }; // 그림의 이동·배율
@@ -699,6 +700,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     button('문법', 'erDiagram 쓰는 법과 예시', (ev) => showMenu(ev, [
       ...GUIDE.map((caption) => ({ caption })),
       { label: '예시로 바꾸기', action: () => { replaceText(SAMPLE, true); $code.focus(); } },
+      ...(previous ? [{ label: '밖에서 바뀌기 전 코드로 되돌리기', action: () => { const back = previous; previous = $code.value; replaceText(back, true); $code.focus(); } }] : []),
     ])),
     button('복사', '코드 복사', () => invoke('clipboard_write', { text: $code.value }).then(() => setStatus('ERD 코드를 복사했습니다.'))),
     button('내보내기', 'PNG·SVG로 내보내기', (ev) => showMenu(ev, [
@@ -836,6 +838,8 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
         $code.setSelectionRange(0, 0);
       }
     }
+    // 밖에서 바꾸는 것은 코드 칸의 되돌리기에 남지 않으므로 바꾸기 전 글을 따로 둔다.
+    if (!typed && $code.value && $code.value !== text) previous = $code.value;
     if (!typed || $code.value !== text) $code.value = text;
     auto = true;
     changed();
@@ -861,14 +865,32 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     const now = $code.value;
     if (now === stored) return;
     try {
-      await invoke('erd_write', { id, text: now });
+      // 마지막으로 읽거나 쓴 글을 함께 넘긴다: 그사이 파일이 밖에서 바뀌었으면 앱이 쓰지 않는다(아래 takeDisk).
+      await invoke('erd_write', { id, text: now, base: stored });
       stored = now;
     } catch (err) {
-      if (!disposed) {
-        setStatus(`ERD 자동 저장 실패: ${err}`);
-        scheduleSave(SAVE_RETRY_MS);
-      }
+      if (disposed) return;
+      if (String(err).startsWith('changed-on-disk')) return takeDisk();
+      setStatus(`ERD 자동 저장 실패: ${err}`);
+      scheduleSave(SAVE_RETRY_MS);
     }
+  }
+
+  /**
+   * 여기서 고친 것을 저장하려는데 저장소 파일이 밖에서(같은 워크스페이스의 Claude가 파일을 직접 고침) 바뀌어 있었다.
+   * 그 고침을 덮지 않고 읽어 들인다. 여기서 고친 글은 [문법] 메뉴의 "밖에서 바뀌기 전 코드로 되돌리기"로 되찾는다.
+   * 코드 칸에서 치는 중이면 끊지 않고 조금 뒤에 다시 본다.
+   */
+  async function takeDisk() {
+    if (document.activeElement === $code) return scheduleSave(SAVE_RETRY_MS);
+    let found = null;
+    try { found = await invoke('erd_read', { id }); } catch { if (!disposed) scheduleSave(SAVE_RETRY_MS); return; }
+    if (disposed) return;
+    if (document.activeElement === $code) return scheduleSave(SAVE_RETRY_MS);
+    found = found ?? '';
+    stored = found;
+    replaceText(found);
+    setStatus('ERD 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 [문법] 메뉴에서 되돌릴 수 있습니다.');
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션이 파일을 직접 고친 경우 등) 저장소의 글이 바뀌었으면 읽어 들인다. */
@@ -1028,7 +1050,13 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     /** erDiagram 글. */
     text: () => $code.value,
     /** 내용을 통째로 바꾼다. 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다(초점을 옮기지 않는다). */
-    setText: (source) => { unread = false; replaceText(String(source ?? '')); return true; },
+    /** 통째로 바꾼다(Claude의 erd_write). 사용자가 코드 칸에서 치고 있고 아직 저장하지 않은 글이 있으면 바꾸지 않고 false. */
+    setText: (source) => {
+      if (!unread && document.activeElement === $code && $code.value !== stored) return false;
+      unread = false;
+      replaceText(String(source ?? ''));
+      return true;
+    },
     /** 글자를 커서 자리에 넣는다(끌어다 놓기 등). */
     insert: (text) => { $code.focus(); if (document.activeElement === $code) document.execCommand('insertText', false, text); },
     /** 지금 글의 오류: [{ line, message, fix }] */

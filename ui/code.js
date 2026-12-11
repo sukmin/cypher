@@ -2465,19 +2465,34 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   }
 
   let gitTimer = 0;
+  // 다시 읽기가 아직 도는 중이면 새로 시작하지 않고 끝난 뒤에 한 번 더 한다. git이 오래 걸리는 저장소(아주 큰 저장소, 네트워크 드라이브)에서
+  // 주기마다 새 git이 앞의 것 위에 겹쳐 쌓여 CPU·디스크를 붙잡지 않게 한다. 걸린 시간만큼 주기도 늘린다(아래 slowTimer).
+  let gitBusy = false, gitAgain = false, gitMs = 0, gitDoneAt = 0;
   /** 바뀐 파일과 나무를 곧 다시 읽는다(잇달아 불러도 한 번만). */
   function refreshSoon() {
     clearTimeout(gitTimer);
     gitTimer = setTimeout(async () => {
       if (disposed) return;
-      // 펼쳐 둔 폴더를 다시 읽는다(새 파일이 나무에 나타나게).
-      const dirs = [root, ...[...listed.keys()].filter((dir) => expanded.has(dir))].slice(0, 60);
-      const before = JSON.stringify(dirs.map((dir) => listed.get(lower(dir))));
-      await Promise.all(dirs.map((dir) => list(dir)));
-      if (JSON.stringify(dirs.map((dir) => listed.get(lower(dir)))) !== before) renderTree();
-      await refreshGit();
+      if (gitBusy) { gitAgain = true; return; }
+      gitBusy = true;
+      const started = Date.now();
+      try {
+        // 펼쳐 둔 폴더를 다시 읽는다(새 파일이 나무에 나타나게).
+        const dirs = [root, ...[...listed.keys()].filter((dir) => expanded.has(dir))].slice(0, 60);
+        const before = JSON.stringify(dirs.map((dir) => listed.get(lower(dir))));
+        await Promise.all(dirs.map((dir) => list(dir)));
+        if (JSON.stringify(dirs.map((dir) => listed.get(lower(dir)))) !== before) renderTree();
+        await refreshGit();
+      } finally {
+        gitBusy = false;
+        gitDoneAt = Date.now();
+        gitMs = gitDoneAt - started;
+        if (gitAgain && !disposed) { gitAgain = false; refreshSoon(); }
+      }
     }, 300);
   }
+  /** 주기적인 다시 읽기를 이번에는 건너뛸지: 한 번에 오래 걸리는 저장소면 걸린 시간의 열 배만큼 쉰다. */
+  const gitResting = () => gitBusy || (gitMs * 10 > GIT_MS && Date.now() - gitDoneAt < gitMs * 10);
 
   // 숨겨졌다 다시 보이면 보던 자리로 돌려놓고 바로 살핀다.
   $scroll.addEventListener('scroll', () => { if (shown && heldScroll == null && $scroll.clientHeight > 0) lastScroll = $scroll.scrollTop; }, { passive: true });
@@ -2498,7 +2513,11 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   });
   watcher.observe($scroll);
   const watchTimer = setInterval(() => { if (shown && !document.hidden) check(); }, WATCH_MS);
-  const slowTimer = setInterval(() => { if (shown && !document.hidden) { refreshSoon(); refreshIndexSoon(false); } }, GIT_MS);
+  const slowTimer = setInterval(() => {
+    if (!shown || document.hidden) return;
+    if (!gitResting()) refreshSoon();
+    refreshIndexSoon(false);
+  }, GIT_MS);
 
   const view = {
     ready: null,

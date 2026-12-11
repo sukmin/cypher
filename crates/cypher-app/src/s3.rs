@@ -509,6 +509,14 @@ impl Client {
 
     /// 여러 객체를 지운다. 지우지 못한 것들을 (키, 까닭)으로 돌려준다.
     fn delete_many(&self, bucket: &str, keys: &[String]) -> Result<Vec<(String, String)>, Fail> {
+        // 저장소는 한 요청에 1,000개까지만 받는다(넘으면 요청 전체를 거절한다): 넘으면 나눠 보낸다.
+        if keys.len() > PAGE_MAX as usize {
+            let mut failed = Vec::new();
+            for chunk in keys.chunks(PAGE_MAX as usize) {
+                failed.extend(self.delete_many(bucket, chunk)?);
+            }
+            return Ok(failed);
+        }
         // 요청 본문(XML)에 적을 수 없는 글자가 든 키는 묶음에 넣지 않고 하나씩 지운다(하나 때문에 묶음 전체가 거절되지 않게).
         let (batch, mut single): (Vec<String>, Vec<String>) = keys.iter().cloned().partition(|key| api::xml_safe(key));
         let mut failed = Vec::new();
@@ -1152,6 +1160,8 @@ pub struct JobEvent {
     current: String,
     done: u64,
     total: u64,
+    /// 해낸 수(화면의 "완료 N개"). `done`에는 실패·건너뜀도 들고, 목록을 만들다 건너뛴 것(링크 등)은 들지 않아 빼서 셈하면 틀린다.
+    succeeded: u64,
     bytes: u64,
     bytes_total: u64,
     /// 작업 전체가 멈춘 까닭(`failed`일 때)
@@ -1212,6 +1222,7 @@ impl Run {
     fn ok(&mut self) {
         self.streak = 0;
         self.event.done += 1;
+        self.event.succeeded += 1;
         self.event.changed = true;
     }
 
@@ -1792,6 +1803,13 @@ fn download(client: &Client, bucket: &str, base: &str, items: &[Item], dest: &Pa
         }
         run.step(&target.remote.key)?;
         let before = run.event.bytes;
+        // `.`·`..`뿐인 마디가 든 키는 주소로 적을 수 없다: 요청을 보내기도 전에 정해지는 이 PC 쪽 실패라
+        // "연달아 실패"로 세지 않는다(세면 그런 키 몇 개 때문에 남은 정상 객체를 받지 않고 멈춘다).
+        if api::has_dot_segment(&target.remote.key) {
+            run.event.bytes = before + target.remote.size;
+            run.local_fail(&target.remote.key, "`.`·`..`이 든 키라 내려받을 수 없습니다. 저장소의 관리 화면에서 받아 주세요.");
+            continue;
+        }
         let (file, temp) = match prepare_download(target, run.event.job) {
             Ok(ready) => ready,
             Err(error) => {
@@ -1833,6 +1851,7 @@ fn delete_batch(client: &Client, bucket: &str, keys: &[String], run: &mut Run) -
         let failed = client.delete_many(bucket, chunk).map_err(|fail| fail.text)?;
         let done = chunk.len().saturating_sub(failed.len());
         run.event.done += chunk.len() as u64;
+        run.event.succeeded += done as u64;
         for (key, why) in &failed {
             run.note(key, why);
         }
@@ -1978,6 +1997,7 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
                 if plan.remove {
                     moved.push(from.clone());
                 }
+                run.event.succeeded += 1;
             } else {
                 run.event.skipped += 1;
             }
@@ -1988,6 +2008,12 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
         if let Err(error) = run.step(from) {
             let _ = flush(&mut moved, run);
             return Err(error);
+        }
+        // 주소로 적을 수 없는 키(`.`·`..` 마디)는 이 PC 쪽 실패로 적는다(연달아 실패로 세어 작업 전체가 멈추지 않게).
+        if api::has_dot_segment(from) || api::has_dot_segment(to) {
+            run.local_fail(from, "`.`·`..`이 든 키라 복사할 수 없습니다. 저장소의 관리 화면에서 다뤄 주세요.");
+            run.event.bytes += size;
+            continue;
         }
         let copied = if *size > single_max {
             let job = run.job.clone();

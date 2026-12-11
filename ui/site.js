@@ -11,6 +11,8 @@
 // 항목이 다른 워크스페이스로 옮겨지면 웹뷰를 닫고 새 워크스페이스의 프로필로 다시 연다(보던 주소는 그대로, 로그인 상태는 새 워크스페이스의 것).
 let api = null;
 const BOOKMARKS_KEY = 'cypher.bookmarks';
+const DEATH_WINDOW_MS = 30000; // 이 사이에
+const DEATH_LIMIT = 3;         // 브라우저가 이만큼 종료되면 다시 열기를 그만둔다.
 const views = new Map(); // 항목 번호 → { sync, changed }
 let queued = false;
 
@@ -92,6 +94,16 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
   let wanted = null;                              // 웹뷰가 뜨기 전에 친 주소(뜨면 그리로 간다)
   let failed = null;                              // 열지 못한 시도 { attempt(프로필 + 주소), note(오류 글) }. 같은 조건으로는 다시 열지 않는다.
   let last = '';                                  // 마지막으로 알린 자리
+  let deaths = [];                                // 요사이 브라우저가 종료된 때들(거듭 죽으면 다시 열기를 그만둔다)
+  /** 브라우저가 방금 종료되었다고 적는다. 짧은 사이에 거듭 죽었으면 true(다시 열지 않는다). */
+  function diedTooOften() {
+    const at = Date.now();
+    deaths = deaths.filter((t) => at - t < DEATH_WINDOW_MS);
+    deaths.push(at);
+    if (deaths.length < DEATH_LIMIT) return false;
+    deaths = [];
+    return true;
+  }
   let disposed = false;
 
   const button = (text, tip, action) => {
@@ -275,7 +287,11 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
             last = now;
             // 여는 사이에 브라우저가 종료되었다는 알림이 왔다: 열린 것으로 치지 않고 아래의 syncSites에서 다시 연다
             // (방금 연 웹뷰가 살아 있으면 앱은 그것을 그대로 돌려준다).
-            if (diedOpening) { opened = false; last = ''; }
+            if (diedOpening) {
+              opened = false;
+              last = '';
+              if (diedTooOften()) failed = { attempt, note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 칸에서 Enter: 다시 시도)' };
+            }
           }
         }
       } catch (err) {
@@ -321,6 +337,16 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
       if (!opened) return;
       opened = false;
       last = '';
+      // 뜨자마자 죽기를 되풀이하는 브라우저(깨진 프로필, 보안 프로그램이 끄는 경우)를 쉬지 않고 다시 열지 않는다:
+      // 짧은 사이에 거듭 죽으면 그만두고 알린다. 주소 칸에서 Enter를 누르면 다시 해 본다.
+      if (diedTooOften()) {
+        failed = {
+          attempt: `${api.profile(item)}\n${(wanted ?? url) || 'about:blank'}`,
+          note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 칸에서 Enter: 다시 시도)',
+        };
+        syncSites();
+        return;
+      }
       const rect = $view.getBoundingClientRect();
       if (rect.width > 8 && rect.height > 8) setStatus('브라우저가 종료되어 페이지를 다시 엽니다.');
       syncSites();

@@ -907,6 +907,14 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     }
   }
 
+  /** 그 폴더 위의 폴더들의 읽어 둔 목록만 버린다(새로 생겼거나 비어 사라진 폴더가 위 목록에 맞게 보이도록). */
+  function forgetAbove(bucket, prefix) {
+    for (const key of [...cache.keys()]) {
+      const [b, p] = JSON.parse(key);
+      if (b === bucket && p !== prefix && prefix.startsWith(p)) cache.delete(key);
+    }
+  }
+
   /**
    * 지금 있는 곳의 목록을 한 쪽 읽는다(`more`면 다음 쪽). 요청은 한 번에 하나만 보낸다: 읽는 중에 다른 곳으로 가면
    * 그 요청이 끝난 뒤에 지금 있는 곳을 읽는다.
@@ -1357,7 +1365,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     job.closed = true;
     const event = job.event;
     const parts = [];
-    if (event.state === 'done') parts.push(`${event.title} 완료: ${count(event.done - event.failed_count - event.skipped)}개`);
+    if (event.state === 'done') parts.push(`${event.title} 완료: ${count(event.succeeded ?? Math.max(0, event.done - event.failed_count - event.skipped))}개`);
     else if (event.state === 'canceled') parts.push(`${event.title} 취소`);
     else parts.push(`${event.title} 실패: ${event.error}`);
     if (event.skipped) parts.push(`건너뜀 ${count(event.skipped)}개`);
@@ -1413,7 +1421,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
    * 다시 읽는다(요청 하나). 보고 있던 곳이 바뀐 곳이 아니면 아무것도 읽지 않는다.
    */
   function touched(...places) {
-    for (const [bucket, prefix] of places) forget(bucket, prefix, false);
+    for (const [bucket, prefix] of places) { forget(bucket, prefix, false); forgetAbove(bucket, prefix); }
     if (connected() && !cache.has(cacheKey(at))) go(at, { record: false, fresh: true });
   }
 
@@ -1483,6 +1491,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     return startJob('s3_delete', { bucket, items: itemsOf(list) }, (event) => {
       // 지운 폴더 아래의 읽어 둔 목록은 버린다(그 위 폴더들의 것은 둔다).
       for (const row of folders) forget(bucket, row.key, false);
+      // 표식 없는 폴더를 비웠으면 그 폴더가 사라진다: 위 폴더들의 목록도 다시 읽게 한다.
+      if (event.state === 'done') forgetAbove(bucket, place.prefix);
       if (event.state === 'done' && !event.failed_count && cache.has(cacheKey(place))) {
         // 다 지웠으면 다시 읽지 않고 줄만 뺀다(같은 폴더를 "~로 시작하는 것"으로 읽어 둔 목록에서도).
         for (const [key, entry] of cache) {
@@ -1729,7 +1739,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const text = own.area.value;
     if (text === own.data.text) { setStatus('수정한 내용이 없습니다.'); return false; }
     const mine = handle;
-    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n수정한 내용으로 덮어쓸까요? 있던 내용은 사라집니다.\n\n따로 준 공개 권한(ACL)은 기본값으로 돌아갈 수 있습니다.`)) return false;
+    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n수정한 내용으로 덮어쓸까요? 있던 내용은 사라집니다.\n\n따로 준 공개 권한(ACL), 객체 태그, KMS 암호화 설정은 유지되지 않고 기본값으로 돌아갈 수 있습니다.`)) return false;
     if (handle !== mine || shown !== own) return false;
     // 저장하는 동안에는 더 고칠 수 없게 한다(그 사이 친 글자는 저장되지 않고 사라진다).
     own.saving = true;

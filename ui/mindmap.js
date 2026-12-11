@@ -584,6 +584,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   let logic = false;
   let path = saved.path || '';     // 연결된 파일(저장하면 여기에 쓴다)
   let fileText = null;             // 그 파일에 마지막으로 쓴(또는 읽은) 내용
+  let fileStamp = null;            // 그 파일을 마지막으로 읽거나 쓴 때의 고친 시각(모르면 null). 저장할 때 다른 곳에서 바뀌었는지 견준다.
   let stored = '';                 // 자동 저장소에 마지막으로 쓴 내용(쓰지 못했으면 null: 저장소에 무엇이 들었는지 모른다)
   let unread = false;              // 시작할 때 저장소를 읽지 못했다(다시 읽을 때까지 자동 저장하지 않는다)
   let nodes = [];                  // 화면에 보이는 가지
@@ -855,7 +856,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     // 다음 Ctrl+S가 묻지 않고 그 파일을 되돌린 내용으로 덮어쓴다.
     to.push(state.link ? { ...snapshot(), link: { path, fileText } } : snapshot());
     load(state.text, state.at);
-    if (state.link) ({ path, fileText } = state.link);
+    if (state.link) { ({ path, fileText } = state.link); fileStamp = null; }
     changed();
     reveal(selected);
   }
@@ -868,10 +869,17 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     clearTimeout(saveTimer);
     const now = text();
     if (disposed || unread || now === stored) return;
+    const base = stored;
     stored = now;
     try {
-      await invoke('mindmap_write', { id, text: now });
+      // 마지막으로 읽거나 쓴 글을 함께 넘긴다: 그사이 파일이 밖에서 바뀌었으면 앱이 쓰지 않는다(아래 takeDisk).
+      await invoke('mindmap_write', { id, text: now, base });
     } catch (err) {
+      if (String(err).startsWith('changed-on-disk')) {
+        if (stored === now) stored = base;
+        if (!disposed) takeDisk();
+        return;
+      }
       setStatus(`마인드맵 자동 저장 실패: ${err}`);
       // 쓰지 못했으면 저장소의 내용을 모르는 것으로 둔다: 저장소의 옛 내용을 새것인 줄 알고 읽어 들이지 않고(reload),
       // 같은 내용이라도 다시 쓴다. 그 사이 더 새 내용을 쓰고 있으면 그쪽에 맡긴다.
@@ -1460,7 +1468,21 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     const onRoot = !node.parent;
     const tops = picked.size > 1 ? topPicked() : []; // 여러 개를 골랐으면 복사·지우기는 고른 것 모두에, 색·표식도 모두에 한다.
     const many = tops.length > 1 ? `선택한 가지 ${tops.length}개 ` : '';
-    showMenu(ev, [
+    // 메뉴가 떠 있는 사이 내용이 통째로 바뀌었으면(Claude의 mindmap_write, 바뀐 저장소 읽기) 그 가지는 화면의 나무에 없다:
+    // 옛 가지를 고치면 친 글이 어디에도 들어가지 않는다. 그때는 하지 않고 알린다.
+    const alive = (target) => {
+      for (let up = target; up; up = up.parent) {
+        if (up === root) return true;
+        if (up.parent && !up.parent.children.includes(up)) return false;
+      }
+      return false;
+    };
+    const guard = (items) => items.map((item) => ({
+      ...item,
+      ...(item.action ? { action: (...args) => (alive(node) ? item.action(...args) : setStatus('그사이 마인드맵 내용이 바뀌어 하지 않았습니다. 가지를 다시 골라 주세요.')) } : {}),
+      ...(item.icons ? { icons: guard(item.icons) } : {}),
+    }));
+    showMenu(ev, guard([
       { label: '하위 가지 추가 (Tab)', action: () => addChild() },
       ...(onRoot ? [] : [{ label: '형제 가지 추가 (Enter)', action: () => addSibling(1) }]),
       { label: '텍스트 편집 (F2)', action: () => beginEdit(node) },
@@ -1475,7 +1497,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       { label: '붙여넣기 (Ctrl+V)', action: () => pasteNode() },
       ...(tops.length ? [{ label: `${many}지우기 (Delete)`, action: () => removeNodes(tops) }]
         : onRoot ? [] : [{ label: '지우기 (Delete)', action: () => removeNode(node) }]),
-    ]);
+    ]));
   });
 
   // ── 코드 화면 ──
@@ -1732,6 +1754,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       load(file.text);
       path = file.path;
       fileText = text();
+      fileStamp = file.modified ?? null;
       changed();
       fit(1);
       if (codeMode) jumpTo(1);
@@ -1745,12 +1768,27 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (!settle('저장하지')) return;
     try {
       const now = text();
-      const target = await invoke('text_save', {
+      const write = (expected) => invoke('text_save', {
         path: askName ? null : path || null, name: `${fileName()}.md`, start: startDir(), text: now, encoding: 'UTF-8', eol: 'LF', kind: 'mindmap',
+        expected, stamped: true,
       });
-      if (!target) return;
+      let written;
+      try {
+        // 연결된 파일에 쓸 때는 마지막으로 본 판의 시각을 보낸다: 그사이 다른 곳(Claude 세션 등)에서 고쳤으면 말없이 덮지 않는다.
+        written = await write(!askName && path && fileStamp != null ? fileStamp : null);
+      } catch (err) {
+        if (!String(err).startsWith('changed-on-disk')) throw err;
+        if (!confirm(`"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다(Claude 세션이 고쳤을 수 있습니다).\n이 마인드맵의 내용으로 덮어쓸까요?`)) {
+          setStatus('저장하지 않았습니다: 파일이 다른 곳에서 바뀌었습니다.');
+          return;
+        }
+        written = await write(null);
+      }
+      if (!written) return;
+      const target = written.path ?? written;
       path = target;
       fileText = now;
+      fileStamp = written.modified ?? null;
       render();
       onChange();
       setStatus(`저장했습니다: ${target}`);
@@ -1814,6 +1852,26 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   window.addEventListener('cypher-look', retheme);
   const resize = new ResizeObserver(() => { if (!fitted || auto) fit(fitMax); });
   resize.observe($stage);
+
+  /**
+   * 여기서 고친 것을 저장하려는데 저장소 파일이 밖에서(같은 워크스페이스의 Claude가 파일을 직접 고침) 바뀌어 있었다.
+   * 그 고침을 덮지 않고 읽어 들인다. 여기서 고친 것은 되돌리기에 남아 Ctrl+Z로 되찾을 수 있다.
+   * 가지 글을 고치는 중이거나 코드 화면에 반영하지 않은 글이 있으면 그것을 끊지 않고 조금 뒤에 다시 본다.
+   */
+  async function takeDisk() {
+    const busy = () => editing || (codeMode && $codeText.value !== codeApplied);
+    const later = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, SAVE_RETRY_MS); };
+    if (busy()) return later();
+    const found = await invoke('mindmap_read', { id }).catch(() => undefined);
+    if (disposed) return;
+    if (found === undefined || busy()) return later();
+    undo.push(snapshot());
+    redo.length = 0;
+    load(found ?? '');
+    stored = found ?? '';
+    changed();
+    setStatus('마인드맵 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 Ctrl+Z로 되찾을 수 있습니다.');
+  }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션 등) 저장소의 내용을 바꿨으면 그 내용을 읽어 들인다. */
   async function reload() {
@@ -1880,7 +1938,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (path) {
       // 연결된 파일과 내용이 같은지 알아 둔다(다르면 제목에 * 표시).
       const file = await invoke('text_open', { path, start: null, kind: 'mindmap' }).catch(() => null);
-      if (file) { const parsed = parseOutline(file.text); fileText = toOutline(parsed.root, parsed.logic); } else path = '';
+      if (file) { const parsed = parseOutline(file.text); fileText = toOutline(parsed.root, parsed.logic); fileStamp = file.modified ?? null; } else path = '';
     }
     render();
     fit(1);

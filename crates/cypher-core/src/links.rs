@@ -158,6 +158,11 @@ pub fn is_launch_blocked(path: &Path) -> bool {
         "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
         "wsh", "msi", "msp", "lnk", "url", "hta", "cpl", "reg", "jar", "py", "pyw", "appref-ms",
         "msc", "dll", "sh",
+        // 연결된 프로그램이 있으면 열자마자 안의 코드가 도는 것들(도움말·스크립트 묶음·앱 설치·원격 접속 설정 등).
+        "chm", "pyz", "pyzw", "pyc", "pyo", "rb", "pl", "php", "ahk", "au3", "scf", "website", "application",
+        "appinstaller", "msix", "msixbundle", "appx", "appxbundle", "jnlp", "rdp", "xll", "settingcontent-ms",
+        "diagcab", "wsc", "sct", "mht", "mhtml", "library-ms", "search-ms", "inf", "ins", "isp", "ws", "ps1xml",
+        "psc1", "vb", "gadget", "xbap",
     ];
     let Some(name) = path.file_name() else { return false };
     let name = name.to_string_lossy();

@@ -765,7 +765,9 @@ async function selectFile(file) {
   for (const row of $('diff-files').children) row.classList.toggle('selected', row.dataset.path === file.path);
   const root = diffRoot;
   try {
-    const text = await invoke('git_diff', { root, path: file.path, untracked: file.untracked });
+    // 이름을 바꾼 파일은 원래 경로도 넘긴다(복사한 파일은 원래 파일이 그대로 있으니 넘기지 않는다).
+    const from = file.from && file.status === '이름 변경' ? file.from : null;
+    const text = await invoke('git_diff', { root, path: file.path, untracked: file.untracked, from });
     if (diffSelected !== file.path || diffRoot !== root) return;
     // 달라진 것이 없으면 그대로 둔다(작업이 끝나 새로 읽어도 고른 줄과 보던 자리가 남는다).
     if (diffShown && diffShown.root === root && diffShown.path === file.path && diffShown.text === text) return;

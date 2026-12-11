@@ -76,10 +76,27 @@ export function detectDelimiter(text) {
   return times ? best : ',';
 }
 
+/** 파일에 적힌 그대로 둔 숫자(아래 parseJson)인지. */
+const isRaw = (value) => !!JSON.isRawJSON?.(value);
+/** 객체(키와 값)인지. 그대로 둔 숫자는 객체 모양이지만 값이다. */
+const isObject = (value) => !!value && typeof value === 'object' && !isRaw(value);
+
+/**
+ * JSON을 읽는다. JS 숫자로 바꾸면 값이 달라지는 숫자(2^53을 넘는 ID, `10.50`, `1e3`)는 파일에 적힌 글 그대로 둔다:
+ * 그렇지 않으면 `12345678901234567890`이 `12345678901234567000`으로 보이고 그 값으로 복사된다.
+ */
+function parseJson(text) {
+  if (typeof JSON.rawJSON !== 'function') return JSON.parse(text);
+  return JSON.parse(text, (key, value, context) => (typeof value === 'number' && typeof context?.source === 'string' && String(value) !== context.source
+    ? JSON.rawJSON(context.source)
+    : value));
+}
+
 /** JSON 값 하나를 칸에 보일 글로. */
 function cellText(value) {
   if (value == null) return '';
   if (typeof value === 'string') return value;
+  if (isRaw(value)) return value.rawJSON;
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
@@ -88,7 +105,7 @@ function cellText(value) {
 export function tableFromJson(value) {
   let list = value, note = '';
   if (!Array.isArray(value)) {
-    if (value && typeof value === 'object') {
+    if (isObject(value)) {
       const found = Object.entries(value).find(([, inner]) => Array.isArray(inner) && inner.length);
       if (!found) return { columns: ['키', '값'], rows: Object.entries(value).map(([key, inner]) => [key, cellText(inner)]), note: '객체 하나라 키와 값으로 보여 줍니다' };
       [note, list] = [`"${found[0]}" 배열`, found[1]];
@@ -105,7 +122,7 @@ export function tableFromJson(value) {
   };
   const rows = list.map((entry) => {
     const row = [];
-    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+    if (isObject(entry) && !Array.isArray(entry)) {
       for (const [key, inner] of Object.entries(entry)) row[columnOf(key)] = cellText(inner);
     } else {
       row[columnOf(plain)] = cellText(entry);
@@ -125,12 +142,12 @@ export function readTable(text, path, header = true) {
   if (ext === 'json' || ext === 'jsonl' || ext === 'ndjson') {
     let value;
     if (ext === 'json') {
-      value = JSON.parse(text);
+      value = parseJson(text);
     } else {
       value = [];
       text.split('\n').forEach((line, at) => {
         if (!line.trim()) return;
-        try { value.push(JSON.parse(line)); } catch (err) { throw new Error(`${at + 1}번째 줄을 JSON으로 읽지 못했습니다: ${err.message}`); }
+        try { value.push(parseJson(line)); } catch (err) { throw new Error(`${at + 1}번째 줄을 JSON으로 읽지 못했습니다: ${err.message}`); }
       });
     }
     ({ columns, rows, note } = tableFromJson(value));

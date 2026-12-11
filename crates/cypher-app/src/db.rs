@@ -917,8 +917,24 @@ async fn finish(handle: u32, op: &'static str) -> Result<State, String> {
     blocking(move || {
         let session = session(handle)?;
         let _turn = lock(&session.turn);
-        session.call(op, json!({}), None).map_err(|e| told(&session, e))?;
+        if let Err(failure) = session.call(op, json!({}), None) {
+            let message = told(&session, failure);
+            // 커밋이 실패하면 서버가 트랜잭션을 통째로 되돌렸을 수 있다(Oracle의 지연 제약 위반 등): 남은 변경이 있는지
+            // 서버에 다시 맞춘다. 맞추지 않으면 "미커밋"이 남고, 다시 누른 [커밋]이 빈 트랜잭션을 커밋해 성공으로 보인다.
+            settle(&session, false);
+            return Err(message);
+        }
         session.dirty.store(false, Ordering::SeqCst);
+        Ok(session.state())
+    })
+    .await
+}
+
+/// 지금 접속 상태(커밋하지 않은 변경, 자동 커밋, 시간대). 커밋·롤백이 실패한 뒤 화면이 상태를 다시 맞출 때 쓴다.
+#[tauri::command]
+pub async fn db_state(handle: u32) -> Result<State, String> {
+    blocking(move || {
+        let session = session(handle)?;
         Ok(session.state())
     })
     .await
@@ -1446,6 +1462,8 @@ pub async fn db_export(handle: u32, sql: String, name: String) -> Result<Option<
             return Ok(None);
         };
         let path = path.to_string_lossy().into_owned();
+        // 내보내는 동안은 바쁜 것이다: 창을 닫을 때 묻는다(묻지 않고 닫으면 내보내기가 중간에 끊긴다).
+        let _busy = Busy::of(&session);
         session.stop.store(false, Ordering::SeqCst);
         let _turn = lock(&session.turn);
         if session.stop.load(Ordering::SeqCst) {
@@ -1469,17 +1487,17 @@ fn dialect_of(kind: &str) -> Dialect {
     }
 }
 
-/// SQL을 보기 좋게 다시 쓴다.
+/// SQL을 보기 좋게 다시 쓴다. 글이 크면(덤프 등) 오래 걸리므로 창의 스레드가 아닌 곳에서 한다.
 #[tauri::command]
-pub fn db_format(text: String, kind: String) -> String {
-    sql::format(&text, dialect_of(&kind))
+pub async fn db_format(text: String, kind: String) -> Result<String, String> {
+    blocking(move || Ok(sql::format(&text, dialect_of(&kind)))).await
 }
 
 /// 편집기의 글 `text` 뒤에 새 문장 `sql`을 붙일 때 사이에 넣을 글(앞 문장이 끝나지 않았으면 끝 표시가 든다).
 /// 무엇을 넣어도 새 문장이 따로 떨어지지 않으면(닫지 않은 주석·문자열) `None`.
 #[tauri::command]
-pub fn db_joiner(text: String, sql: String, kind: String) -> Option<&'static str> {
-    sql::joiner(&text, &sql, dialect_of(&kind))
+pub async fn db_joiner(text: String, sql: String, kind: String) -> Result<Option<&'static str>, String> {
+    blocking(move || Ok(sql::joiner(&text, &sql, dialect_of(&kind)))).await
 }
 
 /// 편집기가 강조할 예약어.

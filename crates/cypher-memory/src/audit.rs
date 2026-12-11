@@ -779,11 +779,16 @@ fn trigrams(s: &str) -> HashSet<[char; 3]> {
 }
 
 pub fn similarity(a: &str, b: &str) -> f64 {
-    let (ta, tb) = (trigrams(a), trigrams(b));
+    gram_similarity(&trigrams(a), &trigrams(b))
+}
+
+/// 미리 만든 3글자 묶음 집합끼리의 비슷한 정도(0~1).
+fn gram_similarity(ta: &HashSet<[char; 3]>, tb: &HashSet<[char; 3]>) -> f64 {
     if ta.is_empty() || tb.is_empty() {
         return 0.0;
     }
-    let inter = ta.intersection(&tb).count() as f64;
+    let (small, large) = if ta.len() <= tb.len() { (ta, tb) } else { (tb, ta) };
+    let inter = small.iter().filter(|g| large.contains(*g)).count() as f64;
     let union = (ta.len() + tb.len()) as f64 - inter;
     inter / union
 }
@@ -796,14 +801,16 @@ fn memo_body_for_claude(text: &str) -> String {
 
 /// 본문이 거의 같은 메모 쌍 (나중 파일에 표시). Claude가 받는 본문끼리 비교한다.
 fn check_similar_memos(topics: &[PathBuf], entry_texts: &HashMap<PathBuf, Text>, out: &mut Vec<Finding>) {
-    let bodies: Vec<(&PathBuf, String)> = topics
+    // 3글자 묶음 집합은 메모마다 한 번만 만든다(쌍마다 다시 만들면 메모 수백 개에서 분석이 수십 초 걸린다).
+    let bodies: Vec<(&PathBuf, HashSet<[char; 3]>)> = topics
         .iter()
         .filter_map(|p| entry_texts.get(p).map(|t| (p, memo_body_for_claude(t))))
         .filter(|(_, b)| b.chars().count() >= 40)
+        .map(|(p, b)| (p, trigrams(&b)))
         .collect();
     for i in 0..bodies.len() {
         for j in 0..i {
-            let s = similarity(&bodies[i].1, &bodies[j].1);
+            let s = gram_similarity(&bodies[i].1, &bodies[j].1);
             if s >= SIMILAR_MEMO_THRESHOLD {
                 let other = bodies[j].0.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 out.push(f(

@@ -161,6 +161,9 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   let size = Number(localStorage.getItem(ZOOM_KEY)) || DEFAULT_SIZE;
   let lastTitle = '', lastStamp = null;
   let storeTimer = 0, statTimer = 0;
+  let lastStored = null;        // 임시 저장 파일에 마지막으로 쓰거나 읽은 글(모르면 null)
+  let textComposing = false;    // 본문에서 한글을 조합하는 중인지
+  const afterCompose = [];      // 조합이 끝나기를 기다리는 일(Claude가 넣는 글)
   let invisible = [];           // 보이지 않는 문자 위치
   const find = { open: false, replace: false, matchCase: false, word: false, regex: false, matches: [], at: -1, error: '' };
 
@@ -313,7 +316,38 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     clearTimeout(storeTimer);
     storeTimer = 0;
     if (!started) return Promise.resolve(); // 쓰던 내용을 아직 읽지 못했다: 빈 화면으로 임시 저장본을 덮지 않는다
-    return invoke('memo_write', { id, text: $text.value }).catch((err) => setStatus(`메모 임시 저장 실패: ${err}`));
+    const text = $text.value;
+    return invoke('memo_write', { id, text })
+      .then(() => { lastStored = text; })
+      .catch((err) => {
+        setStatus(`메모 임시 저장 실패: ${err}`);
+        // 더 치지 않아도 다시 해 본다(그대로 두면 앱을 끌 때 저장할 것이 없는 줄 알고 마지막 고침이 사라진다).
+        if (!disposed && !storeTimer) storeTimer = setTimeout(store, 5000);
+      });
+  }
+
+  /**
+   * 임시 저장 파일(파일로 저장하지 않은 메모의 내용)을 같은 워크스페이스의 Claude가 직접 고쳤다.
+   * 여기서 고치는 중인 글이 없으면 그 내용을 읽어 들인다(읽지 않으면 다음 임시 저장이 Claude의 고침을 덮는다).
+   * 고치는 중이면 덮어쓰지 않고 알리기만 한다.
+   */
+  async function checkStore() {
+    if (!started || disposed) return;
+    let found = null;
+    try { found = await invoke('memo_read', { id }); } catch { return; }
+    if (disposed || found == null) return;
+    found = normalizeEol(found);
+    if (found === $text.value) { lastStored = found; return; }
+    if (storeTimer || textComposing || $text.value !== lastStored) {
+      setStatus('임시 저장 파일이 밖에서 바뀌었지만, 이 메모에서 고치는 중이라 읽어 오지 않았습니다.');
+      return;
+    }
+    const scroll = $text.scrollTop, from = $text.selectionStart, to = $text.selectionEnd, direction = $text.selectionDirection;
+    $text.value = found;
+    $text.setSelectionRange(Math.min(from, found.length), Math.min(to, found.length), direction);
+    $text.scrollTop = scroll;
+    lastStored = found;
+    touch();
   }
 
   // ── 본문 표시(찾은 항목, 보이지 않는 문자) ──
@@ -792,6 +826,11 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
 
   $query.addEventListener('input', () => search(true));
   $text.addEventListener('input', touch);
+  // 본문에서 한글을 조합하는 동안은 Claude가 넣는 글(write)을 미룬다: 조합 중에 값을 고치면 조합이 깨진다.
+  const composed = () => { textComposing = false; setTimeout(() => afterCompose.splice(0).forEach((go) => go())); };
+  $text.addEventListener('compositionstart', () => { textComposing = true; });
+  $text.addEventListener('compositionend', composed);
+  $text.addEventListener('blur', () => { if (textComposing) composed(); });
   $text.addEventListener('blur', () => { if (storeTimer) store(); }); // 다른 곳으로 가기 전에 임시 저장을 밀어 넣는다.
   $text.addEventListener('scroll', syncBack);
   for (const name of ['keyup', 'mouseup', 'select', 'focus']) $text.addEventListener(name, refreshPosition);
@@ -896,6 +935,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     $text.value = text;
     $text.readOnly = false;
     started = true;
+    if (!text) lastStored = ""; // 글이 있으면 아래 임시 저장이 적어 둔다
     refreshStats();
     refreshPosition();
     if (text) store();
@@ -924,6 +964,8 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
         // 닫은 메모와 다른 이름으로 보관한다("닫은 항목 다시 열기"가 이 보관본을 되찾아 가 버리지 않게).
         kept = await invoke('memo_remove', { id, keep: true, before: true });
       }
+      // 한글을 조합하는 중이면 끝날 때까지 기다린다(그 뒤로 값을 바꿀 때까지 기다리는 곳이 없어 다시 겹치지 않는다).
+      while (textComposing && !disposed) await new Promise((go) => afterCompose.push(go));
       const before = $text.value;
       // 사용자가 이 메모를 고치는 중일 수 있다: 커서·선택과 보던 자리를 지킨다(값을 통째로 넣으면 커서가 글 끝으로 간다).
       const scroll = $text.scrollTop, from = $text.selectionStart, to = $text.selectionEnd, direction = $text.selectionDirection;
@@ -940,7 +982,12 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     /** 연결된 파일의 경로(없으면 null). 같은 파일을 연 메모가 이미 있는지 찾을 때 쓴다(main.js의 openMemo). */
     file: () => path,
     /** 연결된 파일이 밖에서(같은 워크스페이스의 Claude 세션 등) 고쳐졌다: 고치지 않은 메모면 바로 다시 읽고, 고치던 메모면 표시만 해 둔다. */
-    refresh: () => checkDisk(),
+    refresh: (changed) => {
+      // 연결된 파일이 아닌 경로면 임시 저장 파일이 바뀐 것이다(main.js의 showsFile이 둘 중 하나일 때만 부른다).
+      const same = (a, b) => !!a && !!b && a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase();
+      if (changed && !same(changed, path)) return checkStore();
+      return checkDisk();
+    },
     /** 다시 시작할 때 되살릴 내용. `stamp`는 연결된 파일을 마지막으로 본 때의 고친 시각이다(그 뒤로 바뀌었는지 견준다). */
     state: () => ({ memo: id, path, dirty: dirty(), encoding, eol, stamp }),
     /** 앱이 꺼질 때: 기다리던 임시 저장을 바로 한다. 돌려주는 약속은 저장이 끝나면 끝난다(기다리던 것이 없으면 값 없음). */
@@ -954,6 +1001,12 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
       const text = $text.value;
       try {
         await invoke('memo_write', { id, text });
+      } catch (err) {
+        // 쓰지 못한 채 닫으면 그 뒤에 친 글이 사라진다(보관도 되지 않는다).
+        if (!confirm(`메모의 내용을 저장하지 못했습니다(${err}).\n그래도 닫을까요? 마지막으로 임시 저장한 뒤에 쓴 글은 사라집니다.`)) return false;
+        return true;
+      }
+      try {
         const kept = await invoke('memo_remove', { id, keep: !!text.trim() && (!path || dirty()) });
         if (kept) setStatus(`닫은 메모는 30일 동안 보관합니다: ${kept}`);
       } catch (err) {

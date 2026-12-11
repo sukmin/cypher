@@ -755,11 +755,35 @@ impl Statement {
         }
     }
 
+    /// 내장 함수가 아닌 함수(사용자가 만든 저장 함수일 수 있다)를 부르는지: 이름 바로 뒤에 `(`가 오고, 그 이름이
+    /// 예약어도 아는 내장 함수도 아니며, 테이블·색인 이름이 오는 자리(`INTO t(a)`)도 아닌 것.
+    fn calls_unknown_function(&self, dialect: Dialect) -> bool {
+        let tokens: Vec<Token> = lex(&self.text, dialect).into_iter().filter(|t| !matches!(t.kind, Tok::Space | Tok::Comment)).collect();
+        let mut previous = String::new();
+        for (at, token) in tokens.iter().enumerate() {
+            let part = &self.text[token.start..token.end];
+            let word = part.to_ascii_uppercase();
+            let called = matches!(token.kind, Tok::Word | Tok::Name)
+                && !part.starts_with([':', '@'])
+                && tokens.get(at + 1).is_some_and(|next| matches!(next.kind, Tok::Punct) && &self.text[next.start..next.end] == "(");
+            if called && (matches!(token.kind, Tok::Name) || (!upper_ok(&word, dialect) && !is_function(&word, dialect))) && !NAMED_AFTER.contains(&previous.as_str()) {
+                return true;
+            }
+            if matches!(token.kind, Tok::Word) {
+                previous = word;
+            }
+        }
+        false
+    }
+
     /// 성공하면 커밋하지 않은 변경(이나 잠금)이 남을 수 있는 문장인지. 모르는 것은 남는 쪽으로 본다.
+    /// MySQL에서 사용자 함수를 부르는 조회·SET(`SELECT add_order(1)`, `SET @x = f()`)은 함수 안에서 데이터를 바꿀 수 있다:
+    /// 변경이 없는 줄 알고 넘어가면 다음에 접속을 돌려줄 때 롤백되어 사라진다.
     pub fn opens_transaction(&self, dialect: Dialect) -> bool {
         match self.kind {
             Kind::Dml | Kind::Block | Kind::Call => true,
-            Kind::Query => self.locks(dialect),
+            Kind::Query => self.locks(dialect) || (dialect == Dialect::MySql && self.calls_unknown_function(dialect)),
+            Kind::Session => dialect == Dialect::MySql && self.calls_unknown_function(dialect),
             Kind::Other => {
                 let words = self.words(dialect);
                 let first = words.first().map_or("", |(word, _)| word.as_str());
@@ -2070,6 +2094,21 @@ mod tests {
         assert_eq!(flow("start transaction", Dialect::MySql), (true, false));
         assert_eq!(flow("rollback to savepoint a", Dialect::MySql), (false, false));
         assert_eq!(flow("call p()", Dialect::MySql), (false, true));
+        // MySQL에서 사용자 함수를 부르는 조회·SET은 함수 안에서 데이터를 바꿀 수 있다. 내장 함수와 테이블 이름 뒤 괄호는 아니다.
+        for text in ["select add_order(1, 100)", "set @id = add_order(1, 100)", "select shop.add_order(1)", "select `add order`(1)", "SELECT a FROM t WHERE f(a) > 0"] {
+            assert_eq!(flow(text, Dialect::MySql), (false, true), "{text}");
+        }
+        for text in [
+            "select count(*), max(a), date_format(now(), '%Y'), ifnull(b, 0) from t",
+            "select * from t where id in (1, 2) and exists (select 1 from u)",
+            "select cast(a as decimal(10, 2)), concat(b, 'x') from t",
+            "set @a = 1",
+            "set names utf8mb4",
+        ] {
+            assert_eq!(flow(text, Dialect::MySql), (false, false), "{text}");
+        }
+        // Oracle은 조회 안의 함수가 데이터를 바꾸지 못한다(ORA-14551). 열린 트랜잭션은 서버에 직접 묻는다.
+        assert_eq!(flow("select add_order(1) from dual", Dialect::Oracle), (false, false));
     }
 
     #[test]

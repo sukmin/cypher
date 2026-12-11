@@ -61,6 +61,57 @@ fn git(dir: &Path, args: &[&str], ok_codes: &[i32]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// 보기만 하는 git 명령을 실행해 표준 출력을 앞에서 `max` 바이트까지만 받는다. 넘으면 git을 끝내고 `true`를 함께 돌려준다
+/// (차이가 수백 MB인 저장소에서 git이 끝까지 만든 것을 통째로 받았다가 버리지 않게). 넘었으면 마지막 온전한 줄까지만 준다.
+fn git_capped(dir: &Path, args: &[&str], ok_codes: &[i32], max: usize) -> Result<(String, bool), String> {
+    use std::io::Read;
+    let mut child = Command::new("git")
+        .arg("--literal-pathspecs")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.quotepath=false"])
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("git을 실행하지 못했습니다: {e}"))?;
+    // 오류 출력은 따로 읽는다(경고가 많으면 그 관이 차서 git이 멈추고, 표준 출력을 기다리는 쪽도 함께 멈춘다).
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = stderr {
+            let _ = (&mut pipe).take(64 * 1024).read_to_end(&mut text);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        }
+        text
+    });
+    let mut bytes = Vec::new();
+    let read = child.stdout.take().map(|out| out.take(max as u64 + 1).read_to_end(&mut bytes));
+    let over = bytes.len() > max;
+    if over {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let errors = errors.join().unwrap_or_default();
+    if !over {
+        if let Some(Err(e)) = read {
+            return Err(e.to_string());
+        }
+        if !ok_codes.contains(&status.code().unwrap_or(-1)) {
+            return Err(String::from_utf8_lossy(&errors).trim().to_string());
+        }
+        return Ok((String::from_utf8_lossy(&bytes).into_owned(), false));
+    }
+    bytes.truncate(max);
+    if let Some(end) = bytes.iter().rposition(|b| *b == b'\n') {
+        bytes.truncate(end + 1);
+    }
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), true))
+}
+
 /// 저장소를 바꾸는 git 명령을 실행한다. 실패하면 git이 한 말을 그대로 돌려준다(오류 출력이 비면 표준 출력).
 fn git_write(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = run_git(dir, args, false)?;
@@ -131,9 +182,15 @@ fn is_repo_path(path: &str) -> bool {
 }
 
 /// 세션 폴더가 속한 저장소의 바뀐 파일 목록.
+///
+/// git이 끝날 때까지 기다리므로 비동기 일꾼이 아닌 따로 된 스레드에서 돈다(큰 저장소에서 몇 초씩 걸리면 그동안 일꾼이 묶여,
+/// 코드 보기가 여럿이면 터미널 입력 같은 다른 명령까지 답하지 못한다).
 #[tauri::command]
 pub async fn git_changes(cwd: String) -> Result<Changes, String> {
-    let cwd = Path::new(&cwd);
+    tauri::async_runtime::spawn_blocking(move || changes(Path::new(&cwd))).await.map_err(|e| e.to_string())?
+}
+
+fn changes(cwd: &Path) -> Result<Changes, String> {
     let top = git(cwd, &["rev-parse", "--show-toplevel"], &[0])
         .map_err(|_| "git 저장소가 아닌 폴더입니다".to_string())?;
     // `--show-toplevel`은 연결(정션·심볼릭 링크)을 풀어낸 실제 경로를 준다. 화면은 연 폴더의 표기로 경로를 견주므로
@@ -149,24 +206,28 @@ pub async fn git_changes(cwd: String) -> Result<Changes, String> {
 
 /// 파일 하나의 차이. 새 파일은 전체가 추가된 것으로 보여 준다.
 #[tauri::command]
-pub async fn git_diff(root: String, path: String, untracked: bool) -> Result<String, String> {
-    let root = Path::new(&root);
+/// `from`: 이름을 바꾼 파일의 원래 경로(있으면 두 경로를 함께 견줘, 파일 전체가 새로 더해진 것처럼 보이지 않게 한다).
+pub async fn git_diff(root: String, path: String, untracked: bool, from: Option<String>) -> Result<String, String> {
+    let from = from.filter(|from| is_repo_path(from) && *from != path);
+    tauri::async_runtime::spawn_blocking(move || diff_of(Path::new(&root), &path, untracked, from.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+fn diff_of(root: &Path, path: &str, untracked: bool, from: Option<&str>) -> Result<String, String> {
     // 사용자가 바깥 차이 도구(diff.external)를 설정했어도 git의 차이 글을 받는다(그 도구의 출력은 차이로 그릴 수 없고,
     // 창을 띄우는 도구면 닫을 때까지 돌아오지 않는다).
-    let mut text = if untracked {
+    let (mut text, cut) = if untracked {
         // --no-index는 차이가 있으면 종료 코드 1을 낸다.
-        git(root, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", &path], &[0, 1])?
+        git_capped(root, &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", path], &[0, 1], MAX_DIFF_BYTES)?
+    } else if let Some(from) = from {
+        // 이름을 바꾼 파일: 원래 경로와 함께 넘겨 git이 이름 바꾸기로 알아보게 한다(고친 줄만 보인다).
+        git_capped(root, &["diff", "--no-color", "--no-ext-diff", "-M", "HEAD", "--", from, path], &[0], MAX_DIFF_BYTES)
+            .or_else(|_| git_capped(root, &["diff", "--no-color", "--no-ext-diff", "--", path], &[0], MAX_DIFF_BYTES))?
     } else {
         // 커밋이 하나도 없는 저장소에서는 HEAD가 없으므로 색인과 비교한다.
-        git(root, &["diff", "--no-color", "--no-ext-diff", "HEAD", "--", &path], &[0])
-            .or_else(|_| git(root, &["diff", "--no-color", "--no-ext-diff", "--", &path], &[0]))?
+        git_capped(root, &["diff", "--no-color", "--no-ext-diff", "HEAD", "--", path], &[0], MAX_DIFF_BYTES)
+            .or_else(|_| git_capped(root, &["diff", "--no-color", "--no-ext-diff", "--", path], &[0], MAX_DIFF_BYTES))?
     };
-    if text.len() > MAX_DIFF_BYTES {
-        let mut cut = MAX_DIFF_BYTES;
-        while !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        text.truncate(cut);
+    if cut {
         text.push_str("\n… (너무 길어서 여기까지만 보여 줍니다)\n");
     }
     Ok(text)
@@ -351,23 +412,17 @@ fn parse_hunks(diff: &str) -> (Vec<FileHunks>, bool) {
 /// 코드 보기의 "바뀐 곳 모아 보기"와 줄 번호 옆의 표시를 눌렀을 때 보이는 이전 내용에 쓴다.
 #[tauri::command]
 pub async fn git_hunks(root: String) -> Result<Hunks, String> {
-    let root = Path::new(&root);
+    tauri::async_runtime::spawn_blocking(move || hunks_of(Path::new(&root))).await.map_err(|e| e.to_string())?
+}
+
+fn hunks_of(root: &Path) -> Result<Hunks, String> {
     // 문맥 줄 없이(-U0), 사용자의 설정과 상관없이 같은 꼴로(바깥 차이 도구·접두어 설정을 끈다).
     // 갈래를 합치는 설정(diff.interHunkContext)과 글 변환 도구(textconv)도 끈다: 갈래 하나가 바뀐 곳 하나여야 한다.
     let base = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--inter-hunk-context=0"];
     let with_head: Vec<&str> = base.iter().copied().chain(["HEAD", "--"]).collect();
     let without: Vec<&str> = base.iter().copied().chain(["--"]).collect();
     // 커밋이 하나도 없는 저장소에서는 HEAD가 없으므로 색인과 비교한다.
-    let mut text = git(root, &with_head, &[0]).or_else(|_| git(root, &without, &[0]))?;
-    let mut cut = false;
-    if text.len() > MAX_HUNK_BYTES {
-        let mut end = MAX_HUNK_BYTES;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        cut = true;
-    }
+    let (text, cut) = git_capped(root, &with_head, &[0], MAX_HUNK_BYTES).or_else(|_| git_capped(root, &without, &[0], MAX_HUNK_BYTES))?;
     let stamp = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -714,6 +769,19 @@ mod tests {
     /// 지금 바뀐 파일을 "상태 두 글자 + 경로"로.
     fn status_lines(dir: &Path) -> Vec<String> {
         status_of(dir).unwrap().iter().map(|c| format!("{} {}", c.code, c.path)).collect()
+    }
+
+    #[test]
+    fn 이름을_바꾼_파일의_차이는_고친_줄만_보인다() {
+        let dir = test_repo("rename-diff");
+        write(&dir, "old.txt", "하나\n둘\n셋\n넷\n다섯\n");
+        commit(&dir, &["old.txt".to_string()], "처음").unwrap();
+        git_write(&dir, &["mv", "--", "old.txt", "new.txt"]).unwrap();
+        write(&dir, "new.txt", "하나\n둘 고침\n셋\n넷\n다섯\n");
+        let text = diff_of(&dir, "new.txt", false, Some("old.txt")).unwrap();
+        assert!(text.contains("rename from old.txt"), "{text}");
+        assert!(text.contains("-둘\n+둘 고침"), "{text}");
+        assert!(!text.contains("+하나"), "{text}");
     }
 
     #[test]

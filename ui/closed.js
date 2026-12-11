@@ -90,6 +90,10 @@ async function reopenOnce(record) {
   } else if (item) {
     const note = record.kind !== 'term' ? '' : record.resume ? ' (대화를 이어 갑니다)' : ' (같은 폴더에서 새로 시작했습니다)';
     setStatus(`다시 열었습니다: ${record.label}${note}`);
+  } else {
+    // 되살리지 못했다(그 프로필이 지금 설정에 없음 등): 기록을 지우지 않고 돌려놓는다(말없이 사라지지 않게).
+    save([record, ...load().filter((other) => other.ref !== record.ref)]);
+    notice('다시 열지 못했습니다', `${record.label}: 이 항목을 되살릴 수 없습니다(프로필을 찾지 못함 등). 기록은 그대로 둡니다.`);
   }
   return item;
 }

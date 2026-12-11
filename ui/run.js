@@ -6,7 +6,7 @@
 
 import { emptyZone } from './empty.js';
 import { windowsPty, matchWidths } from './widths.js';
-import { steadyComposition, clearHiddenInput } from './term-ime.js';
+import { steadyComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
 let api = null; // { invoke, listen, make, setStatus, showMenu, Channel, look(), scrollback, toClaude(item, text, ev), finished(item, info) }
 
@@ -77,7 +77,8 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     b.onclick = action;
     return b;
   };
-  const $go = button('▶ 실행', '', () => (busy() ? stop() : start()));
+  // 한 단추가 실행과 멈춤을 번갈아 맡는다. 두 번 누르기의 둘째 누름은 버린다(실행하자마자 멈추거나, 멈추자마자 다시 실행하지 않게).
+  const $go = button('▶ 실행', '', (ev) => { if (ev.detail > 1) return; if (busy()) stop(); else start(); });
   $go.classList.add('run-go');
   const $command = make('input', 'run-command');
   Object.assign($command, { value: command, placeholder: '실행할 명령 (예: cargo test)', spellcheck: false, autocomplete: 'off' });
@@ -175,7 +176,9 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     paused = false;
     pending = '';
     const run = ++runSeq;
-    term.reset();
+    // 앞 실행의 출력 가운데 아직 그리지 않은 것이 터미널의 쓰기 대기열에 남아 있을 수 있다(reset은 대기열을 비우지 않는다).
+    // 그것까지 다 그린 뒤에 화면을 지워, 앞 실행의 끝부분이 새 실행의 머리말 뒤에 붙지 않게 한다.
+    term.write('', () => { if (run === runSeq && !disposed) term.reset(); });
     // 명령에 든 제어 문자가 화면을 건드리지 않게 뺀 뒤 머리말로 적는다.
     term.write(`\x1b[90m${item.cwd}> ${line.replace(/[\x00-\x1f\x7f]/g, ' ')}\x1b[0m\r\n`);
     fit();
@@ -187,6 +190,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
       queued += bytes.length;
       term.write(bytes, () => {
+        if (run !== runSeq) return; // 앞 실행의 것: 새 실행의 계수를 건드리지 않는다
         queued -= bytes.length;
         if (paused && queued < FLOW_LOW) setPaused(false);
       });
@@ -306,7 +310,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
   async function paste() {
     try {
       const found = await invoke('clipboard_read');
-      if (found.kind === 'text' || (found.kind !== 'empty' && found.kind !== 'image' && found.text)) term.paste(found.text);
+      if (found.kind === 'text' || (found.kind !== 'empty' && found.kind !== 'image' && found.text)) pasteText(term, found.text);
     } catch (err) {
       setStatus(`붙여넣기 실패: ${err}`);
     }

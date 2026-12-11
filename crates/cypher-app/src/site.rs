@@ -422,8 +422,12 @@ fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &s
         .on_navigation(|url| matches!(url.scheme(), "http" | "https" | "about") || crate::browser::is_local_html(url))
         // 새 창으로 열리는 링크는 같은 자리에서 연다(통제되지 않는 창이 생기지 않게).
         .on_new_window(move |url, _features| {
-            if let Some(webview) = for_new.get_webview(&label(id)) {
-                let _ = webview.navigate(url);
+            // 빈 창(about:blank)을 먼저 열고 나중에 채우는 페이지(인쇄·영수증 창 등)가 있다: 그 빈 주소로 지금 페이지를 떠나지 않는다.
+            let real = matches!(url.scheme(), "http" | "https") || crate::browser::is_local_html(&url);
+            if real {
+                if let Some(webview) = for_new.get_webview(&label(id)) {
+                    let _ = webview.navigate(url);
+                }
             }
             NewWindowResponse::Deny
         })

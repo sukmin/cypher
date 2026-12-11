@@ -844,8 +844,9 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     $run.disabled = running;
     $runAll.disabled = running;
     $stop.disabled = !running;
-    $commit.disabled = running || status.autocommit;
-    $rollback.disabled = running || status.autocommit;
+    // 자동 커밋을 켰어도 START TRANSACTION으로 연 변경이 남아 있으면 버튼으로 끝낼 수 있어야 한다.
+    $commit.disabled = running || (status.autocommit && !status.dirty);
+    $rollback.disabled = running || (status.autocommit && !status.dirty);
     // 커밋하지 않은 변경이 있으면 창 전체의 색을 바꾼다.
     root.classList.toggle('dirty', on && status.dirty);
     root.classList.toggle('running', on && running);
@@ -1482,6 +1483,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       current.shown = 'log';
       drawResults();
       applyLost(err);
+      // 실패한 커밋을 서버가 통째로 되돌렸을 수 있다: 앱이 서버에 다시 맞춘 상태(미커밋 여부)를 받아 보인다.
+      if (connected() && handle === own) applyStatus(await invoke('db_state', { handle: own }).catch(() => null));
     }
   }
 
