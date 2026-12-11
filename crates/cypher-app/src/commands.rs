@@ -26,9 +26,9 @@ if ($l.Provider.Name -eq 'FileSystem') { \
 & $global:__cypherPrompt }";
 
 #[derive(Clone, Serialize)]
-struct ExitPayload {
-    id: u32,
-    code: Option<u32>,
+pub(crate) struct ExitPayload {
+    pub(crate) id: u32,
+    pub(crate) code: Option<u32>,
 }
 
 /// SSH 세션의 셸이 열렸다(`session-ready`). 화면은 창 위쪽의 탭에 사용자 이름을 보이고, 복제가 같은 연결을 쓰는지 안다.

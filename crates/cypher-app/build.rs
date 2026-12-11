@@ -34,6 +34,10 @@ const MAIN: &[&str] = &[
     "ssh_saved", "ssh_saved_save", "ssh_saved_remove", "ssh_saved_migrate", "conns_export", "conns_import_pick", "conns_import_open", "conns_import_apply",
     "code_list", "code_files", "code_outline", "code_defs", "code_usages", "code_search", "code_symbols", "code_index", "code_index_rebuild", "code_subtypes",
     "code_index_touch", "code_index_state", "code_index_close",
+    "rust_tools", "rust_tools_install", "rust_new_project", "rust_project_info",
+    "rust_lsp_start", "rust_lsp_send", "rust_lsp_stop", "rust_lsp_reset",
+    "rust_file_read", "rust_file_write", "rust_file_create", "rust_dir_create", "rust_rename", "rust_remove", "rust_stamps",
+    "rust_run_start", "rust_run_stop", "rust_run_reset",
     "s3_conns", "s3_conn_save", "s3_conn_remove", "s3_connect", "s3_disconnect", "s3_buckets", "s3_list", "s3_head", "s3_exists",
     "s3_preview", "s3_put_text", "s3_mkdir", "s3_bucket_create", "s3_bucket_remove", "s3_upload", "s3_download", "s3_delete", "s3_copy",
     "s3_job_cancel", "s3_job_answer", "s3_pick_files", "s3_history", "s3_history_clear",
@@ -41,6 +45,7 @@ const MAIN: &[&str] = &[
     "db_runtime", "db_runtime_install", "db_conns", "db_conn_save", "db_conn_remove", "db_conn_test", "db_connect", "db_disconnect",
     "db_cancel", "db_commit", "db_rollback", "db_schemas", "db_objects", "db_columns", "db_ddl", "db_run", "db_requery", "db_fetch",
     "db_cursor_close", "db_export", "db_format", "db_keywords", "db_quote", "db_idle", "db_joiner", "db_reset", "db_state", "app_close_cancel",
+    "app_close_hold",
 ];
 
 fn permissions(commands: &[&str]) -> String {

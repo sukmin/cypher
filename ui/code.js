@@ -17,7 +17,7 @@
 import { tokenize, langOf, fileBadge, LANG_NAMES, wordPattern } from './code-lex.js';
 import { createNav } from './code-nav.js';
 
-let api = null; // { invoke, make, setStatus, showMenu, baseName, toClaude(item, text, ev) }
+let api = null; // { invoke, make, setStatus, showMenu, baseName, toClaude(item, text, ev), openRust(item, root) }
 
 export function initCode(given) {
   api = given;
@@ -88,6 +88,18 @@ function setCodeFont(change) {
   try { localStorage.setItem(FONT_KEY, JSON.stringify(codeFont)); } catch { /* 저장 공간 문제는 무시 */ }
   for (const apply of fontViews) apply();
 }
+/**
+ * 다른 코드 화면(Rust IDE)도 같은 글꼴을 쓴다: 지금 글꼴의 CSS 값을 apply({ family, size })로 바로 한 번, 바뀔 때마다 다시 알린다.
+ * family는 CSS에 그대로 적을 글꼴 목록이다. 그만 들을 때 부를 함수를 돌려준다.
+ */
+export function watchCodeFont(apply) {
+  const run = () => apply({ family: codeFont.family ? `${quotedFont(codeFont.family)}, var(--mono-font)` : 'var(--mono-font)', size: codeFont.size });
+  run();
+  fontViews.add(run);
+  return () => fontViews.delete(run);
+}
+/** 코드의 글꼴 크기를 한 단계 바꾼다(Ctrl+휠 등). 모든 코드 화면에 함께 적용한다. */
+export const stepCodeFont = (delta) => setCodeFont({ size: codeFont.size + delta });
 
 // 강조 표시(찾은 곳, 같은 이름, 정의로 갈 수 있는 이름)는 화면의 글자를 고치지 않고 브라우저의 강조 기능으로 칠한다.
 // 코드 항목이 여럿이면 모두의 것을 모아 한 번에 등록한다.
@@ -204,11 +216,15 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   );
   const $index = make('span', 'code-index');
   $index.hidden = true;
+  // 연 폴더에 Cargo.toml이 있으면 보인다: 같은 워크스페이스에 Rust IDE 항목으로 연다(이미 연 항목이 있으면 그것).
+  const $rust = button('Rust IDE로 열기', '이 폴더를 Rust IDE 항목으로 엽니다(편집·분석·실행)', () => api.openRust?.(item, root));
+  $rust.hidden = true;
   const bar = make('div', 'doc-bar');
   bar.append(
     $title,
     $index,
     fontBox,
+    $rust,
     button('폴더…', '프로젝트 폴더 바꾸기', () => pickRoot()),
     button('다시 인덱싱', '인덱스를 처음부터 다시 만들기', () => rebuildIndex()),
     $changed, $diffBtn, $back, $forward,
@@ -549,6 +565,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   }
 
   function renderTree() {
+    $rust.hidden = !api.openRust || !(listed.get(lower(root)) || []).some((entry) => !entry.dir && String(entry.name).toLowerCase() === 'cargo.toml');
     const rows = [];
     if (changedOnly) {
       // 바뀐 파일과 그 안의 바뀐 곳: Claude 세션이 방금 쓴 것이 앞, 그 뒤로 이름순.
@@ -654,6 +671,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       { label: '프로젝트 기준 경로 복사', action: () => copyText(relative(path)) },
       { label: 'Claude에 넣기 (경로)', action: () => api.toClaude?.(item, `${relative(path)} `, ev) },
       { label: '탐색기에서 보기', action: () => outside(path) },
+      ...(api.openRust && /(^|\\)Cargo\.toml$/i.test(path) ? [{ label: '이 프로젝트를 Rust IDE로 열기', action: () => api.openRust(item, dirOf(path)) }] : []),
     ]);
   });
   $tree.addEventListener('keydown', (ev) => {

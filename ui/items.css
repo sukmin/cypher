@@ -912,7 +912,7 @@ li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
 
 /* ───────── 코드 보기 ───────── */
 
-.doc.code {
+.doc.code, .doc.rust {
   /* 강조 색(어두운 테마). 밝은 테마는 theme.css가 바꾼다. */
   --c-kw: #cf8e6d; --c-ty: #8cc4d6; --c-def: #ffc66d; --c-call: #c9cfdb; --c-cn: #c77dbb; --c-num: #2aacb8; --c-str: #6aab73;
   --c-com: #7a7e85; --c-doc: #5f826b; --c-ann: #b3ae60; --c-mac: #57aaf7; --c-tag: #d5b778; --c-attr: #bababa; --c-prop: #c77dbb;

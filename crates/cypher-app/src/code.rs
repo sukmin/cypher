@@ -57,6 +57,8 @@ pub struct Entry {
     dir: bool,
     /// 숨김·빌드 폴더(흐리게 보여 준다).
     dim: bool,
+    /// 바로가기(심볼릭 링크·정션). 지우면 링크만 없어진다(Rust IDE가 확인 문구를 고른다).
+    link: bool,
 }
 
 /// 폴더 안의 폴더와 파일(폴더가 먼저, 이름순).
@@ -84,7 +86,7 @@ pub async fn code_list(dir: String) -> Result<Vec<Entry>, String> {
                         name.push_str(&only);
                     }
                 }
-                Some(Entry { dim, name, dir: is_dir })
+                Some(Entry { dim, name, dir: is_dir, link: kind.is_symlink() })
             })
             .take(MAX_ENTRIES)
             .collect();

@@ -29,6 +29,7 @@ import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
 import { initDb, createDb } from './db.js';
+import { initRust, createRust } from './rust.js';
 import { steadyComposition, settleComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -83,6 +84,9 @@ const KINDS = {
   table: { label: '표', icon: '▤', hint: 'CSV·TSV·JSON 파일을 표로 보기', create: createTable },
   // 코드 보기는 프로젝트 폴더 하나를 통째로 본다(파일마다 항목이 생기지 않는다). 고치지는 않고, 작업한 내용을 읽는 데 쓴다.
   code: { label: '코드', icon: '❮❯', hint: '프로젝트 코드 보기', create: createCode },
+  // Rust IDE: Cargo 프로젝트(폴더) 하나를 편집하고 rust-analyzer로 분석한다. 워크스페이스에 여러 개 둘 수 있지만, 같은 폴더를 연 항목이
+  // 이미 있으면 새로 열지 않고 그 항목을 보여 준다(openRustElsewhere). 분석 서버는 그 항목이 화면에 보일 때 띄운다.
+  rust: { label: 'Rust IDE', icon: '⚙', hint: 'Rust 프로젝트 편집·분석·실행', create: createRust },
   // 헥사 에디터: 왼쪽 절반은 바이트, 오른쪽 절반은 파일 형식(매직 넘버)·구조·값 해석. 덮어쓰기로 고쳐 저장한다.
   hex: { label: '헥사', icon: '⬡', hint: '바이트 보기·편집', create: createHex },
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
@@ -100,6 +104,46 @@ const KINDS = {
 const SINGLE_KINDS = new Set(['memory']);
 /** 그 워크스페이스에 이미 있는 그 종류의 항목(하나만 두는 종류일 때). */
 const onlyOf = (kind, group) => (SINGLE_KINDS.has(kind) ? [...sessions.values()].find((s) => s.kind === kind && s.group === group && !s.leaving) || null : null);
+
+/**
+ * 폴더 `root`를 맡은 Rust IDE 항목(연 것, 되살리는 중인 것, 폴더를 찾지 못한 것. 어느 워크스페이스든). `except`는 빼고 본다.
+ * 같은 프로젝트를 두 항목이 열면 분석 서버가 둘 뜨고 저장이 엇갈린다.
+ */
+function rustOpenAt(root, except = null) {
+  if (typeof root !== 'string' || !root) return null;
+  const keyOf = (path) => pathKey(path).replace(/(?<=[^:\\])\\+$/, '');
+  const key = keyOf(root);
+  return [...sessions.values()].find((o) => o !== except && o.kind === 'rust' && !o.leaving
+    && keyOf(o.view?.target?.() || o.view?.root?.() || '') === key) || null;
+}
+
+/**
+ * Rust IDE 항목 `s`가 폴더 `root`를 열려고 한다: 같은 폴더를 연 다른 Rust IDE 항목이 있으면(어느 워크스페이스든) 그것을 보여 주고
+ * `s`(아직 프로젝트를 정하지 않은 빈 항목)는 닫는다. 그랬으면 참(rust.js가 열기를 그만둔다).
+ */
+function openRustElsewhere(root, s) {
+  const other = rustOpenAt(root, s);
+  if (!other) return false;
+  activate(other);
+  setStatus(`Rust IDE: 이미 열려 있는 프로젝트라 그 항목을 보여 줍니다 — ${root}`);
+  if (sessions.has(s.key)) closeSession(s, { forget: true });
+  return true;
+}
+
+/**
+ * 폴더 `root`를 Rust IDE로 연다(코드 보기의 [Rust IDE로 열기]): 같은 폴더를 연 Rust IDE 항목이 있으면(어느 워크스페이스든) 그것을 보여 주고,
+ * 없으면 `from`과 같은 워크스페이스에 새로 만든다(처음 여는 것처럼 src\main.rs를 열고, 신뢰하지 않은 폴더면 신뢰 확인 띠가 뜬다).
+ */
+async function openRustProject(from, root) {
+  if (!root) return null;
+  const other = rustOpenAt(root);
+  if (other) {
+    activate(other);
+    setStatus(`Rust IDE: 이미 열려 있는 프로젝트라 그 항목을 보여 줍니다 — ${root}`);
+    return other;
+  }
+  return newItem('rust', { ...besideOf(from), saved: { root, fresh: true } });
+}
 
 /**
  * 그 종류의 항목을 새로 만든다. 아무것도 묻지 않고 바로 만든다: 볼 파일이나 실행할 명령이 필요한 종류(문서·명령·표)는
@@ -242,6 +286,9 @@ async function init() {
   initClosed({
     invoke, make, openPopup, setStatus, notice, baseName,
     revive: (record) => revive(record),
+    // 같은 프로젝트를 연 Rust IDE 항목이 이미 있으면 다시 만들지 않는다(분석 서버가 둘 뜬다).
+    twinOf: (record) => (record?.kind === 'rust' ? rustOpenAt(record.saved?.root) : null),
+    show: (s) => activate(s),
     icon: (record) => (KINDS[record.kind]?.icon || '›'),
     kindLabel: (record) => (KINDS[record.kind]?.label || config.profiles.find((p) => p.id === record.profile)?.label || '세션'),
   });
@@ -270,7 +317,11 @@ async function init() {
     pickFolder: (title) => invoke('pick_folder', { start: startFolderHint(), title }).catch(() => null),
   });
   initDb({ invoke, listen, make, openPopup, ask, setStatus, showMenu });
-  initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude });
+  initRust({
+    invoke, listen, make, ask, setStatus, showMenu, Channel, openElsewhere: openRustElsewhere,
+    toClaude: textToClaude, look: currentLook, scrollback: config.session.scrollback, finished: runFinished,
+  });
+  initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude, openRust: openRustProject });
   initMemory({ invoke, make, setStatus, showMenu, openDoc: openAsDoc });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
   // 접속 정보(S3·SSH·DB) 보기·내보내기·가져오기. 설정 → "접속 정보…"와 S3 화면, SSH 접속 창, DB 화면이 함께 쓴다.
@@ -380,6 +431,11 @@ async function init() {
       await invoke('app_close_cancel').catch(() => {});
       return;
     }
+    // 다시 켤 때 되살릴 수 없는 저장 안 한 Rust IDE 파일이 있으면 묻는다(DB를 물었으면 앱은 이미 답을 기다린다).
+    if (!(await mayLoseRust('Cypher를 닫을까요?', { hold: !ev.payload }))) {
+      await invoke('app_close_cancel').catch(() => {});
+      return;
+    }
     await saveBeforeClose();
     invoke('app_close');
   });
@@ -414,6 +470,7 @@ async function saveBeforeClose() {
 async function restartApp() {
   // 다시 시작해도 DB 접속은 끊긴다: 창을 닫을 때처럼 먼저 묻는다.
   if (!mayLoseDb('Cypher를 다시 시작할까요?')) throw '커밋하지 않은 DB 변경이 있어 그만두었습니다. 커밋하거나 롤백한 뒤 Cypher를 다시 켜면 새 버전이 적용됩니다.';
+  if (!(await mayLoseRust('Cypher를 다시 시작할까요?'))) throw '저장하지 않은 Rust IDE 파일이 있어 그만두었습니다. 저장한 뒤 Cypher를 다시 켜면 새 버전이 적용됩니다.';
   const wait = $('restarting');
   let waiting = true;
   wait.oncancel = (ev) => ev.preventDefault(); // Esc로 닫히지 않게 한다.
@@ -439,6 +496,23 @@ function mayLoseDb(question) {
   if (!open.length) return true;
   const names = open.map((s) => `• ${label(s)}`).join('\n');
   return confirm(`커밋하지 않은 DB 변경이나 실행 중인 문장이 있습니다. 계속하면 변경을 되돌립니다(롤백).\n\n${names}\n\n${question}`);
+}
+
+/**
+ * Rust IDE에 저장하지 않은 파일이 있으면: 먼저 자동 저장(켜져 있으면)을 해 보고, 그래도 남은 것 가운데 다시 켤 때 되살릴 수 없는 것
+ * (초안 한도 256KB에 담기지 않는 것: 자동 저장을 끈 채 고친 큰 파일, 디스크와 엇갈린 탭 등)이 있을 때만 묻는다. 계속해도 되면 참.
+ * hold: 앱이 시간이 지났다고 닫아 버리지 않게 먼저 잡아 둔다(앱을 닫을 때).
+ */
+async function mayLoseRust(question, { hold = false } = {}) {
+  const dirty = [...sessions.values()].filter((s) => s.kind === 'rust' && !s.leaving && s.view?.hasUnsaved?.());
+  if (!dirty.length) return true;
+  if (hold) await invoke('app_close_hold').catch(() => {});
+  const saving = dirty.map((s) => { try { return s.view.flush?.(); } catch { return undefined; } });
+  await Promise.race([Promise.allSettled(saving), new Promise((resolve) => setTimeout(resolve, 2500))]);
+  const lost = dirty.flatMap((s) => (s.view.lostOnQuit?.() || []).map((name) => `• ${label(s)}: ${name}`));
+  if (!lost.length) return true;
+  const shown = lost.slice(0, 10).join('\n') + (lost.length > 10 ? `\n… 모두 ${lost.length}개` : '');
+  return confirm(`저장하지 않은 Rust IDE 파일이 있습니다. 너무 커서(다 합쳐 256KB 넘음) 다시 켤 때 되살릴 수 없습니다. 계속하면 고친 내용이 사라집니다.\n\n${shown}\n\n${question}`);
 }
 
 /** 창 상단 메뉴(도구·설정·도움말)에서 고른 항목을 실행한다. 항목 번호는 앱 쪽 메뉴 정의와 맞춘다. */
@@ -640,7 +714,8 @@ function make(tag, className, text) {
 }
 
 /** 한 줄 입력을 묻는다. 취소하면 null. */
-function ask(title, placeholder = '', value = '') {
+/** 한 줄 입력 창. select: [시작, 끝]을 주면 처음 글의 그 부분을 고른 채로 연다(이름 바꾸기에서 확장자 앞까지만 고르기). */
+function ask(title, placeholder = '', value = '', { select = null } = {}) {
   return new Promise((resolve) => {
     const dialog = $('ask'), input = $('ask-input');
     // 이미 묻고 있는 중이면(이 창이 떠 있어도 창 위쪽의 메뉴는 눌린다) 앞선 물음은 취소로 끝내고 이 창을 넘겨받는다.
@@ -659,6 +734,7 @@ function ask(title, placeholder = '', value = '') {
     };
     if (!dialog.open) dialog.showModal();
     input.focus();
+    if (Array.isArray(select)) input.setSelectionRange(select[0], select[1]);
   });
 }
 /** 지금 떠 있는 한 줄 입력 창의 답을 받을 곳. */
@@ -1768,10 +1844,15 @@ function closedRecord(s) {
   if (s.kind === 'table' && !s.view.path()) return null;
   if (s.kind === 'hex' && !s.view.path()) return null;
   if (s.kind === 's3' && !s.view.conn()) return null;
+  if (s.kind === 'rust' && !s.view.root()) return null;
   // 메모리 관리는 보는 화면일 뿐이라 다시 열 것을 남기지 않는다(+ 메뉴로 다시 만들면 된다).
   if (s.kind === 'memory') return null;
   try {
-    return { ...describe(s), label: label(s) };
+    const record = { ...describe(s), label: label(s) };
+    // Rust IDE의 초안(저장하지 않은 글, 최대 256KB)은 닫은 항목 기록에 넣지 않는다(기록이 localStorage를 채운다).
+    // 닫기 전에 저장하거나 버리기로 이미 답했다.
+    if (s.kind === 'rust' && record.saved && typeof record.saved === 'object') record.saved = { ...record.saved, drafts: undefined };
+    return record;
   } catch {
     return null;
   }
@@ -3275,6 +3356,8 @@ function templateItem(s) {
     case 'code': return { ...base, saved: { root: state.root } };
     // 메모리 관리는 볼 폴더만 담는다.
     case 'memory': return { ...base, saved: { root: state.root } };
+    // Rust IDE는 프로젝트 폴더만 담는다(연 탭·고치던 글은 담지 않는다. 신뢰 여부도 담지 않아, 펼친 곳에서 처음 열면 다시 묻는다).
+    case 'rust': return state.root ? { ...base, saved: { root: state.root } } : null;
     default: return null;
   }
 }
@@ -3302,6 +3385,7 @@ function packGroup(group) {
 function templateSaved(kind, saved) {
   const from = saved && typeof saved === 'object' ? saved : {};
   const text = (key) => (typeof from[key] === 'string' ? { [key]: from[key] } : {});
+  const local = (key) => (typeof from[key] === 'string' && !/^[\\/]{2}/.test(from[key]) ? { [key]: from[key] } : {});
   switch (kind) {
     case 'memo': return typeof from.open === 'string' && from.open ? text('open') : { text: '', ...text('text'), ...text('encoding'), ...text('eol') };
     case 'mindmap': return { ...text('text') };
@@ -3322,8 +3406,10 @@ function templateSaved(kind, saved) {
       ...(typeof from.conn === 'string' && /^d[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('kind') } : {}),
       ...(Array.isArray(from.tabs) ? { tabs: from.tabs.filter((tab) => tab && typeof tab.text === 'string').slice(0, 8).map((tab) => ({ title: typeof tab.title === 'string' ? tab.title : '', text: tab.text })) } : {}),
     };
-    case 'code': return { ...text('root') };
-    case 'memory': return { ...text('root') };
+    // 폴더를 보는 항목은 펼치자마자 그 폴더를 읽는다: 공유 폴더(`\\서버\…`) 경로는 받지 않는다(받은 틀이 남의 서버에 접속하게 하지 않게).
+    case 'code': return { ...local('root') };
+    case 'memory': return { ...local('root') };
+    case 'rust': return { ...local('root') };
     default: return null;
   }
 }
@@ -3352,12 +3438,25 @@ async function openTemplate(template, { group, cwd = null, resting = false }) {
     const saved = term ? null : templateSaved(item.kind, item.saved);
     // 다른 폴더에서 펼치는 코드 보기는 그 폴더를 본다.
     if (saved && (item.kind === 'code' || item.kind === 'memory') && cwd) saved.root = cwd;
+    // 다른 폴더에서 펼치는 Rust IDE: 템플릿을 만든 폴더(또는 그 안)의 프로젝트였으면 새 폴더의 같은 자리를 연다.
+    if (saved && item.kind === 'rust' && cwd && typeof saved.root === 'string' && typeof item.cwd === 'string' && item.cwd) {
+      const from = item.cwd.replace(/[\\/]+$/, '');
+      if (pathKey(saved.root) === pathKey(from)) saved.root = cwd;
+      else if (pathKey(saved.root).startsWith(`${pathKey(from)}\\`)) saved.root = `${cwd.replace(/[\\/]+$/, '')}${saved.root.slice(from.length)}`;
+    }
     // 틀 파일은 다른 사람에게서 받은 것일 수 있다. SSH 세션은 주소·포트·이름·사용자 이름만 받는다(예전 틀의 `user@`은 뗀다).
     const ssh = term && item.profile === SSH ? cleanSpec({ target: item.ssh?.target, name: item.ssh?.name, port: item.ssh?.port, user: item.ssh?.user }) : null;
     const known = term ? config.profiles.some((p) => p.id === item.profile) && (item.profile !== SSH || !!ssh) : !!KINDS[item.kind] && !!saved;
     const title = typeof item.name === 'string' ? item.name : '';
     if (!known) {
       skipped.push(`${title || item.profile || item.kind}: 이 Cypher에서 만들 수 없는 종류입니다`);
+      continue;
+    }
+    // 같은 프로젝트를 연 Rust IDE 항목이 이미 있으면 만들지 않는다(분석 서버가 둘 뜨고 저장이 엇갈린다).
+    // 같은 폴더에 펼친 템플릿·삭제 기록 되살리기는 늘 이 경우다.
+    if (item.kind === 'rust' && rustOpenAt(saved.root)) {
+      skipped.push(`${title || 'Rust IDE'}: 이미 열려 있는 프로젝트라 새로 만들지 않았습니다(${saved.root})`);
+      setStatus(`Rust IDE: 이미 열려 있는 프로젝트라 새로 만들지 않았습니다 — ${saved.root}`);
       continue;
     }
     const kept = typeof item.cwd === 'string' && item.cwd && !missing.has(item.cwd);
@@ -3991,7 +4090,8 @@ function paletteEntries() {
         icon: isTerm(s) ? '›' : KINDS[s.kind].icon,
         title: label(s),
         note: [s.mark ? `북마크 ${s.mark}` : '', s.group ? `◆ ${s.group}` : baseName(s.startCwd), s.name ? baseLabel(s) : '', state, s === active ? '지금 보는 항목' : ''].filter(Boolean).join(' · '),
-        keywords: [s.cwd, s.title, isTerm(s) ? '세션 터미널' : KINDS[s.kind].label, s.model].filter(Boolean).join(' '),
+        // Rust IDE는 프로젝트 폴더로도 찾는다(항목의 폴더는 워크스페이스 폴더라 프로젝트 이름이 들어 있지 않을 수 있다).
+        keywords: [s.cwd, s.title, isTerm(s) ? '세션 터미널' : KINDS[s.kind].label, s.model, s.kind === 'rust' ? s.view?.root?.() : ''].filter(Boolean).join(' '),
         tone: s.waiting === 'approval' ? 'alert' : s.waiting === 'done' ? 'done' : '',
         action: () => activate(s),
         restingSsh: !!s.ssh && !!s.dormant,
@@ -4412,6 +4512,14 @@ function groupItemsText(s) {
     if (other.kind === 'db') return `- ${head} DB 클라이언트 ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 SQL을 실행하는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 조회 결과도 볼 수 없다)`;
     if (other.kind === 'hex') return `- ${head} 헥사 에디터 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (바이트를 보고 고치는 화면. 사용자가 저장하기 전에는 파일이 바뀌지 않는다)`;
     if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
+    if (other.kind === 'rust') {
+      const info = other.view.summary?.();
+      if (!info?.root) return `- ${head} Rust IDE ${name} — ${info?.lostRoot ? `프로젝트 폴더를 찾을 수 없음: ${info.lostRoot} (폴더를 옮겼거나 지웠을 수 있다)` : '(아직 프로젝트를 열지 않음)'}`;
+      const analysis = { ready: '분석 켜짐', starting: '분석 서버 시작 중', idle: '분석 대기', resting: '분석 쉬는 중', failed: '분석 서버 멈춤', error: '분석 서버 멈춤', untrusted: '신뢰 확인 전(분석 안 함)', off: '분석 꺼짐' }[info.analysis] || info.analysis;
+      const problems = info.analysis === 'ready' ? ` · 오류 ${info.errors}·경고 ${info.warnings}` : '';
+      const run = info.run ? ` · 마지막 실행: \`${info.run}\` ${info.runState}` : '';
+      return `- ${head} Rust IDE ${name} — 프로젝트 폴더: ${info.root}${info.workspaceRoot ? ` (Cargo 작업 공간: ${info.workspaceRoot})` : ''} · ${analysis}${problems}${run} (사용자가 편집·실행하는 화면. 코드는 그 폴더의 파일을 고치면 된다 — 열린 탭은 스스로 다시 읽는다. cargo 실행 출력은 run_output에 id ${other.key}. 실행·멈춤은 사용자가 한다)`;
+    }
     return `- ${head} ${KINDS[other.kind]?.label || other.kind} ${name}`;
   });
   return `워크스페이스 "${s.group}"의 Cypher 항목 ${lines.length}개(이 워크스페이스 밖의 항목은 다룰 수 없음):\n${lines.join('\n')}`;
@@ -4592,6 +4700,13 @@ async function todoCheck(s, { item, items, done }) {
 
 /** 명령 항목의 상태와 출력의 끝부분. 읽기만 한다(실행·멈춤은 사용자가 한다). */
 function runOutput(s, { item, lines }) {
+  // Rust IDE 항목의 [출력](cargo 실행)도 같은 도구로 읽는다.
+  if (sessions.get(Number(item))?.kind === 'rust') {
+    const target = itemInGroup(s, item, 'rust');
+    const runner = target.view.runner();
+    const body = runner.output(Math.min(400, Math.max(1, Number(lines) || 80)));
+    return `Rust IDE #${target.key} "${label(target)}" — 프로젝트 폴더: ${target.view.root() || '(없음)'} · 명령: ${runner.command() || '(아직 실행하지 않음)'} · 상태: ${runner.stateText()}\n출력의 끝부분:\n${body || '(출력 없음)'}`;
+  }
   const target = itemInGroup(s, item, 'run');
   const body = target.view.output(Math.min(400, Math.max(1, Number(lines) || 80)));
   return `명령 #${target.key} "${label(target)}" — 명령: ${target.view.command() || '(없음)'} · 폴더: ${target.cwd} · 상태: ${target.view.stateText()}\n출력의 끝부분:\n${body || '(출력 없음)'}`;
@@ -6409,6 +6524,8 @@ window.addEventListener('keydown', (ev) => {
     else if (item?.kind === 'db') item.view.run('all');
     // 메모리 관리에서 누른 F5는 파일을 다시 읽고 점검하라는 것이다.
     else if (item?.kind === 'memory') item.view.reload();
+    // Rust IDE에서 누른 F5는 고른 실행 구성으로 cargo를 실행하라는 것이다(Shift+F5는 멈춤).
+    else if (item?.kind === 'rust') item.view.runKey?.(ev);
   }
   else handled = false;
   if (handled) { ev.preventDefault(); ev.stopPropagation(); }
@@ -6425,7 +6542,7 @@ window.cypher = {
   showTimers, addTimer, removeTimer, timers, nextTimer, onCreatedFile, placeHeld, cloneSsh, showSsh, castTargets, saveHost, savedHosts, onEditedFile, onTool, realign, settleResize, settleResizeSoon, moveGroup, nudgeGroup, closeGap, gapBelow, wake, wakeGroup, restore, runsClaude, askClaudeCommand, setClaudeCommand, setGroupFolder, groupFolderOf, openGroupFolder, groupContext, canControl, profileOf, ensureProfile, renameGroup, deleteGroup, createKind, showNotices, unreadCount, logNotice, notice, showTemplates, saveTemplate, currentGroup, packGroup, openTemplate, groupsInOrder, toggleDiff,
   startLog, stopLog, showLog, setSshFont, sshFontNow, setCopyOnSelect, syncSshScopes, clearHiddenInput,
   rooms, sshOf, roomShown, roomFront, openRoom, toggleRoom, showRoomOnly, closeRoom, addSshTab, tabsOf, sidebarRows,
-  showHistory, historyRecord, restoreHistory,
+  showHistory, historyRecord, restoreHistory, mayLoseRust, rustOpenAt,
   get tree() { return tree; },
   get copyOnSelect() { return copyOnSelect; },
   get visible() { return visible; },

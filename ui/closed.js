@@ -18,7 +18,9 @@ const STORED = {
   image: (saved) => (saved.image ? { kind: 'image', id: saved.image, ext: saved.ext } : null),
 };
 
-let api = null; // { invoke, make, openPopup, setStatus, notice, revive(record) → 항목, icon(record), kindLabel(record), baseName }
+// { invoke, make, openPopup, setStatus, notice, revive(record) → 항목, icon(record), kindLabel(record), baseName,
+//   twinOf(record) → 같은 것을 이미 맡은 항목(있으면 새로 만들지 않는다), show(항목) }
+let api = null;
 
 export function initClosed(given) {
   api = given;
@@ -66,6 +68,14 @@ async function reopen(record) {
 
 async function reopenOnce(record) {
   const { invoke, setStatus, notice } = api;
+  // 같은 것을 맡은 항목이 이미 열려 있으면(같은 프로젝트의 Rust IDE) 새로 만들지 않고 그 항목을 보여 준다. 기록은 다시 연 것으로 친다.
+  const twin = api.twinOf?.(record);
+  if (twin) {
+    save(load().filter((other) => other.ref !== record.ref));
+    api.show?.(twin);
+    setStatus(`이미 열려 있어 그 항목을 보여 줍니다: ${record.label}`);
+    return twin;
+  }
   const stored = STORED[record.kind]?.(record.saved || {});
   if (stored) {
     let back = false;

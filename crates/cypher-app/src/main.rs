@@ -33,6 +33,7 @@ mod monitor;
 mod paths;
 mod peer;
 mod reader;
+mod rust_ide;
 mod s3;
 mod s3_vault;
 mod status;
@@ -276,10 +277,25 @@ fn app_close(app: tauri::AppHandle) {
     }
 }
 
-/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
+/// 화면이 사용자에게 닫을지 묻는 중이다: 기다리는 시간이 지나도 닫지 않는다(답은 `app_close`·`app_close_cancel`로 온다).
+static CLOSE_HOLD: AtomicBool = AtomicBool::new(false);
+/// 닫기 요청마다 오르는 번호. 앞선 요청의 "시간이 지나면 닫기"가 뒤의 요청을 닫지 않게 견준다.
+static CLOSE_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경·저장하지 못한 Rust IDE 파일이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
 #[tauri::command]
 fn app_close_cancel() {
+    CLOSE_HOLD.store(false, Ordering::SeqCst);
     CLOSING.store(false, Ordering::SeqCst);
+}
+
+/// 화면이 닫기 전에 사용자에게 물어야 한다(Rust IDE에 초안으로 담지 못하는 저장 안 한 파일이 있다): 시간이 지나도 닫지 않고 답을 기다린다.
+/// 닫는 중이 아니면(이미 그만두었으면) 아무것도 하지 않는다.
+#[tauri::command]
+fn app_close_hold() {
+    if CLOSING.load(Ordering::SeqCst) {
+        CLOSE_HOLD.store(true, Ordering::SeqCst);
+    }
 }
 
 fn main() {
@@ -310,15 +326,21 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     if !CLOSING.swap(true, Ordering::SeqCst) {
                         api.prevent_close();
+                        CLOSE_HOLD.store(false, Ordering::SeqCst);
+                        let round = CLOSE_ROUND.fetch_add(1, Ordering::SeqCst) + 1;
                         // 커밋하지 않은 DB 변경이 있으면 화면이 먼저 사용자에게 묻는다. 그 답을 기다려야 하므로 시간이 지났다고
-                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다).
+                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다). 화면이 스스로 묻기로 하면(Rust IDE의
+                        // 저장 안 한 파일) `app_close_hold`로 알려 와, 그때도 시간이 지났다고 닫지 않는다.
                         let ask = db::unsaved() > 0;
                         let _ = window.emit_to("main", "app-closing", ask);
                         if !ask {
                             let window = window.clone();
                             std::thread::spawn(move || {
                                 std::thread::sleep(CLOSE_WAIT);
-                                let _ = window.destroy();
+                                let current = CLOSE_ROUND.load(Ordering::SeqCst) == round && CLOSING.load(Ordering::SeqCst);
+                                if current && !CLOSE_HOLD.load(Ordering::SeqCst) {
+                                    let _ = window.destroy();
+                                }
                             });
                         }
                     }
@@ -390,6 +412,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_close,
             app_close_cancel,
+            app_close_hold,
             commands::app_config,
             commands::open_config,
             commands::open_claude_file,
@@ -509,6 +532,24 @@ fn main() {
             code::code_subtypes,
             code::code_index_state,
             code::code_index_close,
+            rust_ide::rust_tools,
+            rust_ide::rust_tools_install,
+            rust_ide::rust_new_project,
+            rust_ide::rust_project_info,
+            rust_ide::rust_lsp_start,
+            rust_ide::rust_lsp_send,
+            rust_ide::rust_lsp_stop,
+            rust_ide::rust_lsp_reset,
+            rust_ide::rust_file_read,
+            rust_ide::rust_file_write,
+            rust_ide::rust_file_create,
+            rust_ide::rust_dir_create,
+            rust_ide::rust_rename,
+            rust_ide::rust_remove,
+            rust_ide::rust_stamps,
+            rust_ide::rust_run_start,
+            rust_ide::rust_run_stop,
+            rust_ide::rust_run_reset,
             memory::memory_analyze,
             memory::memory_file,
             memory::memory_rule_applies,

@@ -1,0 +1,655 @@
+// Rust IDE의 [출력] 창: cargo 실행(실행·테스트·검사·빌드·clippy·직접 입력)과 그 출력.
+//
+// - 실행은 앱의 rust_run_start(rust_ide.rs)로 한다. 명령 항목(run_start)과 같은 가상 터미널 세션이라 입력·크기·흐름 멈춤은
+//   세션 명령(session_write·session_resize·session_pause)을, 끝은 `session-exit` 사건을 그대로 쓴다. 다른 점은 셸을 거치지 않고
+//   cargo를 인자 목록으로 바로 띄운다는 것(인자의 따옴표·`;`·`&`가 명령이 되지 않는다)과, cargo를 작업 개체에 넣어
+//   [■ 멈춤]·항목 닫기·앱 종료 때 cargo가 띄운 것(rustc, 실행한 프로그램, 테스트)까지 끝낸다는 것이다(rust_run_stop).
+// - 출력은 xterm.js에 명령 항목과 같은 설정(색, 한글 칸 너비, 조합 처리)으로 그린다. 화면이 못 따라가면 읽기를 멈춘다(2MB/256KB).
+//   창이 가려져 있으면 xterm.js가 그리기를 쉰다. 주기 타이머는 없다(걸린 시간은 끝날 때 적는다).
+// - 출력의 위치(`--> src\main.rs:3:5`, `panicked at src/lib.rs:10:9`, `src\lib.rs:7`)는 링크다: 누르면 편집기의 그 자리로 간다.
+//   파일이 있는지와 열어도 되는지는 앱의 경로 검사(rust_stamps·rust_file_read: 프로젝트 안 또는 라이브러리 소스)가 정한다.
+// - 한 항목에서 한 번에 하나만 돈다. 다시 켠 뒤에는 스스로 실행하지 않는다(무엇을 돌렸는지만 기억한다).
+// - 출력의 글은 xterm.js가 그린다(DOM에 HTML로 넣지 않는다).
+
+import { windowsPty, matchWidths } from './widths.js';
+import { steadyComposition, clearHiddenInput, pasteText } from './term-ime.js';
+import { runnableCommand, runnableTitle } from './rust-hints.js';
+
+const live = new Map();   // 돌고 있는 cargo의 세션 번호 → 끝났을 때 부를 함수
+const early = new Map();  // 번호를 돌려받기 전에 먼저 온 종료 알림(바로 끝나는 실행): 번호 → 종료 코드
+const EARLY_KEEP_MS = 10000;
+const FLOW_HIGH = 2 << 20;      // 화면에 못 그린 출력이 이만큼 쌓이면 읽기를 멈춘다.
+const FLOW_LOW = 256 << 10;     // 이만큼으로 줄면 다시 읽는다.
+const CLAUDE_LINES = 60;        // "Claude에 넣기"가 넣는 출력의 줄 수
+const MAX_CUSTOM = 2000;        // 직접 적는 cargo 인자의 길이
+
+/** 실행 구성. 직접 입력(custom)과 ▶로 돌린 것(recent)은 따로 다룬다. */
+const PRESETS = [
+  { id: 'run', label: '실행', args: ['run'] },
+  { id: 'test', label: '테스트', args: ['test'] },
+  { id: 'check', label: '검사', args: ['check'] },
+  { id: 'build', label: '빌드', args: ['build'] },
+  { id: 'clippy', label: 'clippy', args: ['clippy'], needs: 'clippy' },
+];
+
+let listening = false;
+
+/** 앱이 뜰 때 한 번: 종료 알림을 받고, 화면이 다시 읽히기 전에 띄운 실행(주인 없음)을 끝낸다. */
+export function initRunner({ listen, invoke }) {
+  if (listening) return;
+  listening = true;
+  listen('session-exit', ({ payload }) => {
+    const done = live.get(payload.id);
+    if (done) {
+      live.delete(payload.id);
+      done(payload.code);
+    } else {
+      early.set(payload.id, payload.code);
+      setTimeout(() => early.delete(payload.id), EARLY_KEEP_MS);
+    }
+  });
+  invoke('rust_run_reset').catch(() => {});
+}
+
+const two = (n) => String(n).padStart(2, '0');
+
+/** 걸린 시간을 말로: 0.8초, 42초, 5분 12초, 1시간 3분. */
+function duration(ms) {
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)}초`;
+  const total = Math.round(ms / 1000);
+  const hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60), seconds = total % 60;
+  if (hours) return `${hours}시간 ${minutes}분`;
+  return minutes ? `${minutes}분 ${seconds}초` : `${seconds}초`;
+}
+
+/**
+ * 직접 적은 cargo 인자를 나눈다: 공백으로 나누고, 큰따옴표·작은따옴표로 감싼 것은 한 인자로 둔다. 맨 앞의 `cargo`는 뗀다.
+ * 셸을 거치지 않으므로 그 밖의 글자(`;`, `&`, `|`, `$`)는 인자의 글자 그대로다.
+ */
+export function splitArgs(text) {
+  const out = [];
+  let word = null, quote = '';
+  for (const ch of String(text ?? '')) {
+    if (quote) {
+      if (ch === quote) quote = ''; else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (/\s/.test(ch)) {
+      if (word != null) { out.push(word); word = null; }
+    } else {
+      word = (word ?? '') + ch;
+    }
+  }
+  if (word != null) out.push(word);
+  if (/^cargo(\.exe)?$/i.test(out[0] || '')) out.shift();
+  return out;
+}
+
+/** 인자들을 사람이 읽는 한 줄로(공백이 든 것은 따옴표로 감싼다). 제어 문자는 뺀다. */
+export function argsLine(args) {
+  return args.map((arg) => {
+    const plain = String(arg).replace(/[\x00-\x1f\x7f]/g, ' ');
+    return plain === '' || /[\s"']/.test(plain) ? `"${plain.replace(/"/g, '\\"')}"` : plain;
+  }).join(' ');
+}
+
+// ───────────────────────── 출력의 위치 ─────────────────────────
+
+// 경로의 길이는 이만큼까지만 본다(빈칸 없는 아주 긴 줄에서 정규식이 줄 길이의 제곱만큼 돌지 않게).
+const ARROW = /-->\s*(.{1,500}?):(\d+):(\d+)\s*$/d;          // rustc: "  --> src\main.rs:3:5" (공백이 든 경로도)
+const PANIC = /panicked at (.{1,500}?):(\d+):(\d+)/d;        // "thread 'main' panicked at src\main.rs:12:5:"
+// 그 밖의 위치(`src\lib.rs:7`)는 `.rs:줄`·`.toml:줄` 자리를 찾은 뒤 앞으로 경로에 쓰는 글자를 거슬러 간다(한 번 훑기).
+const TAIL = /\.(?:rs|toml):(\d+)(?::(\d+))?/g;
+const STOP = /[\s:"'<>|*?(),;[\]{}`]/;
+const MAX_PATH = 500;
+
+/**
+ * 링크로 만들지 않을 경로: 공유 폴더(`\\서버\…`·`//서버/…`, 누르면 그 서버에 접속한다), 웹 주소(`https://…`),
+ * 드라이브 글자 뒤가 `\`·`/`가 아닌 것(`C:x.rs`, 드라이브마다의 현재 폴더 기준이라 엉뚱한 파일이 된다).
+ * 긴 경로 표기(`\\?\C:\…`)는 이 컴퓨터의 드라이브라 된다.
+ */
+function unsafePath(path) {
+  const plain = path.replace(/^\\\\\?\\(?=[A-Za-z]:[\\/])/, '');
+  return /^[\\/]{2}/.test(plain) || plain.includes('://') || /^[A-Za-z]:(?![\\/])/.test(plain);
+}
+
+/** 줄에서 파일 위치를 찾는다: [{ start, end, path, line, col }] (start·end는 글자 자리). */
+export function findLocations(text) {
+  const found = [];
+  const overlaps = (start, end) => found.some((f) => start < f.end && f.start < end);
+  for (const pattern of [ARROW, PANIC]) {
+    const m = pattern.exec(text);
+    if (!m || !m.indices) continue;
+    const start = m.indices[1][0], end = m.indices[3][1];
+    if (!overlaps(start, end)) found.push({ start, end, path: m[1].trim(), line: Number(m[2]), col: Number(m[3]) });
+  }
+  TAIL.lastIndex = 0;
+  for (let m = TAIL.exec(text); m; m = TAIL.exec(text)) {
+    const dot = m.index;
+    // 이름의 마지막 글자(점 바로 앞)는 경로 글자여야 하고 점이 아니어야 한다(`x..rs`·`:.rs` 아님).
+    if (dot === 0 || STOP.test(text[dot - 1]) || text[dot - 1] === '.') continue;
+    let start = dot;
+    while (start > 0 && dot - start < MAX_PATH && !STOP.test(text[start - 1])) start -= 1;
+    if (start > 0 && !STOP.test(text[start - 1])) continue; // 너무 긴 덩어리: 경로로 보지 않는다
+    // 드라이브 글자(`C:`): 그 앞이 글자·숫자면(`https:`의 `s:`) 드라이브가 아니다.
+    if (start >= 2 && text[start - 1] === ':' && /[A-Za-z]/.test(text[start - 2]) && !(start >= 3 && /[A-Za-z0-9]/.test(text[start - 3]))) start -= 2;
+    const end = m.index + m[0].length;
+    if (!overlaps(start, end)) found.push({ start, end, path: text.slice(start, dot) + m[0].slice(0, m[0].indexOf(':')), line: Number(m[1]), col: m[2] ? Number(m[2]) : 1 });
+  }
+  return found.filter((f) => f.line > 0 && f.path && !unsafePath(f.path)).sort((a, b) => a.start - b.start);
+}
+
+/** 경로 조각의 `.`·`..`를 푼다(앱은 `.`·`..`가 든 경로를 받지 않는다). */
+function tidy(path) {
+  const plain = String(path).replace(/\//g, '\\');
+  const unc = plain.startsWith('\\\\');
+  const parts = [];
+  for (const part of plain.split('\\')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') { if (parts.length > 1) parts.pop(); continue; }
+    parts.push(part);
+  }
+  return (unc ? '\\\\' : '') + parts.join('\\');
+}
+const isAbsolute = (path) => /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(path);
+
+/** xterm 화면의 한 줄(접혀 이어진 줄은 하나로)과 글자마다의 칸 자리. 세션 터미널의 링크 찾기(main.js)와 같다. */
+function readLine(term, y) {
+  const buffer = term.buffer.active;
+  let top = y - 1;
+  while (top > 0 && buffer.getLine(top)?.isWrapped && y - 1 - top < 20) top -= 1;
+  let text = '';
+  const first = [], last = [];
+  for (let row = top; row < buffer.length && row - top < 40; row += 1) {
+    const line = buffer.getLine(row);
+    if (!line || (row > top && !line.isWrapped)) break;
+    for (let x = 0; x < line.length; x += 1) {
+      const cell = line.getCell(x);
+      const width = cell?.getWidth() ?? 0;
+      if (!width) continue; // 두 칸 글자의 뒤쪽 칸
+      if (x === line.length - 1 && !cell.getChars() && buffer.getLine(row + 1)?.isWrapped && buffer.getLine(row + 1).getCell(0)?.getWidth() === 2) continue;
+      const chars = cell.getChars() || ' ';
+      for (let i = 0; i < chars.length; i += 1) {
+        first.push({ x: x + 1, y: row + 1 });
+        last.push({ x: x + width, y: row + 1 });
+      }
+      text += chars;
+    }
+  }
+  return { text, first, last };
+}
+
+// ───────────────────────── 실행 창 ─────────────────────────
+
+/**
+ * [출력] 창을 만든다. ctx: rust.js가 주는 창구
+ *   make, invoke, setStatus, showMenu, Channel, look(), scrollback
+ *   root() — 프로젝트 폴더 · workspaceRoot() — Cargo 작업 공간의 폴더(있으면) · cwd() — 항목의 워크스페이스 폴더
+ *   prepare() — 실행 전에 저장·신뢰 확인(거짓이면 실행하지 않는다) · showOutput() — 아래 창을 [출력]으로
+ *   openAt(path, line, character) — 그 자리를 편집기로 연다(열 수 없는 경로면 거짓)
+ *   toClaude(text, ev) · linkOpen(url) — 웹 주소를 바깥 브라우저로 · changed(force) — 사이드바·상태 저장 알림
+ *   finished(info) — 끝남 알림(명령 항목과 같다)
+ *   clippy() — clippy를 쓸 수 있는지(약속)
+ * saved: { config, custom, recent: { title, args, cwd, env } }
+ */
+export function createRunner(ctx, saved = {}) {
+  const { make, invoke } = ctx;
+  const setStatus = (text) => ctx.setStatus(text);
+  let config = typeof saved.config === 'string' ? saved.config : 'run';
+  let custom = typeof saved.custom === 'string' ? saved.custom.slice(0, MAX_CUSTOM) : '';
+  let recent = validRecent(saved.recent);
+  if (config === 'recent' && !recent) config = 'run';
+  let clippy = config === 'clippy';
+  let phase = 'idle';          // idle | starting | running | ok | fail | stopped
+  let code = null, id = null, startedAt = 0, took = 0, stopping = false, runSeq = 0;
+  let plan = null;             // 지금(또는 마지막에) 돌린 것: { title, args, cwd, env }
+  let runCwd = '';             // 앱이 실제로 쓴 작업 폴더(상대 경로 위치를 풀 때)
+  let queued = 0, paused = false, pending = '', sending = false, disposed = false;
+
+  // ── 도구 줄 ──
+  const $pick = make('select', 'rust-run-pick');
+  $pick.title = '실행 구성';
+  const $args = make('input', 'rust-run-args');
+  Object.assign($args, { value: custom, placeholder: 'cargo 인자 (예: run --release)', spellcheck: false, autocomplete: 'off', maxLength: MAX_CUSTOM });
+  $args.title = 'cargo 뒤에 붙일 인자. 셸을 거치지 않고 그대로 넘깁니다. Enter: 실행';
+  const $go = make('button', 'rust-run-go', '▶ 실행');
+  // 두 번 누르기의 둘째 누름은 버린다(실행하자마자 멈추거나, 멈추자마자 다시 실행하지 않게).
+  $go.onclick = (ev) => { if (ev.detail > 1) return; if (busy()) stop(); else start(); };
+  const controls = [$pick, $args, $go];
+
+  // ── 출력 ──
+  const host = make('div', 'rust-out');
+  const $term = make('div', 'rust-term');
+  host.append($term);
+  const $state = make('span', 'rust-run-state');
+  const actionButton = (label, tip, action) => {
+    const node = make('button', 'rust-pact', label);
+    node.title = tip;
+    node.onclick = action;
+    return node;
+  };
+  const $toClaude = actionButton('Claude에 넣기', '실행한 명령과 출력의 끝부분(고른 글이 있으면 그 글)을 Claude 세션 입력창에 넣기', (ev) => ctx.toClaude(report(), ev));
+  const $clear = actionButton('지우기', '출력 지우기', () => { term.clear(); });
+
+  const look = ctx.look();
+  const term = new window.Terminal({
+    fontFamily: look.termFamily, fontSize: look.termPixels, theme: look.termTheme, minimumContrastRatio: look.contrast,
+    cursorBlink: false, scrollback: ctx.scrollback, allowProposedApi: true, allowTransparency: look.rain, windowsPty: windowsPty(),
+  });
+  const fitAddon = new window.FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.loadAddon(new window.Unicode11Addon.Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  matchWidths(term);
+  term.open($term);
+  steadyComposition(term);
+
+  const busy = () => phase === 'starting' || phase === 'running';
+
+  function validRecent(value) {
+    if (!value || typeof value !== 'object' || !Array.isArray(value.args) || !value.args.length) return null;
+    const args = value.args.filter((arg) => typeof arg === 'string').slice(0, 64);
+    if (!args.length) return null;
+    const env = value.env && typeof value.env === 'object' ? Object.fromEntries(Object.entries(value.env).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 32)) : null;
+    return { title: typeof value.title === 'string' ? value.title.slice(0, 200) : `cargo ${argsLine(args)}`, args, cwd: typeof value.cwd === 'string' ? value.cwd : '', env };
+  }
+
+  function fillPick() {
+    const options = [];
+    if (recent) options.push(['recent', `▶ ${recent.title}`]);
+    for (const preset of PRESETS) {
+      if (preset.needs === 'clippy' && !clippy) continue;
+      options.push([preset.id, `${preset.label} (cargo ${preset.args.join(' ')})`]);
+    }
+    options.push(['custom', '직접 입력…']);
+    $pick.replaceChildren(...options.map(([value, text]) => {
+      const option = make('option', '', text);
+      option.value = value;
+      return option;
+    }));
+    if (!options.some(([value]) => value === config)) config = 'run';
+    $pick.value = config;
+    $pick.title = config === 'recent' && recent ? `${recent.title}\ncargo ${argsLine(recent.args)}` : '실행 구성';
+  }
+
+  /** 고른 구성으로 실행할 것. 직접 입력이 비어 있으면 null. */
+  function planOf(which = config) {
+    if (which === 'custom') {
+      const args = splitArgs($args.value);
+      return args.length ? { title: `cargo ${argsLine(args)}`, args, cwd: '', env: null } : null;
+    }
+    if (which === 'recent' && recent) return { ...recent };
+    const preset = PRESETS.find((each) => each.id === which) || PRESETS[0];
+    return { title: `cargo ${preset.args.join(' ')}`, args: [...preset.args], cwd: '', env: null };
+  }
+
+  /** 지금 상태를 말로. brief면 사이드바 줄에 맞게 짧게. */
+  function stateText(brief = false) {
+    if (phase === 'idle') return brief ? '' : '실행하지 않음';
+    if (phase === 'starting') return '시작하는 중…';
+    if (phase === 'running') {
+      const at = new Date(startedAt);
+      return `실행 중 · ${two(at.getHours())}:${two(at.getMinutes())} 시작`;
+    }
+    if (phase === 'ok') return `성공 · ${duration(took)}`;
+    if (phase === 'stopped') return `멈춤 · ${duration(took)}`;
+    return code == null ? '시작하지 못함' : `실패 · 종료 코드 ${code} · ${duration(took)}`;
+  }
+
+  function refresh() {
+    $go.textContent = busy() ? '■ 멈춤' : '▶ 실행';
+    $go.title = busy() ? '실행 중인 cargo와 그것이 띄운 프로그램을 끝냅니다 (Shift+F5)' : '고른 구성으로 실행 (F5)';
+    $go.classList.toggle('stop', busy());
+    $pick.disabled = busy();
+    $args.hidden = config !== 'custom';
+    $args.readOnly = busy();
+    $state.textContent = plan ? `${plan.title} — ${stateText()}` : stateText();
+    $state.className = `rust-run-state ${busy() ? 'busy' : phase}`;
+    $state.title = plan ? `cargo ${argsLine(plan.args)}${runCwd ? `\n폴더: ${runCwd}` : ''}` : '';
+    ctx.changed(false);
+  }
+
+  function fit() {
+    if (!$term.clientWidth || !$term.clientHeight) return;
+    try { fitAddon.fit(); } catch { /* 아직 크기를 잴 수 없는 상태 */ }
+  }
+
+  function setPaused(value) {
+    paused = value;
+    if (id != null) invoke('session_pause', { id, paused: value }).catch(() => {});
+  }
+
+  /** 실행한다(plan을 주지 않으면 고른 구성). 돌고 있으면 하지 않는다. 시작했으면 참. */
+  async function start(given = null) {
+    if (disposed) return false;
+    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
+    const next = given || planOf();
+    if (!next) {
+      $args.hidden = false;
+      $args.focus();
+      setStatus('cargo 인자를 입력하세요(예: run --release).');
+      return false;
+    }
+    const root = ctx.root();
+    if (!root) return false;
+    const before = phase;
+    phase = 'starting';
+    stopping = false;
+    refresh();
+    let ready = false;
+    try { ready = await ctx.prepare(); } catch (err) { setStatus(String(err)); }
+    if (disposed) return false;
+    if (!ready || stopping) {
+      phase = before;
+      refresh();
+      return false;
+    }
+    plan = next;
+    code = null;
+    startedAt = Date.now();
+    took = 0;
+    queued = 0;
+    paused = false;
+    pending = '';
+    runCwd = '';
+    const run = ++runSeq;
+    ctx.showOutput();
+    // 앞 실행의 출력 가운데 아직 그리지 않은 것까지 다 그린 뒤에 화면을 지운다(명령 항목과 같다).
+    term.write('', () => { if (run === runSeq && !disposed) term.reset(); });
+    term.write(`\x1b[90m${String(next.cwd || root).replace(/[\x00-\x1f\x7f]/g, ' ')}> cargo ${argsLine(next.args)}\x1b[0m\r\n`);
+    fit();
+    refresh();
+    ctx.changed(true);
+    const channel = new ctx.Channel();
+    channel.onmessage = (data) => {
+      if (run !== runSeq || disposed) return;
+      const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+      queued += bytes.length;
+      term.write(bytes, () => {
+        if (run !== runSeq) return;
+        queued -= bytes.length;
+        if (paused && queued < FLOW_LOW) setPaused(false);
+      });
+      if (!paused && queued > FLOW_HIGH) setPaused(true);
+    };
+    let started;
+    try {
+      started = await invoke('rust_run_start', {
+        root, cwd: next.cwd || null, args: next.args, env: next.env || null, cols: term.cols, rows: term.rows, onOutput: channel,
+      });
+    } catch (err) {
+      if (run !== runSeq || disposed) return false;
+      phase = 'fail';
+      code = null;
+      term.write(`\x1b[31m실행하지 못했습니다: ${String(err).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}\x1b[0m\r\n`);
+      refresh();
+      ctx.changed(true);
+      return false;
+    }
+    // 띄우는 사이에 항목을 닫았으면 방금 뜬 cargo를 끝낸다.
+    if (disposed || run !== runSeq) { invoke('rust_run_stop', { id: started.id }).catch(() => {}); return false; }
+    id = started.id;
+    runCwd = started.cwd || '';
+    phase = 'running';
+    drain(); // 띄우는 사이에 모아 둔 입력(가상 터미널이 묻는 커서 위치의 답 포함)을 보낸다.
+    const finish = (exit) => onExit(run, exit);
+    if (early.has(id)) { const exit = early.get(id); early.delete(id); finish(exit); } else live.set(id, finish);
+    if (stopping && id != null) invoke('rust_run_stop', { id }).catch(() => {}); // 띄우는 사이에 멈춤을 눌렀다.
+    refresh();
+    ctx.changed(true);
+    return true;
+  }
+
+  /** ▶(실행 가능한 것): 그 cargo 인자·폴더·환경으로 실행하고, 실행 구성의 맨 위("▶ …")에 남겨 다시 돌릴 수 있게 한다. */
+  function runRunnable(runnable) {
+    if (runnable?.kind && runnable.kind !== 'cargo') {
+      setStatus(`이 실행 방식(${runnable.kind})은 지원하지 않습니다: ${runnable.label || ''}`);
+      return false;
+    }
+    const a = runnable?.args || {};
+    const cargo = [...(Array.isArray(a.cargoArgs) ? a.cargoArgs : []), ...(Array.isArray(a.cargoExtraArgs) ? a.cargoExtraArgs : [])].map(String);
+    const exe = Array.isArray(a.executableArgs) ? a.executableArgs.map(String) : [];
+    const args = [...cargo, ...(exe.length ? ['--', ...exe] : [])];
+    if (!args.length) { setStatus(`실행할 cargo 명령이 없습니다: ${runnable?.label || ''}`); return false; }
+    const env = a.environment && typeof a.environment === 'object' ? Object.fromEntries(Object.entries(a.environment).filter(([, v]) => typeof v === 'string')) : null;
+    const next = validRecent({ title: runnableTitle(runnable) || runnableCommand(runnable), args, cwd: typeof a.cwd === 'string' && a.cwd ? a.cwd : (typeof a.workspaceRoot === 'string' ? a.workspaceRoot : ''), env });
+    if (!next) return false;
+    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
+    recent = next;
+    config = 'recent';
+    fillPick();
+    refresh();
+    ctx.changed(true);
+    return start({ ...next });
+  }
+
+  /** 돌고 있는 실행을 멈춘다(cargo와 그것이 띄운 것을 모두 끝낸다). */
+  function stop() {
+    if (!busy()) return;
+    stopping = true;
+    if (id != null) invoke('rust_run_stop', { id }).catch(() => {});
+    setStatus(`멈추는 중: ${plan?.title || 'cargo'}`);
+  }
+
+  function onExit(run, exit) {
+    if (run !== runSeq || disposed) return;
+    id = null;
+    pending = '';
+    if (stopping) setStatus(`멈췄습니다: ${plan?.title || 'cargo'}`);
+    took = Date.now() - startedAt;
+    code = exit ?? null;
+    phase = stopping ? 'stopped' : exit === 0 ? 'ok' : 'fail';
+    const color = phase === 'ok' ? '32' : phase === 'fail' ? '31' : '90';
+    // 남은 출력이 다 그려진 뒤에 끝 줄을 적는다.
+    term.write('', () => { if (run === runSeq && !disposed) term.write(`\r\n\x1b[${color}m[${stateText()}]\x1b[0m\r\n`); });
+    refresh();
+    ctx.changed(true);
+    if (!stopping) ctx.finished({ ok: phase === 'ok', code, took, command: `cargo ${argsLine(plan?.args || [])}`, text: `${plan?.title || 'cargo'} — ${stateText()}` });
+  }
+
+  /** 화면에 남아 있는 출력의 끝 max줄(빈 끝 줄은 뺀다). */
+  function output(max = 80) {
+    const buffer = term.buffer.active;
+    const lines = [];
+    for (let i = 0; i < buffer.length; i += 1) {
+      const line = buffer.getLine(i);
+      const words = line.translateToString(true);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += words; else lines.push(words);
+    }
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return (Number.isFinite(max) ? lines.slice(-max) : lines).join('\n');
+  }
+
+  /** Claude 세션에 넘길 글: 명령, 폴더, 상태, 출력의 끝부분(고른 글이 있으면 그 글). */
+  function report() {
+    const picked = term.getSelection().trim();
+    const body = picked || output(CLAUDE_LINES);
+    // 이번 세션에서 아직 실행하지 않았으면(다시 켠 뒤 등) 명령 없이 출력만 넘긴다.
+    const head = plan ? `Rust 프로젝트 ${ctx.root()}에서 \`cargo ${argsLine(plan.args)}\`${runCwd ? ` (폴더: ${runCwd})` : ''} — ${stateText()}` : `Rust 프로젝트 ${ctx.root()}의 cargo 출력`;
+    return `${head}\n${picked ? '선택한 출력' : `출력의 끝부분(${CLAUDE_LINES}줄까지)`}:\n${body || '(출력 없음)'}\n`;
+  }
+
+  function send(data) {
+    if (!busy()) return;
+    pending += data;
+    drain();
+  }
+
+  async function drain() {
+    if (sending || id == null) return;
+    sending = true;
+    while (pending && id != null) {
+      const chunk = pending;
+      pending = '';
+      try { await invoke('session_write', { id, data: chunk }); } catch { break; }
+    }
+    sending = false;
+  }
+
+  async function paste() {
+    try {
+      const found = await invoke('clipboard_read');
+      if (found.kind === 'text' || (found.kind !== 'empty' && found.kind !== 'image' && found.text)) pasteText(term, found.text);
+    } catch (err) {
+      setStatus(`붙여넣기 실패: ${err}`);
+    }
+  }
+
+  function copy() {
+    const text = term.getSelection();
+    if (text) invoke('clipboard_write', { text }).catch(() => {});
+    term.clearSelection();
+  }
+
+  /** 출력의 위치를 연다: 전체 경로면 그대로, 상대 경로면 실행 폴더·작업 공간·프로젝트 폴더 순서로 맞춰 본다. */
+  async function openLocation(found) {
+    const bases = [runCwd, ctx.workspaceRoot(), ctx.root()].filter(Boolean);
+    const raw = found.path.replace(/^\\\\\?\\/, '');
+    const candidates = isAbsolute(raw) ? [tidy(raw)] : bases.map((base) => tidy(`${base}\\${raw}`));
+    const seen = new Set();
+    for (const path of candidates) {
+      const key = path.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (await ctx.openAt(path, found.line - 1, Math.max(0, found.col - 1))) return;
+    }
+    setStatus(`열 수 없는 위치입니다: ${found.path}:${found.line} (파일이 없거나, 프로젝트와 라이브러리 소스 밖입니다)`);
+  }
+
+  term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const row = readLine(term, y);
+      if (!row.text.trim()) return callback(undefined);
+      const links = findLocations(row.text)
+        .filter((f) => f.end > f.start && f.end <= row.first.length)
+        .map((f) => ({
+          range: { start: row.first[f.start], end: row.last[f.end - 1] },
+          text: row.text.slice(f.start, f.end),
+          activate: (ev) => { if (!ev || ev.button === 0) openLocation(f); },
+        }))
+        .filter((link) => link.range.start.y <= y && y <= link.range.end.y);
+      return callback(links.length ? links : undefined);
+    },
+  });
+
+  // 프로그램이 심은 링크(OSC 8, cargo가 문서 주소에 단다): 웹 주소만 바깥 브라우저로 연다(페이지 안에서 새 창을 열지 않는다).
+  term.options.linkHandler = {
+    allowNonHttpProtocols: false,
+    activate: (_ev, uri) => { if (/^https?:\/\//i.test(uri)) ctx.linkOpen?.(uri); },
+  };
+  term.onData((data) => send(data));
+  term.onResize(({ cols, rows }) => { if (id != null) invoke('session_resize', { id, cols, rows }).catch(() => {}); });
+  term.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== 'keydown' || !ev.ctrlKey || ev.altKey) return true;
+    const key = ev.key.toLowerCase();
+    if (key === 'v') { ev.preventDefault(); paste(); return false; }
+    if (key === 'c' && (ev.shiftKey || term.hasSelection())) { ev.preventDefault(); copy(); return false; }
+    return true;
+  });
+  // 오른쪽 클릭: xterm.js에 닿기 전에 받는다(숨은 입력칸에 고른 글이 채워져 한글 조합 자리가 어긋나지 않게. 명령 항목과 같다).
+  $term.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const picked = term.hasSelection();
+    ctx.showMenu(ev, [
+      { label: '복사', action: () => copy(), disabled: !picked },
+      { label: '붙여넣기', action: () => paste(), disabled: phase !== 'running' },
+      { label: 'Claude에 넣기', action: () => ctx.toClaude(report(), ev) },
+      { label: '지우기', action: () => term.clear() },
+    ]);
+    clearHiddenInput(term);
+  }, true);
+
+  $pick.addEventListener('change', () => {
+    config = $pick.value;
+    $pick.title = config === 'recent' && recent ? `${recent.title}\ncargo ${argsLine(recent.args)}` : '실행 구성';
+    refresh();
+    ctx.changed(true);
+    if (config === 'custom') $args.focus();
+  });
+  $args.addEventListener('keydown', (ev) => {
+    // 한글 조합 중의 Enter는 글자를 확정하는 것이다(실행하지 않는다).
+    if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start();
+  });
+  $args.addEventListener('input', () => {
+    custom = $args.value.slice(0, MAX_CUSTOM);
+    ctx.changed(true);
+  });
+
+  const resize = new ResizeObserver(() => fit());
+  resize.observe($term);
+  const relook = () => {
+    if (disposed) return;
+    const now = ctx.look();
+    Object.assign(term.options, { theme: now.termTheme, fontFamily: now.termFamily, fontSize: now.termPixels, minimumContrastRatio: now.contrast });
+    requestAnimationFrame(fit);
+  };
+  window.addEventListener('cypher-look', relook);
+
+  fillPick();
+  refresh();
+  Promise.resolve(ctx.clippy?.()).then((has) => {
+    if (disposed || !has || clippy) return;
+    clippy = true;
+    fillPick();
+  }).catch(() => {});
+
+  return {
+    controls,
+    host,
+    /** 아래 창 머리에 둘 것([출력]을 보고 있을 때). */
+    actions: () => [$state, $toClaude, $clear],
+    /** [출력]이 보이게 됐다: 크기를 맞추고 스크롤을 바로잡는다. */
+    shown() {
+      requestAnimationFrame(() => {
+        if (disposed) return;
+        fit();
+        const buffer = term.buffer.active;
+        const bar = $term.querySelector('.xterm-viewport');
+        if (!bar || buffer.viewportY === 0 || bar.scrollTop > 0) return;
+        const y = buffer.viewportY;
+        term.scrollLines(-1);
+        if (y >= buffer.baseY) term.scrollToBottom(); else term.scrollToLine(y);
+      });
+    },
+    focus: () => term.focus(),
+    start: () => start(),
+    stop,
+    runRunnable,
+    /** F5: 실행, Shift+F5: 멈춤(main.js의 앱 글쇠가 넘겨 준다). */
+    runKey(ev) {
+      if (ev.keyCode === 229 || ev.isComposing) return;
+      if (ev.shiftKey) stop(); else if (!busy()) start(); else setStatus('이미 실행 중입니다. 멈추려면 Shift+F5를 누르세요.');
+    },
+    busy,
+    phase: () => phase,
+    stateText: () => stateText(),
+    /** 사이드바 줄에 넣을 것: "cargo test 실행 중", "cargo test 실패". 성공·멈춤·아직 실행하지 않음이면 빈 글. */
+    sub() {
+      if (!plan) return '';
+      if (busy()) return `${plan.title} 실행 중`;
+      if (phase === 'fail') return `${plan.title} 실패`;
+      return '';
+    },
+    tone: () => (busy() ? 'busy' : phase === 'fail' ? 'fail' : phase === 'ok' ? 'ok' : ''),
+    command: () => (plan ? `cargo ${argsLine(plan.args)}` : ''),
+    output,
+    report,
+    state: () => ({ config, custom, recent }),
+    dispose() {
+      disposed = true;
+      resize.disconnect();
+      window.removeEventListener('cypher-look', relook);
+      if (id != null) { live.delete(id); invoke('rust_run_stop', { id }).catch(() => {}); }
+      term.dispose();
+    },
+    debug: () => ({ phase, code, id, config, custom, recent, plan, runCwd, cols: term.cols, rows: term.rows, queued, paused }),
+    /** 시험용: 출력의 위치를 찾는 것, 터미널. */
+    findLocations,
+    terminal: () => term,
+  };
+}
