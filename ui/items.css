@@ -5,6 +5,28 @@
 #sidebar-grip { flex: none; width: 5px; margin-left: -3px; cursor: col-resize; z-index: 3; }
 #sidebar-grip:hover, #sidebar-grip.active { background: var(--accent); }
 
+/* ───────── 줄여 둔 사이드바(좁은 띠) ─────────
+   오른쪽 화면을 넓게 쓰려고 사이드바를 줄인 모습: 줄마다 기호(상태 점)와 이름 앞 글자만 보인다. 나머지는 풍선말로 본다. */
+#new-buttons #sidebar-mini { flex: none; padding: 4px 8px; }
+body.sidebar-mini #sidebar { width: 64px; }
+body.sidebar-mini #sidebar-grip { cursor: default; }
+body.sidebar-mini #sidebar-grip:hover { background: none; }
+body.sidebar-mini #new-buttons { flex-direction: column; flex-wrap: nowrap; gap: 4px; padding: 6px; }
+body.sidebar-mini #new-buttons button { flex: none; padding: 3px 0; }
+body.sidebar-mini #sessions { padding: 4px; scrollbar-width: none; }
+body.sidebar-mini #sessions li:not(.group) { margin-left: 0; padding: 6px 4px; grid-template-columns: 12px 1fr; gap: 0 4px; }
+body.sidebar-mini #sessions li:not(.group)::before,
+body.sidebar-mini #sessions li:not(.group)::after { display: none; }
+body.sidebar-mini #sessions li.shown { padding-left: 2px; }
+body.sidebar-mini #sessions li :is(.row-buttons, .badge, .sub, .agents-line, .usage, .origin, .mark) { display: none; }
+body.sidebar-mini #sessions li.group { flex-wrap: nowrap; gap: 2px; margin-top: 6px; padding: 3px 4px; }
+body.sidebar-mini #sessions li.group:first-child { margin-top: 0; }
+body.sidebar-mini #sessions li.group > :not(:first-child):not(.name) { display: none; }
+body.sidebar-mini #sessions li.group > .name { flex: 1 1 0; min-width: 0; }
+body.sidebar-mini #sessions li.group.new { font-size: 11px; }
+body.sidebar-mini #tools { grid-template-columns: 1fr; gap: 4px; padding: 6px 4px; }
+body.sidebar-mini #tools button { padding: 3px 0; font-size: 11px; line-height: 1.25; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+
 /* 이름 칸: 별칭(또는 원래 이름) + 흐린 원래 이름 */
 #sessions li .name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 /* 자리가 모자라면 흐린 원래 이름부터 줄인다(별칭이 끝까지 보이게). */

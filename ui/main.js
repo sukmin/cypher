@@ -236,8 +236,13 @@ async function init() {
   // (맨 위에 "+ Claude" 같은 단추가 있으면 어느 워크스페이스에 생길지 눈에 보이지 않아 엉뚱한 워크스페이스에 세션이 생긴다.)
   const groupButton = make('button', '', '+ 워크스페이스');
   groupButton.title = '새 워크스페이스 만들기';
+  groupButton.id = 'new-group';
   groupButton.onclick = () => newGroup();
-  $('new-buttons').append(groupButton);
+  // 사이드바를 좁은 띠로 줄였다 펴는 버튼(Ctrl+Shift+J). 줄이면 기호와 이름 앞 글자만 보인다.
+  const miniButton = make('button', '', '«');
+  miniButton.id = 'sidebar-mini';
+  miniButton.onclick = () => setSidebarMini(!sidebarMini);
+  $('new-buttons').append(groupButton, miniButton);
 
   initExtras({
     invoke, listen, make, ask, setStatus, newSession, label, runsClaude, restartApp,
@@ -2821,6 +2826,7 @@ function sessionItem(s) {
   // 사용량은 3초마다 바뀌므로 목록을 다시 그리지 않고 이 칸만 고친다.
   s.usageEl = make('span', 'usage', s.exited ? '' : s.usage);
   li.append(dot, name, buttons, agents, badge, sub, s.usageEl);
+  if (sidebarMini) miniTitle(li, [s.name ? `${label(s)} (${baseLabel(s)})` : label(s), sub.textContent, agents.textContent]);
   return li;
 }
 
@@ -2890,6 +2896,7 @@ function sshItem(group, given) {
   const names = list.map(tabName).join(' · ');
   sub.append(list.every((s) => s.exited) ? `종료됨 · ${names}` : !alive.length ? `일시 중지 · 누르면 다시 접속 · ${names}` : names);
   li.append(dot, name, buttons, sub);
+  if (sidebarMini) miniTitle(li, ['SSH', sub.textContent]);
   return li;
 }
 
@@ -3763,7 +3770,7 @@ function render() {
     head.dataset.cwd = context.cwd;
     head.append(
       make('span', '', folded ? '▸' : '▾'),
-      make('span', 'name', group.logical ? `◆ ${group.name}` : group.name),
+      make('span', 'name', group.logical && !sidebarMini ? `◆ ${group.name}` : group.name), // 줄여 둔 사이드바에서는 이름 앞 글자가 보이게 표를 뺀다
     );
     // 접어 둔 워크스페이스는 이름만 보이는 납작한 한 줄이다(폴더 줄·진행·단추·항목 수는 펼쳤을 때만 보인다).
     // 그 안에 대기 중인 세션이 있는지는 이름 옆의 점으로만 알린다(CSS의 .folded.attention).
@@ -3832,6 +3839,7 @@ function render() {
       render();
     };
     head.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(group, ev); };
+    if (sidebarMini) miniTitle(head, [group.name, ownFolder, '클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴']);
     rows.push(head);
     // SSH 세션은 몇 개든 그 워크스페이스의 SSH 줄 하나로 놓인다(SSH는 워크스페이스마다 하나).
     if (!folded) rows.push(...sidebarRows(group.list).map((row) => (row.list ? sshItem(row.room, row.list) : sessionItem(row.s))));
@@ -4115,6 +4123,7 @@ function paletteEntries() {
     command('다음 대기 세션으로', nextWaiting, '명령 · Ctrl+Shift+N'),
     command(filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기', () => { filterWaiting = !filterWaiting; render(); }),
     command('변경 내용 패널 열기/닫기', () => toggleDiff(), '명령 · Ctrl+Shift+G'),
+    command(sidebarMini ? '사이드바 펴기' : '사이드바 줄이기', () => setSidebarMini(!sidebarMini), '명령 · Ctrl+Shift+J'),
     command('화면에서 찾기', openSearch, '명령 · Ctrl+Shift+F'),
     command('자주 쓰는 프롬프트', showSnippets, '명령 · Ctrl+Shift+P'),
     command(broadcast ? '동시 입력 끄기' : '동시 입력 켜기', () => setBroadcast(!broadcast), '명령 · Ctrl+Shift+B'),
@@ -4184,8 +4193,9 @@ function rename(s) {
       saveState();
     });
   }
-  // 접힌 묶음 안에 있으면 펼쳐서 입력칸이 보이게 한다.
+  // 접힌 묶음 안에 있으면 펼쳐서 입력칸이 보이게 한다. 사이드바를 줄여 두었으면 편다(좁은 띠에는 입력칸을 둘 자리가 없다).
   collapsed.delete(groupKey(s));
+  if (sidebarMini) setSidebarMini(false);
   renaming = null;
   render();
   renaming = s.key;
@@ -5239,8 +5249,11 @@ function initSidebarGrip() {
     return clamped;
   };
   apply(Number(localStorage.getItem('cypher.sidebar')) || SIDEBAR_WIDTH);
+  setSidebarMini(sidebarMini, { quiet: true });
   grip.onmousedown = (ev) => {
     ev.preventDefault();
+    if (sidebarMini) return; // 줄여 둔 동안에는 너비를 바꾸지 않는다
+
     grip.classList.add('active');
     document.body.classList.add('resizing-row');
     let width = 0;
@@ -5257,9 +5270,38 @@ function initSidebarGrip() {
     document.addEventListener('mouseup', stop);
   };
   grip.ondblclick = () => {
+    if (sidebarMini) return setSidebarMini(false); // 줄여 둔 띠의 가장자리를 두 번 누르면 편다
     localStorage.setItem('cypher.sidebar', String(apply(SIDEBAR_WIDTH)));
     fitVisible();
   };
+}
+
+/** 사이드바를 좁은 띠로 줄여 두었는지(오른쪽 화면을 넓게 쓰려고). 다시 켜도 그대로다. */
+let sidebarMini = localStorage.getItem('cypher.sidebar.mini') === '1';
+
+/**
+ * 사이드바를 좁은 띠로 줄이거나 편다. 줄이면 줄마다 기호(상태 점)와 이름 앞 글자만 보이고, 나머지는 풍선말로 본다.
+ * 누르기·끌기·오른쪽 클릭 메뉴는 그대로 된다. 펴면 줄이기 전의 너비로 돌아간다.
+ */
+function setSidebarMini(on, { quiet = false } = {}) {
+  sidebarMini = !!on;
+  document.body.classList.toggle('sidebar-mini', sidebarMini);
+  localStorage.setItem('cypher.sidebar.mini', sidebarMini ? '1' : '0');
+  const button = $('sidebar-mini');
+  button.textContent = sidebarMini ? '»' : '«';
+  button.title = sidebarMini ? '사이드바 펴기 (Ctrl+Shift+J)' : '사이드바 줄이기 (Ctrl+Shift+J)';
+  const group = $('new-group');
+  group.textContent = sidebarMini ? '+' : '+ 워크스페이스';
+  $('sidebar-grip').title = sidebarMini ? '더블클릭: 사이드바 펴기' : '드래그: 너비 조절 · 더블클릭: 기본 너비';
+  if (quiet) return; // 처음 차릴 때: 목록은 곧 그려지고 화면은 아직 없다
+  render();
+  fitVisible();
+}
+
+/** 줄여 둔 사이드바의 줄: 가려진 글을 풍선말 하나로 모은다(안쪽 조각의 풍선말은 걷는다 — 조각마다 다른 말이 뜨지 않게). */
+function miniTitle(li, lines) {
+  for (const el of li.querySelectorAll('[title]')) el.removeAttribute('title');
+  li.title = lines.map((line) => String(line || '').trim()).filter(Boolean).join('\n');
 }
 
 // ───────────────────────── 프롬프트 편집기 ─────────────────────────
@@ -6508,6 +6550,7 @@ window.addEventListener('keydown', (ev) => {
   else if (combo && key === 'k') showPalette();
   else if (combo && key === 'r') reopenLast();
   else if (combo && key === 'a') showNotices();
+  else if (combo && key === 'j') setSidebarMini(!sidebarMini);
   else if (key === 'f1') showHelp();
   // 창을 나눠 보고 있을 때만 가로챈다. 하나만 보고 있으면 옮길 창이 없으니 낱말 단위 선택(편집기·터미널)으로 넘긴다.
   else if (combo && key === 'arrowright' && visible.length > 1) focusPane(1);
@@ -6542,7 +6585,7 @@ window.cypher = {
   showTimers, addTimer, removeTimer, timers, nextTimer, onCreatedFile, placeHeld, cloneSsh, showSsh, castTargets, saveHost, savedHosts, onEditedFile, onTool, realign, settleResize, settleResizeSoon, moveGroup, nudgeGroup, closeGap, gapBelow, wake, wakeGroup, restore, runsClaude, askClaudeCommand, setClaudeCommand, setGroupFolder, groupFolderOf, openGroupFolder, groupContext, canControl, profileOf, ensureProfile, renameGroup, deleteGroup, createKind, showNotices, unreadCount, logNotice, notice, showTemplates, saveTemplate, currentGroup, packGroup, openTemplate, groupsInOrder, toggleDiff,
   startLog, stopLog, showLog, setSshFont, sshFontNow, setCopyOnSelect, syncSshScopes, clearHiddenInput,
   rooms, sshOf, roomShown, roomFront, openRoom, toggleRoom, showRoomOnly, closeRoom, addSshTab, tabsOf, sidebarRows,
-  showHistory, historyRecord, restoreHistory, mayLoseRust, rustOpenAt,
+  showHistory, historyRecord, restoreHistory, mayLoseRust, rustOpenAt, setSidebarMini, sidebarIsMini: () => sidebarMini,
   get tree() { return tree; },
   get copyOnSelect() { return copyOnSelect; },
   get visible() { return visible; },

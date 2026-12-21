@@ -98,6 +98,7 @@ const HELP = [
   ['Ctrl+Shift+R', '가장 나중에 닫은 항목 다시 열기'],
   ['Ctrl+Shift+F', '화면에서 찾기 (Alt+C: 대/소문자 구분 · Alt+X: 정규식)'],
   ['Ctrl+Shift+A', '알림 기록'],
+  ['Ctrl+Shift+J', '사이드바 줄이기/펴기 (사이드바 위쪽의 « 버튼)'],
   ['Ctrl+Shift+G', '변경 내용 패널 · 줄을 선택하고(Shift+클릭: 범위) 한마디 적어 Enter: Claude 세션 입력창에 넣기 · 파일 오른쪽 클릭: 되돌리기 · [커밋…]: 선택한 파일만 커밋'],
   ['Ctrl+Shift+P', '자주 쓰는 프롬프트'],
   ['Ctrl+Shift+O', '새 사이트 항목(브라우저)'],
