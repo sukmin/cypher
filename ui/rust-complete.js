@@ -1,4 +1,4 @@
-// Rust IDE의 자동완성과 시그니처 도움말.
+// Rust 프로젝트의 자동완성과 시그니처 도움말.
 //
 // 자동완성(CodeMirror autocompletion + textDocument/completion):
 // - 이름을 치거나 트리거 글자(서버가 알려 준 것: `.`, `::`, `'`, `(`)를 치면 묻는다. Ctrl+Space로 직접 열 수 있다.
@@ -13,12 +13,15 @@
 // 조합이 끝나도 글은 그대로라 CodeMirror가 다시 묻지 않으므로, 조합이 끝나고 잠시(60ms) 아무 일이 없으면 한 번 묻는다
 // (그사이 다음 글자를 조합하기 시작했거나 Enter·Space·방향 글쇠·누르기가 들어왔으면 묻지 않는다. 주석·문자열 안, 낱말 가운데도 묻지 않는다).
 //
+// Enter: 목록이 보이는데 서버에 다시 묻는 중이면(글자를 더 쳐서 isIncomplete 목록을 다시 받는 중 — CodeMirror는 이때 목록을 "비활성"으로 두고
+// Enter를 받지 않아 줄바꿈이 들어갔다) Enter를 잡아 두었다가 답이 오면 고른다(2초 안. 그사이 글이 바뀌면 버린다, 목록이 없어지면 줄바꿈).
+//
 // 시그니처 도움말(textDocument/signatureHelp): `(`·`,`·`<`를 치거나 Ctrl+Shift+Space로 연다. 열려 있는 동안 커서가 움직이면
 // 잠시 뒤 다시 묻는다(묶어서). Esc로 닫는다.
 
 import {
   EditorView, StateField, StateEffect, ViewPlugin, Prec, keymap, showTooltip, autocompletion, snippet, startCompletion, closeCompletion,
-  completionStatus, syntaxTree, indentUnit, pickedCompletion,
+  completionStatus, syntaxTree, indentUnit, pickedCompletion, acceptCompletion, selectedCompletion, insertNewlineAndIndent,
 } from './vendor/codemirror/cm.js';
 import { toOffset, toPosition, StaleError } from './rust-lsp.js';
 import { renderMarkdown, markupText, highlightInto } from './rust-markdown.js';
@@ -31,6 +34,33 @@ const AFTER_COMPOSITION_DELAY = 60;
 /** 조합을 막 끝낸 직후(이 시간 안)의 이 글쇠들은 완성을 고르거나 옮기지 않는다(입력기가 확정 뒤 한 번 더 보내는 글쇠). */
 const COMPOSITION_GUARD = 120;
 const GUARDED_KEYS = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+/** 다시 묻는 중에 누른 Enter를 잡아 두는 가장 긴 시간과, 답을 확인하는 간격(Enter를 누른 뒤에만 잠깐 돈다). */
+const ENTER_HOLD_MS = 2000, ENTER_CHECK_MS = 30;
+
+/**
+ * 목록이 보이는데 다시 묻는 중(비활성)일 때 누른 Enter: 답이 오면 고르고, 목록이 없어지면 줄바꿈을 넣는다.
+ * 그사이 글이나 커서가 바뀌었으면(더 쳤다) 이 Enter는 버린다. 다룬 것이면 참.
+ */
+export function holdEnter(view) {
+  // 다시 묻는 동안 CodeMirror는 목록을 비활성으로 두어 selectedCompletion이 null이다: 보이는 목록에 고른 줄이 있는지는 화면으로 본다.
+  if (view.composing || completionStatus(view.state) !== 'pending' || !view.dom.querySelector('.cm-tooltip-autocomplete li[aria-selected]')) return false;
+  const doc = view.state.doc, head = view.state.selection.main.head, started = performance.now();
+  const check = () => {
+    if (view.destroyed || view.composing || view.state.doc !== doc || view.state.selection.main.head !== head) return;
+    const status = completionStatus(view.state);
+    const late = performance.now() - started > ENTER_HOLD_MS;
+    if (status === 'active' && selectedCompletion(view.state)) {
+      // 새 목록이 막 열렸으면 CodeMirror가 잠깐(75ms) 고르기를 받지 않는다: 받을 때까지 다시 본다.
+      if (acceptCompletion(view)) return;
+      if (!late) { setTimeout(check, ENTER_CHECK_MS); return; }
+    }
+    if (status === 'pending' && !late) { setTimeout(check, ENTER_CHECK_MS); return; }
+    if (status === 'pending') closeCompletion(view);
+    insertNewlineAndIndent(view);
+  };
+  setTimeout(check, ENTER_CHECK_MS);
+  return true;
+}
 
 export const COMPLETE_CAPABILITIES = {
   textDocument: {
@@ -217,7 +247,8 @@ export function typedChar(transactions) {
 function inQuiet(state, pos) {
   let node = syntaxTree(state).resolveInner(pos, -1);
   for (let depth = 0; node && depth < 4; depth++, node = node.parent) {
-    if (/Comment|String|RawString|Char$/.test(node.name)) return true;
+    // Rust: LineComment·BlockComment·StringLiteral·RawString·Char, Java: CharacterLiteral·TextBlock도.
+    if (/Comment|String|RawString|Char$|CharacterLiteral|TextBlock/.test(node.name)) return true;
   }
   return false;
 }
@@ -252,11 +283,11 @@ const signatureField = StateField.define({
   },
   provide: (field) => showTooltip.from(field, (value) => (value ? {
     pos: value.pos, above: true, strictSide: false, arrow: false,
-    create: () => ({ dom: signatureDom(value.help) }),
+    create: () => ({ dom: signatureDom(value.help, value.lang) }),
   } : null)),
 });
 
-function signatureDom(help) {
+function signatureDom(help, lang = 'rust') {
   const dom = document.createElement('div');
   dom.className = 'rust-signature';
   const signatures = Array.isArray(help?.signatures) ? help.signatures : [];
@@ -273,14 +304,14 @@ function signatureDom(help) {
   if (Array.isArray(param?.label) && param.label.length === 2) range = [Number(param.label[0]), Number(param.label[1])];
   else if (typeof param?.label === 'string') { const at = label.indexOf(param.label); if (at >= 0) range = [at, at + param.label.length]; }
   if (range && range[0] >= 0 && range[1] <= label.length && range[0] <= range[1]) {
-    highlightInto(head, label.slice(0, range[0]));
+    highlightInto(head, label.slice(0, range[0]), lang);
     const b = document.createElement('b');
     b.className = 'rust-signature-param';
-    highlightInto(b, label.slice(range[0], range[1]));
+    highlightInto(b, label.slice(range[0], range[1]), lang);
     head.append(b);
-    highlightInto(head, label.slice(range[1]));
+    highlightInto(head, label.slice(range[1]), lang);
   } else {
-    highlightInto(head, label);
+    highlightInto(head, label, lang);
   }
   if (signatures.length > 1) {
     const count = document.createElement('span');
@@ -290,9 +321,9 @@ function signatureDom(help) {
   }
   dom.append(head);
   const paramDoc = markupText(param?.documentation).trim();
-  if (paramDoc) dom.append(renderMarkdown(paramDoc, { className: 'rust-signature-doc' }));
+  if (paramDoc) dom.append(renderMarkdown(paramDoc, { className: 'rust-signature-doc', lang }));
   const doc = markupText(sig.documentation).trim();
-  if (doc) dom.append(renderMarkdown(doc.length > 1200 ? `${doc.slice(0, 1200)}…` : doc, { className: 'rust-signature-doc' }));
+  if (doc) dom.append(renderMarkdown(doc.length > 1200 ? `${doc.slice(0, 1200)}…` : doc, { className: 'rust-signature-doc', lang }));
   return dom;
 }
 
@@ -336,7 +367,8 @@ export function createComplete(ide) {
       const word = /[\p{L}\p{N}_]*$/u.exec(before)[0];
       const prev = before.slice(0, before.length - word.length);
       const triggers = caps().completionProvider.triggerCharacters || [];
-      const trigger = triggers.find((ch) => ch && prev.endsWith(ch) && ch !== '(' && (ch !== ':' || prev.endsWith('::')));
+      // 빈칸 트리거(jdtls는 `new ` 뒤 완성을 위해 빈칸을 밝힌다)는 저절로 묻지 않는다: 빈칸마다 목록이 뜨면 시끄럽다(Ctrl+Space로는 된다).
+      const trigger = triggers.find((ch) => ch && ch.trim() && prev.endsWith(ch) && ch !== '(' && (ch !== ':' || prev.endsWith('::')));
       if (!context.explicit) {
         if (!word && !trigger) return null;
         if (!word && trigger === "'") return null;
@@ -407,10 +439,10 @@ export function createComplete(ide) {
     if (detail && detail !== item.labelDetails?.description) {
       const code = document.createElement('pre');
       code.className = 'rust-md-code';
-      highlightInto(code, detail.slice(0, 2000));
+      highlightInto(code, detail.slice(0, 2000), ide.language || 'rust');
       dom.append(code);
     }
-    if (doc) dom.append(renderMarkdown(doc, { onLink: (url) => ide.linkOpen(url) }));
+    if (doc) dom.append(renderMarkdown(doc, { onLink: (url) => ide.linkOpen(url), lang: ide.language || 'rust' }));
     return dom;
   }
 
@@ -426,8 +458,12 @@ export function createComplete(ide) {
       const range = edit.range || edit.insert;
       newText = String(edit.newText ?? '');
       if (range?.start) {
+        // LSP는 이 범위가 한 줄이고 물은 자리를 담는다고 정한다. 다음 줄까지 넘는 범위(jdtls: `calc.` 뒤에서 물으면
+        // 줄바꿈 다음 줄의 낱말까지 잡는다)는 물은 자리까지로 자른다(그러지 않으면 다음 줄의 글이 지워진다).
+        let end = toOffset(request.doc, range.end);
+        if (end > request.doc.lineAt(request.pos).to) end = request.pos;
         from = Math.min(applyFrom, mapPos(toOffset(request.doc, range.start)));
-        to = Math.max(applyTo, mapPos(toOffset(request.doc, range.end)));
+        to = Math.max(applyTo, mapPos(end));
       }
     }
     newText = newText.replace(/\r\n?/g, '\n');
@@ -532,7 +568,7 @@ export function createComplete(ide) {
         if (!tab.view || view.composing) return;
         const ok = Array.isArray(help?.signatures) && help.signatures.length > 0;
         if (!ok && !view.state.field(signatureField)) return;
-        view.dispatch({ effects: setSignature.of(ok ? { pos: view.state.selection.main.head, help } : null) });
+        view.dispatch({ effects: setSignature.of(ok ? { pos: view.state.selection.main.head, help, lang: ide.language || 'rust' } : null) });
       }
       destroy() { clearTimeout(this.timer); this.controller?.abort(); }
     });
@@ -605,6 +641,8 @@ export function createComplete(ide) {
         blur() { cancelAsk(); return false; },
       })),
       Prec.high(keymap.of([
+        // 다시 묻는 중이라 CodeMirror가 받지 않은 Enter(완성 고르기)를 잡는다(holdEnter).
+        { key: 'Enter', run: (view) => holdEnter(view) },
         { key: 'Mod-Shift-Space', run: (view) => (view.composing ? false : signatureHelp(view)), preventDefault: true },
         { key: 'Escape', run: (view) => { if (!view.state.field(signatureField)) return false; view.dispatch({ effects: setSignature.of(null) }); return true; } },
       ])),

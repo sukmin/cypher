@@ -1,4 +1,4 @@
-// Rust IDE의 보기 기능: 호버(타입·문서), 같은 이름 강조(documentHighlight), 인레이 힌트(타입·인자 이름), 실행 가능한 것(▶, experimental/runnables).
+// Rust 프로젝트의 보기 기능: 호버(타입·문서), 같은 이름 강조(documentHighlight), 인레이 힌트(타입·인자 이름), 실행 가능한 것(▶, experimental/runnables).
 //
 // CPU를 아끼는 규칙:
 // - 커서가 움직일 때마다 묻는 것(같은 이름 강조)은 잠시 멈췄을 때 한 번만 묻고, 낡은 요청은 $/cancelRequest로 취소한다.
@@ -31,8 +31,9 @@ export const HINT_CAPABILITIES = {
   experimental: { runnables: { kinds: ['cargo'] } },
 };
 
-/** 실행 가능한 것의 이름(rust-analyzer의 label: "run x", "test a::b", "test-mod m", "doctest …", "bench …"). */
+/** 실행 가능한 것의 이름(rust-analyzer의 label: "run x", "test a::b", "test-mod m", "doctest …", "bench …"). 프로필이 만든 것(Java)은 title을 그대로. */
 export function runnableTitle(runnable) {
+  if (typeof runnable?.title === 'string') return runnable.title;
   const label = String(runnable?.label || '');
   const m = /^(run|test-mod|test|doctest|bench|cargo)\s+(.*)$/.exec(label);
   if (!m) return label;
@@ -40,8 +41,9 @@ export function runnableTitle(runnable) {
   return `${name}: ${m[2]}`;
 }
 
-/** 실행 가능한 것을 cargo 명령 글로(보이기용). */
+/** 실행 가능한 것을 명령 글로(보이기용). 프로필이 만든 것(Java)은 command를 그대로. */
 export function runnableCommand(runnable) {
+  if (typeof runnable?.command === 'string') return runnable.command;
   const args = runnable?.args || {};
   const cargo = Array.isArray(args.cargoArgs) ? args.cargoArgs : [];
   const extra = Array.isArray(args.executableArgs) && args.executableArgs.length ? ['--', ...args.executableArgs] : [];
@@ -142,7 +144,7 @@ export function createHints(ide) {
         create: () => {
           const dom = document.createElement('div');
           dom.className = 'rust-hover';
-          dom.append(renderMarkdown(text, { onLink: (url) => ide.linkOpen(url) }));
+          dom.append(renderMarkdown(text, { onLink: (url) => ide.linkOpen(url), lang: ide.language || 'rust' }));
           return { dom };
         },
       };
@@ -258,6 +260,9 @@ export function createHints(ide) {
         this.runTimer = setTimeout(() => this.runnables(), delay);
       }
       async runnables() {
+        // 실행 가능한 것(▶)은 rust-analyzer의 확장이다: 그것을 주지 않는 서버에는 묻지 않는다. 프로필이 따로 찾는 길(ide.runnables:
+        // Java는 documentSymbol과 본문의 주석 표시로 main·@Test를 찾는다)이 있으면 그것을 쓴다.
+        if (ide.features?.runnables === false) return;
         const lsp = ide.lsp();
         if (!lsp || !lsp.isOpen(tab.uri) || !ide.isActive(tab) || tab.readonly) return;
         const version = lsp.version(tab.uri);
@@ -266,7 +271,9 @@ export function createHints(ide) {
         this.runController = new AbortController();
         let result;
         try {
-          result = await lsp.requestFor(tab.uri, 'experimental/runnables', { textDocument: { uri: tab.uri }, position: null }, { signal: this.runController.signal, timeout: 15000 });
+          result = ide.runnables
+            ? await ide.runnables(lsp, tab, this.view, { signal: this.runController.signal })
+            : await lsp.requestFor(tab.uri, 'experimental/runnables', { textDocument: { uri: tab.uri }, position: null }, { signal: this.runController.signal, timeout: 15000 });
         } catch { return; }
         if (!tab.view) return;
         this.runsFor = version;

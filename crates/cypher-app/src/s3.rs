@@ -222,7 +222,7 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
 }
 
 /// TLS 설정. 믿는 인증 기관은 널리 쓰이는 공개 기관들에 Windows가 믿는 것(사내 인증 기관)을 더한 것이다.
-fn tls_config(insecure: bool) -> Result<Arc<rustls::ClientConfig>, String> {
+pub(crate) fn tls_config(insecure: bool) -> Result<Arc<rustls::ClientConfig>, String> {
     static VERIFIED: LazyLock<Result<Arc<rustls::ClientConfig>, String>> = LazyLock::new(|| build_tls(false));
     if insecure { build_tls(true) } else { VERIFIED.clone() }
 }

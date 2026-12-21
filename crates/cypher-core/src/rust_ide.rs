@@ -1,4 +1,4 @@
-//! Rust IDE 항목의 순수 로직: 프로세스·화면과 무관한 것만 둔다(앱 쪽은 `cypher-app`의 `rust_ide.rs`).
+//! Rust 프로젝트 항목의 순수 로직: 프로세스·화면과 무관한 것만 둔다(앱 쪽은 `cypher-app`의 `rust_ide.rs`).
 //!
 //! - LSP 프레임(`Content-Length` 머리 + 본문) 읽기·쓰기
 //! - Cargo 패키지 이름 검사(`cargo new`가 받아 주는 이름)
@@ -229,7 +229,7 @@ pub const MAX_RUN_ARGS: usize = 64;
 /// cargo에 넘길 인자 전체(모든 인자를 이은 것)의 글자 수 한도. Windows 명령 줄은 32,767자까지라 넉넉히 아래로 둔다.
 pub const MAX_RUN_CHARS: usize = 8000;
 
-/// cargo 실행(Rust IDE의 [출력] 창)에 넘길 인자들이 쓸 만한지. 문제가 있으면 그 까닭.
+/// cargo 실행(Rust 프로젝트의 [출력] 창)에 넘길 인자들이 쓸 만한지. 문제가 있으면 그 까닭.
 /// 인자는 셸을 거치지 않고 cargo에 그대로 넘어가므로 따옴표·`;`·`&` 같은 글자는 문제가 아니다.
 /// 막는 것: 빈 목록, 너무 많거나 긴 것, NUL(명령 줄을 자른다), 첫 인자(하위 명령)가 비었거나 `-`로 시작하지 않는데 공백이 든 것.
 pub fn run_args_problem(args: &[String]) -> Option<String> {

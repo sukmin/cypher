@@ -1,9 +1,12 @@
-// Rust IDE의 [출력] 창: cargo 실행(실행·테스트·검사·빌드·clippy·직접 입력)과 그 출력.
+// 프로젝트 항목의 [출력] 창: Rust는 cargo 실행(실행·테스트·검사·빌드·clippy·직접 입력), Java는 Maven 실행(java-run.js가 주는 꼴)과 그 출력.
+// 언어마다 다른 것(프로그램 이름, 실행 구성, 띄우는 앱 명령, 출력의 위치 찾기·열기, ▶의 실행 꼴)은 ctx.spec에 있다. 주지 않으면 cargo(RUST).
 //
 // - 실행은 앱의 rust_run_start(rust_ide.rs)로 한다. 명령 항목(run_start)과 같은 가상 터미널 세션이라 입력·크기·흐름 멈춤은
 //   세션 명령(session_write·session_resize·session_pause)을, 끝은 `session-exit` 사건을 그대로 쓴다. 다른 점은 셸을 거치지 않고
 //   cargo를 인자 목록으로 바로 띄운다는 것(인자의 따옴표·`;`·`&`가 명령이 되지 않는다)과, cargo를 작업 개체에 넣어
 //   [■ 멈춤]·항목 닫기·앱 종료 때 cargo가 띄운 것(rustc, 실행한 프로그램, 테스트)까지 끝낸다는 것이다(rust_run_stop).
+//   Maven(java_run_start, java_ide.rs)도 같은 세션·작업 개체를 쓴다(멈춤·되살리기는 rust_run_stop·rust_run_reset). 다만 Maven은 배치 파일이라
+//   명령 해석기를 거치므로 앱이 인자의 글자를 거르고, 한글이 깨지지 않게 코드 페이지를 UTF-8로 바꾼 뒤 띄운다.
 // - 출력은 xterm.js에 명령 항목과 같은 설정(색, 한글 칸 너비, 조합 처리)으로 그린다. 화면이 못 따라가면 읽기를 멈춘다(2MB/256KB).
 //   창이 가려져 있으면 xterm.js가 그리기를 쉰다. 주기 타이머는 없다(걸린 시간은 끝날 때 적는다).
 // - 출력의 위치(`--> src\main.rs:3:5`, `panicked at src/lib.rs:10:9`, `src\lib.rs:7`)는 링크다: 누르면 편집기의 그 자리로 간다.
@@ -34,6 +37,36 @@ const PRESETS = [
 
 let listening = false;
 
+/** cargo의 꼴(기본). spec의 모양은 createRunner의 설명을 본다. */
+const RUST = {
+  program: 'cargo',
+  label: 'Rust 프로젝트',
+  presets: PRESETS,
+  placeholder: 'cargo 인자 (예: run --release)',
+  argsTip: 'cargo 뒤에 붙일 인자. 셸을 거치지 않고 그대로 넘깁니다. Enter: 실행',
+  emptyHint: 'cargo 인자를 입력하세요(예: run --release).',
+  stopTip: '실행 중인 cargo와 그것이 띄운 프로그램을 끝냅니다 (Shift+F5)',
+  strip: /^cargo(\.exe)?$/i,
+  start: (invoke, base) => invoke('rust_run_start', base),
+  findLocations: (text) => findLocations(text),
+  runnablePlan: (runnable, setStatus) => cargoPlan(runnable, setStatus),
+};
+
+/** rust-analyzer의 실행 가능한 것 → 실행할 것 { title, args, cwd, env }. 지원하지 않는 꼴이면 null. */
+function cargoPlan(runnable, setStatus) {
+  if (runnable?.kind && runnable.kind !== 'cargo') {
+    setStatus(`이 실행 방식(${runnable.kind})은 지원하지 않습니다: ${runnable.label || ''}`);
+    return null;
+  }
+  const a = runnable?.args || {};
+  const cargo = [...(Array.isArray(a.cargoArgs) ? a.cargoArgs : []), ...(Array.isArray(a.cargoExtraArgs) ? a.cargoExtraArgs : [])].map(String);
+  const exe = Array.isArray(a.executableArgs) ? a.executableArgs.map(String) : [];
+  const args = [...cargo, ...(exe.length ? ['--', ...exe] : [])];
+  if (!args.length) { setStatus(`실행할 cargo 명령이 없습니다: ${runnable?.label || ''}`); return null; }
+  const env = a.environment && typeof a.environment === 'object' ? Object.fromEntries(Object.entries(a.environment).filter(([, v]) => typeof v === 'string')) : null;
+  return { title: runnableTitle(runnable) || runnableCommand(runnable), args, cwd: typeof a.cwd === 'string' && a.cwd ? a.cwd : (typeof a.workspaceRoot === 'string' ? a.workspaceRoot : ''), env };
+}
+
 /** 앱이 뜰 때 한 번: 종료 알림을 받고, 화면이 다시 읽히기 전에 띄운 실행(주인 없음)을 끝낸다. */
 export function initRunner({ listen, invoke }) {
   if (listening) return;
@@ -63,10 +96,10 @@ function duration(ms) {
 }
 
 /**
- * 직접 적은 cargo 인자를 나눈다: 공백으로 나누고, 큰따옴표·작은따옴표로 감싼 것은 한 인자로 둔다. 맨 앞의 `cargo`는 뗀다.
- * 셸을 거치지 않으므로 그 밖의 글자(`;`, `&`, `|`, `$`)는 인자의 글자 그대로다.
+ * 직접 적은 인자를 나눈다: 공백으로 나누고, 큰따옴표·작은따옴표로 감싼 것은 한 인자로 둔다. 맨 앞의 프로그램 이름(`strip`, 기본 `cargo`)은 뗀다.
+ * 셸을 거치지 않으므로 그 밖의 글자(`;`, `&`, `|`, `$`)는 인자의 글자 그대로다(Maven은 앱이 명령 해석기에 맞지 않는 글자를 거른다).
  */
-export function splitArgs(text) {
+export function splitArgs(text, strip = /^cargo(\.exe)?$/i) {
   const out = [];
   let word = null, quote = '';
   for (const ch of String(text ?? '')) {
@@ -82,7 +115,7 @@ export function splitArgs(text) {
     }
   }
   if (word != null) out.push(word);
-  if (/^cargo(\.exe)?$/i.test(out[0] || '')) out.shift();
+  if (strip.test(out[0] || '')) out.shift();
   return out;
 }
 
@@ -191,10 +224,17 @@ function readLine(term, y) {
  *   toClaude(text, ev) · linkOpen(url) — 웹 주소를 바깥 브라우저로 · changed(force) — 사이드바·상태 저장 알림
  *   finished(info) — 끝남 알림(명령 항목과 같다)
  *   clippy() — clippy를 쓸 수 있는지(약속)
+ *   spec — 언어의 꼴(없으면 cargo): { program, label, presets: [{ id, label, args, needs?, hint?(), plan?() — 약속, 실행할 것이나 null }],
+ *     placeholder, argsTip, emptyHint, stopTip, strip, start(invoke, base) — 앱의 실행 명령, findLocations(text),
+ *     open?(found, { runCwd, openAt, openUri }) — 위치 열기(없으면 경로로 연다), runnablePlan(runnable, setStatus),
+ *     failed?(err, { write }) — 띄우지 못했을 때(참을 돌려주면 다시 실행한다: Maven을 설치한 뒤 등) }
  * saved: { config, custom, recent: { title, args, cwd, env } }
  */
 export function createRunner(ctx, saved = {}) {
   const { make, invoke } = ctx;
+  const spec = ctx.spec || RUST;
+  const PRESETS = spec.presets;
+  const program = spec.program;
   const setStatus = (text) => ctx.setStatus(text);
   let config = typeof saved.config === 'string' ? saved.config : 'run';
   let custom = typeof saved.custom === 'string' ? saved.custom.slice(0, MAX_CUSTOM) : '';
@@ -211,8 +251,8 @@ export function createRunner(ctx, saved = {}) {
   const $pick = make('select', 'rust-run-pick');
   $pick.title = '실행 구성';
   const $args = make('input', 'rust-run-args');
-  Object.assign($args, { value: custom, placeholder: 'cargo 인자 (예: run --release)', spellcheck: false, autocomplete: 'off', maxLength: MAX_CUSTOM });
-  $args.title = 'cargo 뒤에 붙일 인자. 셸을 거치지 않고 그대로 넘깁니다. Enter: 실행';
+  Object.assign($args, { value: custom, placeholder: spec.placeholder, spellcheck: false, autocomplete: 'off', maxLength: MAX_CUSTOM });
+  $args.title = spec.argsTip;
   const $go = make('button', 'rust-run-go', '▶ 실행');
   // 두 번 누르기의 둘째 누름은 버린다(실행하자마자 멈추거나, 멈추자마자 다시 실행하지 않게).
   $go.onclick = (ev) => { if (ev.detail > 1) return; if (busy()) stop(); else start(); };
@@ -252,7 +292,7 @@ export function createRunner(ctx, saved = {}) {
     const args = value.args.filter((arg) => typeof arg === 'string').slice(0, 64);
     if (!args.length) return null;
     const env = value.env && typeof value.env === 'object' ? Object.fromEntries(Object.entries(value.env).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 32)) : null;
-    return { title: typeof value.title === 'string' ? value.title.slice(0, 200) : `cargo ${argsLine(args)}`, args, cwd: typeof value.cwd === 'string' ? value.cwd : '', env };
+    return { title: typeof value.title === 'string' ? value.title.slice(0, 200) : `${program} ${argsLine(args)}`, args, cwd: typeof value.cwd === 'string' ? value.cwd : '', env };
   }
 
   function fillPick() {
@@ -260,7 +300,7 @@ export function createRunner(ctx, saved = {}) {
     if (recent) options.push(['recent', `▶ ${recent.title}`]);
     for (const preset of PRESETS) {
       if (preset.needs === 'clippy' && !clippy) continue;
-      options.push([preset.id, `${preset.label} (cargo ${preset.args.join(' ')})`]);
+      options.push([preset.id, `${preset.label} (${program} ${preset.hint ? preset.hint() : preset.args.join(' ')})`]);
     }
     options.push(['custom', '직접 입력…']);
     $pick.replaceChildren(...options.map(([value, text]) => {
@@ -270,18 +310,19 @@ export function createRunner(ctx, saved = {}) {
     }));
     if (!options.some(([value]) => value === config)) config = 'run';
     $pick.value = config;
-    $pick.title = config === 'recent' && recent ? `${recent.title}\ncargo ${argsLine(recent.args)}` : '실행 구성';
+    $pick.title = config === 'recent' && recent ? `${recent.title}\n${program} ${argsLine(recent.args)}` : '실행 구성';
   }
 
-  /** 고른 구성으로 실행할 것. 직접 입력이 비어 있으면 null. */
-  function planOf(which = config) {
+  /** 고른 구성으로 실행할 것(약속). 직접 입력이 비어 있으면 null, 구성이 정하지 못하면 { error }. */
+  async function planOf(which = config) {
     if (which === 'custom') {
-      const args = splitArgs($args.value);
-      return args.length ? { title: `cargo ${argsLine(args)}`, args, cwd: '', env: null } : null;
+      const args = splitArgs($args.value, spec.strip);
+      return args.length ? { title: `${program} ${argsLine(args)}`, args, cwd: '', env: null } : null;
     }
     if (which === 'recent' && recent) return { ...recent };
     const preset = PRESETS.find((each) => each.id === which) || PRESETS[0];
-    return { title: `cargo ${preset.args.join(' ')}`, args: [...preset.args], cwd: '', env: null };
+    if (preset.plan) return preset.plan();
+    return { title: `${program} ${preset.args.join(' ')}`, args: [...preset.args], cwd: '', env: null };
   }
 
   /** 지금 상태를 말로. brief면 사이드바 줄에 맞게 짧게. */
@@ -299,14 +340,14 @@ export function createRunner(ctx, saved = {}) {
 
   function refresh() {
     $go.textContent = busy() ? '■ 멈춤' : '▶ 실행';
-    $go.title = busy() ? '실행 중인 cargo와 그것이 띄운 프로그램을 끝냅니다 (Shift+F5)' : '고른 구성으로 실행 (F5)';
+    $go.title = busy() ? spec.stopTip : '고른 구성으로 실행 (F5)';
     $go.classList.toggle('stop', busy());
     $pick.disabled = busy();
     $args.hidden = config !== 'custom';
     $args.readOnly = busy();
     $state.textContent = plan ? `${plan.title} — ${stateText()}` : stateText();
     $state.className = `rust-run-state ${busy() ? 'busy' : phase}`;
-    $state.title = plan ? `cargo ${argsLine(plan.args)}${runCwd ? `\n폴더: ${runCwd}` : ''}` : '';
+    $state.title = plan ? `${program} ${argsLine(plan.args)}${runCwd ? `\n폴더: ${runCwd}` : ''}` : '';
     ctx.changed(false);
   }
 
@@ -324,11 +365,16 @@ export function createRunner(ctx, saved = {}) {
   async function start(given = null) {
     if (disposed) return false;
     if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
-    const next = given || planOf();
+    let next = given;
+    if (!next) {
+      try { next = await planOf(); } catch (err) { next = { error: String(err?.message || err) }; }
+      if (disposed || busy()) return false;
+    }
+    if (next?.error) { setStatus(next.error); return false; }
     if (!next) {
       $args.hidden = false;
       $args.focus();
-      setStatus('cargo 인자를 입력하세요(예: run --release).');
+      setStatus(spec.emptyHint);
       return false;
     }
     const root = ctx.root();
@@ -357,7 +403,7 @@ export function createRunner(ctx, saved = {}) {
     ctx.showOutput();
     // 앞 실행의 출력 가운데 아직 그리지 않은 것까지 다 그린 뒤에 화면을 지운다(명령 항목과 같다).
     term.write('', () => { if (run === runSeq && !disposed) term.reset(); });
-    term.write(`\x1b[90m${String(next.cwd || root).replace(/[\x00-\x1f\x7f]/g, ' ')}> cargo ${argsLine(next.args)}\x1b[0m\r\n`);
+    term.write(`\x1b[90m${String(next.cwd || root).replace(/[\x00-\x1f\x7f]/g, ' ')}> ${program} ${argsLine(next.args)}\x1b[0m\r\n`);
     fit();
     refresh();
     ctx.changed(true);
@@ -375,16 +421,21 @@ export function createRunner(ctx, saved = {}) {
     };
     let started;
     try {
-      started = await invoke('rust_run_start', {
+      started = await spec.start(invoke, {
         root, cwd: next.cwd || null, args: next.args, env: next.env || null, cols: term.cols, rows: term.rows, onOutput: channel,
       });
     } catch (err) {
       if (run !== runSeq || disposed) return false;
       phase = 'fail';
       code = null;
-      term.write(`\x1b[31m실행하지 못했습니다: ${String(err).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}\x1b[0m\r\n`);
+      const shown = String(err).replace(/^no-maven:\s*/, '');
+      term.write(`\x1b[31m실행하지 못했습니다: ${shown.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}\x1b[0m\r\n`);
       refresh();
       ctx.changed(true);
+      // 언어가 고칠 수 있는 실패(Maven이 없음 → 설치)면 고친 뒤 같은 것을 다시 실행한다.
+      const write = (text) => { if (run === runSeq && !disposed) term.write(`${String(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}\r\n`); };
+      const again = spec.failed ? await Promise.resolve(spec.failed(String(err), { write })).catch(() => false) : false;
+      if (again && run === runSeq && !disposed && !busy()) return start(next);
       return false;
     }
     // 띄우는 사이에 항목을 닫았으면 방금 뜬 cargo를 끝낸다.
@@ -401,19 +452,10 @@ export function createRunner(ctx, saved = {}) {
     return true;
   }
 
-  /** ▶(실행 가능한 것): 그 cargo 인자·폴더·환경으로 실행하고, 실행 구성의 맨 위("▶ …")에 남겨 다시 돌릴 수 있게 한다. */
+  /** ▶(실행 가능한 것): 그 인자·폴더·환경으로 실행하고, 실행 구성의 맨 위("▶ …")에 남겨 다시 돌릴 수 있게 한다. */
   function runRunnable(runnable) {
-    if (runnable?.kind && runnable.kind !== 'cargo') {
-      setStatus(`이 실행 방식(${runnable.kind})은 지원하지 않습니다: ${runnable.label || ''}`);
-      return false;
-    }
-    const a = runnable?.args || {};
-    const cargo = [...(Array.isArray(a.cargoArgs) ? a.cargoArgs : []), ...(Array.isArray(a.cargoExtraArgs) ? a.cargoExtraArgs : [])].map(String);
-    const exe = Array.isArray(a.executableArgs) ? a.executableArgs.map(String) : [];
-    const args = [...cargo, ...(exe.length ? ['--', ...exe] : [])];
-    if (!args.length) { setStatus(`실행할 cargo 명령이 없습니다: ${runnable?.label || ''}`); return false; }
-    const env = a.environment && typeof a.environment === 'object' ? Object.fromEntries(Object.entries(a.environment).filter(([, v]) => typeof v === 'string')) : null;
-    const next = validRecent({ title: runnableTitle(runnable) || runnableCommand(runnable), args, cwd: typeof a.cwd === 'string' && a.cwd ? a.cwd : (typeof a.workspaceRoot === 'string' ? a.workspaceRoot : ''), env });
+    const made = spec.runnablePlan(runnable, setStatus);
+    const next = made ? validRecent(made) : null;
     if (!next) return false;
     if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
     recent = next;
@@ -429,14 +471,14 @@ export function createRunner(ctx, saved = {}) {
     if (!busy()) return;
     stopping = true;
     if (id != null) invoke('rust_run_stop', { id }).catch(() => {});
-    setStatus(`멈추는 중: ${plan?.title || 'cargo'}`);
+    setStatus(`멈추는 중: ${plan?.title || program}`);
   }
 
   function onExit(run, exit) {
     if (run !== runSeq || disposed) return;
     id = null;
     pending = '';
-    if (stopping) setStatus(`멈췄습니다: ${plan?.title || 'cargo'}`);
+    if (stopping) setStatus(`멈췄습니다: ${plan?.title || program}`);
     took = Date.now() - startedAt;
     code = exit ?? null;
     phase = stopping ? 'stopped' : exit === 0 ? 'ok' : 'fail';
@@ -445,7 +487,7 @@ export function createRunner(ctx, saved = {}) {
     term.write('', () => { if (run === runSeq && !disposed) term.write(`\r\n\x1b[${color}m[${stateText()}]\x1b[0m\r\n`); });
     refresh();
     ctx.changed(true);
-    if (!stopping) ctx.finished({ ok: phase === 'ok', code, took, command: `cargo ${argsLine(plan?.args || [])}`, text: `${plan?.title || 'cargo'} — ${stateText()}` });
+    if (!stopping) ctx.finished({ ok: phase === 'ok', code, took, command: `${program} ${argsLine(plan?.args || [])}`, text: `${plan?.title || program} — ${stateText()}` });
   }
 
   /** 화면에 남아 있는 출력의 끝 max줄(빈 끝 줄은 뺀다). */
@@ -466,7 +508,7 @@ export function createRunner(ctx, saved = {}) {
     const picked = term.getSelection().trim();
     const body = picked || output(CLAUDE_LINES);
     // 이번 세션에서 아직 실행하지 않았으면(다시 켠 뒤 등) 명령 없이 출력만 넘긴다.
-    const head = plan ? `Rust 프로젝트 ${ctx.root()}에서 \`cargo ${argsLine(plan.args)}\`${runCwd ? ` (폴더: ${runCwd})` : ''} — ${stateText()}` : `Rust 프로젝트 ${ctx.root()}의 cargo 출력`;
+    const head = plan ? `${spec.label} ${ctx.root()}에서 \`${program} ${argsLine(plan.args)}\`${runCwd ? ` (폴더: ${runCwd})` : ''} — ${stateText()}` : `${spec.label} ${ctx.root()}의 ${program} 출력`;
     return `${head}\n${picked ? '선택한 출력' : `출력의 끝부분(${CLAUDE_LINES}줄까지)`}:\n${body || '(출력 없음)'}\n`;
   }
 
@@ -504,6 +546,11 @@ export function createRunner(ctx, saved = {}) {
 
   /** 출력의 위치를 연다: 전체 경로면 그대로, 상대 경로면 실행 폴더·작업 공간·프로젝트 폴더 순서로 맞춰 본다. */
   async function openLocation(found) {
+    if (spec.open) {
+      if (await spec.open(found, { runCwd, openAt: ctx.openAt, openUri: ctx.openUri })) return;
+      setStatus(`열 수 없는 위치입니다: ${found.text || found.path}${found.line ? `:${found.line}` : ''} (프로젝트에서 찾지 못했습니다)`);
+      return;
+    }
     const bases = [runCwd, ctx.workspaceRoot(), ctx.root()].filter(Boolean);
     const raw = found.path.replace(/^\\\\\?\\/, '');
     const candidates = isAbsolute(raw) ? [tidy(raw)] : bases.map((base) => tidy(`${base}\\${raw}`));
@@ -521,7 +568,7 @@ export function createRunner(ctx, saved = {}) {
     provideLinks(y, callback) {
       const row = readLine(term, y);
       if (!row.text.trim()) return callback(undefined);
-      const links = findLocations(row.text)
+      const links = spec.findLocations(row.text)
         .filter((f) => f.end > f.start && f.end <= row.first.length)
         .map((f) => ({
           range: { start: row.first[f.start], end: row.last[f.end - 1] },
@@ -563,7 +610,7 @@ export function createRunner(ctx, saved = {}) {
 
   $pick.addEventListener('change', () => {
     config = $pick.value;
-    $pick.title = config === 'recent' && recent ? `${recent.title}\ncargo ${argsLine(recent.args)}` : '실행 구성';
+    $pick.title = config === 'recent' && recent ? `${recent.title}\n${program} ${argsLine(recent.args)}` : '실행 구성';
     refresh();
     ctx.changed(true);
     if (config === 'custom') $args.focus();
@@ -617,6 +664,8 @@ export function createRunner(ctx, saved = {}) {
       });
     },
     focus: () => term.focus(),
+    /** 프로젝트를 열었다: 실행 구성의 이름(Java의 "실행"은 Spring Boot인지에 따라 다르다)을 다시 적는다. */
+    relabel() { if (!busy()) fillPick(); refresh(); },
     start: () => start(),
     stop,
     runRunnable,
@@ -636,7 +685,7 @@ export function createRunner(ctx, saved = {}) {
       return '';
     },
     tone: () => (busy() ? 'busy' : phase === 'fail' ? 'fail' : phase === 'ok' ? 'ok' : ''),
-    command: () => (plan ? `cargo ${argsLine(plan.args)}` : ''),
+    command: () => (plan ? `${program} ${argsLine(plan.args)}` : ''),
     output,
     report,
     state: () => ({ config, custom, recent }),
@@ -649,7 +698,7 @@ export function createRunner(ctx, saved = {}) {
     },
     debug: () => ({ phase, code, id, config, custom, recent, plan, runCwd, cols: term.cols, rows: term.rows, queued, paused }),
     /** 시험용: 출력의 위치를 찾는 것, 터미널. */
-    findLocations,
+    findLocations: (text) => spec.findLocations(text),
     terminal: () => term,
   };
 }

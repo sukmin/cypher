@@ -5,10 +5,17 @@ cm.js는 아래 패키지를 한 파일로 묶은 것이다(묶는 법: tools/co
 
   @codemirror/state 6.7.6, @codemirror/view 6.44.2, @codemirror/language 6.13.1, @codemirror/commands 6.11.2,
   @codemirror/search 6.7.3, @codemirror/autocomplete 6.20.4, @codemirror/lint 6.9.8, @codemirror/lang-rust 6.0.2,
-  @codemirror/lang-json 6.0.2, @codemirror/legacy-modes 6.5.5 (toml), @codemirror/streamparser 6.0.0
+  @codemirror/lang-json 6.0.2, @codemirror/lang-java 6.0.3, @codemirror/lang-xml 6.1.0,
+  @codemirror/legacy-modes 6.5.5 (toml, properties), @codemirror/streamparser 6.0.0
     Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-  @lezer/common 1.5.7, @lezer/highlight 1.2.5, @lezer/lr 1.4.13, @lezer/rust 1.0.3, style-mod 4.1.5
+  @codemirror/lang-yaml 6.1.4
+    Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+  @lezer/common 1.5.7, @lezer/highlight 1.2.5, @lezer/lr 1.4.13, @lezer/rust 1.0.3, @lezer/xml 1.0.7, style-mod 4.1.5
     Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+  @lezer/java 1.2.4
+    Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+  @lezer/yaml 1.1.0
+    Copyright (C) 2024 by Marijn Haverbeke <marijnh@gmail.com> and others
   @lezer/json 1.0.3
     Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>, Arun Srinivasan <rulfzid@gmail.com>, and others
   @marijn/find-cluster-break 1.0.4

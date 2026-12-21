@@ -3,7 +3,9 @@
 pub mod binfmt;
 pub mod code;
 pub mod config;
+pub mod health;
 pub mod http;
+pub mod java_ide;
 pub mod links;
 pub mod magnet;
 pub mod profile;

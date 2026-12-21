@@ -1,4 +1,4 @@
-/* ───────── Rust IDE 항목(rust.js) ─────────
+/* ───────── Rust 프로젝트 항목(rust.js) ─────────
    강조 색(--c-*)과 파일 표식 색(--fi-*)은 코드 보기 항목과 같은 것을 쓴다(items.css의 `.doc.code, .doc.rust`, theme.css).
    편집기(CodeMirror)의 색은 rust-editor.js가 앱 테마 변수로 적는다. 글꼴은 --rust-font·--rust-size(코드 보기의 글꼴 설정). */
 
@@ -43,6 +43,20 @@
 .rust-form-where { min-height: 18px; margin-top: 8px; font: 11px var(--mono-font); color: var(--dim); overflow-wrap: anywhere; }
 .rust-form-msg { margin-top: 8px; font-size: 12px; color: var(--dead); white-space: pre-wrap; overflow-wrap: anywhere; }
 .rust-form-msg:empty { display: none; }
+/* Java 새 프로젝트(Maven 템플릿·Spring Boot): 이름이 긴 칸이 있어 이름 자리를 넓힌다 */
+.java-form .rust-field > span:first-child { width: 72px; }
+.java-select { flex: 0 1 auto; min-width: 90px; height: 24px; font-size: 12px; color: var(--text); background: var(--control); border: 1px solid var(--line); border-radius: 4px; }
+.java-spring[hidden] { display: none; }
+.java-note { margin-top: 8px; font-size: 11px; overflow-wrap: anywhere; }
+.java-deps { max-height: 220px; margin: 6px 0 0 80px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--field); }
+.java-dep-group { position: sticky; top: 0; padding: 3px 8px; font-size: 11px; font-weight: bold; color: var(--dim); background: var(--panel); border-bottom: 1px solid var(--line); }
+.java-dep { display: flex; align-items: baseline; gap: 6px; padding: 2px 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+.java-dep:hover { background: var(--hover); }
+.java-dep > input { flex: none; align-self: center; }
+.java-dep > b { flex: none; font-weight: normal; }
+.java-dep > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11px; }
+.java-dep.off { opacity: 0.5; cursor: default; }
+.java-picked { margin: 4px 0 0 80px; font-size: 11px; overflow-wrap: anywhere; }
 
 /* 도구 줄 */
 .rust-bar { gap: 8px; }

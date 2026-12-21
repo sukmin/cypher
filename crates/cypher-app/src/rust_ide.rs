@@ -1,4 +1,4 @@
-//! Rust IDE 항목: 도구 찾기·설치, `cargo new`, 프로젝트 정보, 분석 서버(rust-analyzer) 중계, 프로젝트 파일 읽기·쓰기.
+//! Rust 프로젝트 항목: 도구 찾기·설치, `cargo new`, 프로젝트 정보, 분석 서버(rust-analyzer) 중계, 프로젝트 파일 읽기·쓰기.
 //!
 //! - 분석 서버는 이 PC에 설치된 rust-analyzer를 쓴다(앱에 넣어 배포하지 않는다). 화면이 띄우라고 할 때만 띄운다.
 //!   표준 입출력의 LSP 프레임(`Content-Length` 머리)을 잘라 **메시지 글 그대로** 화면의 채널로 보내고(여기서는 파싱하지 않는다),
@@ -26,7 +26,7 @@ use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// 서버가 보내는 메시지 하나의 가장 큰 크기. 넘으면 흐름이 깨진 것으로 보고 서버를 내린다.
 const MAX_MESSAGE: usize = 64 << 20;
 /// 서버의 오류 출력은 끝의 이만큼만 쥐고 있다가, 서버가 끝나면 화면에 알린다.
@@ -34,7 +34,7 @@ const STDERR_TAIL: usize = 8 << 10;
 /// 화면이 끝내라고 한 뒤(shutdown·exit를 보낸 뒤) 이만큼 기다려도 살아 있으면 묶음째 끝낸다.
 const STOP_WAIT: Duration = Duration::from_secs(3);
 /// 한꺼번에 띄워 둘 수 있는 서버 수(항목마다 하나. 너무 많이 띄워 PC가 멈추지 않게).
-const MAX_SERVERS: usize = 8;
+pub(crate) const MAX_SERVERS: usize = 8;
 /// 편집기로 여는 파일의 가장 큰 크기.
 const MAX_FILE: u64 = 16 << 20;
 /// 화면이 마지막으로 본 뒤에 디스크의 파일이 바뀌어 쓰지 않았을 때의 오류 글 머리(메모와 같다).
@@ -45,15 +45,15 @@ const DELETED_ON_DISK: &str = "deleted-on-disk";
 /// 휴지통이 있는 드라이브에서 휴지통으로 보내지 못한 것(잠긴 파일 등)은 이 머리를 쓰지 않는다(아주 지우기를 권하지 않는다).
 const NO_TRASH: &str = "trash-unavailable";
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(err)?
 }
 
@@ -588,16 +588,16 @@ impl Server {
 static SERVERS: LazyLock<Mutex<HashMap<u32, Arc<Server>>>> = LazyLock::new(Default::default);
 static NEXT: AtomicU32 = AtomicU32::new(1);
 /// 화면이 새로 뜰 때(`rust_lsp_reset`)마다 오르는 세대 번호. 띄우는 도중에 화면이 새로 떴으면(옛 화면의 요청) 방금 띄운 서버를 넣지 않고 끝낸다.
-static LSP_GENERATION: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LSP_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// 띄우는 중인 서버 수(목록에 아직 넣지 않은 것). 목록의 수와 함께 MAX_SERVERS를 넘지 않게 자리를 미리 잡는다.
 static STARTING: AtomicUsize = AtomicUsize::new(0);
 
 /// 띄우는 동안 잡아 둔 자리. 버려지면(성공해 목록에 넣었거나 실패했거나) 자리를 내놓는다.
-struct Seat;
+pub(crate) struct Seat;
 
 impl Seat {
     /// 자리를 잡는다. 목록의 서버와 띄우는 중인 것을 합쳐 MAX_SERVERS면 잡지 못한다(동시에 여럿을 띄워도 넘지 않는다).
-    fn take() -> Option<Seat> {
+    pub(crate) fn take() -> Option<Seat> {
         let servers = lock(&SERVERS);
         if servers.len() + STARTING.load(Ordering::SeqCst) >= MAX_SERVERS {
             return None;
@@ -614,7 +614,7 @@ impl Drop for Seat {
 }
 
 /// 화면의 채널로 보내는 앱 쪽 알림(LSP 메시지와 같은 채널로 간다. `$cypher` 열쇠로 가린다).
-fn control(value: serde_json::Value) -> InvokeResponseBody {
+pub(crate) fn control(value: serde_json::Value) -> InvokeResponseBody {
     InvokeResponseBody::Raw(serde_json::to_vec(&value).unwrap_or_default())
 }
 
@@ -639,7 +639,7 @@ pub async fn rust_lsp_start(root: String, on_message: Channel<InvokeResponseBody
             return Err(format!("폴더가 없습니다: {}", root.display()));
         }
         let seat = Seat::take()
-            .ok_or_else(|| format!("분석 서버를 이미 {MAX_SERVERS}개 띄워 두었습니다. 쓰지 않는 Rust IDE 항목을 닫은 뒤 다시 해 주세요."))?;
+            .ok_or_else(|| format!("분석 서버를 이미 {MAX_SERVERS}개 띄워 두었습니다. 쓰지 않는 Rust 프로젝트 항목을 닫은 뒤 다시 해 주세요."))?;
         let (program, version) = find_analyzer(&root)?;
         let mut command = Command::new(&program);
         command
@@ -651,143 +651,168 @@ pub async fn rust_lsp_start(root: String, on_message: Channel<InvokeResponseBody
         if let Some(path) = child_path() {
             command.env("PATH", path);
         }
-        let mut child = command.spawn().map_err(|e| format!("rust-analyzer를 띄우지 못했습니다({}): {e}", program.display()))?;
-        let job = job::Job::holding(&child);
-        if job.is_none() {
-            crate::log("rust-analyzer를 작업 개체에 넣지 못했습니다(끝낼 때 프로세스 나무를 따라 끝낸다)");
-        }
-        let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            return Err("rust-analyzer와 연결하지 못했습니다.".into());
-        };
-        let pid = child.id();
-        let process = job::process_handle(&child);
-        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
-        let server = Arc::new(Server {
-            pid,
-            child: Mutex::new(child),
-            job,
-            input: Mutex::new(Some(sender)),
-            stderr: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL))),
-            finished: AtomicBool::new(false),
-        });
-        let handle = NEXT.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut servers = lock(&SERVERS);
-            // 띄우는 사이 화면이 새로 떴다(옛 화면이 부탁한 것): 넣지 않고 바로 끝낸다. 세대는 목록을 잠근 채 견주어,
-            // rust_lsp_reset이 목록을 비운 뒤에 옛 서버가 끼어드는 일이 없다.
-            if LSP_GENERATION.load(Ordering::SeqCst) != generation {
-                drop(servers);
-                server.kill();
-                return Err("화면이 새로 떠서 분석 서버를 띄우지 않았습니다.".into());
-            }
-            servers.insert(handle, server.clone());
-        }
-        drop(seat);
-
-        // 서버가 끝나는 것을 따로 지켜본다. 서버가 띄운 손자(cargo check 등)가 출력 통로의 사본을 쥐고 있으면 서버가 끝나도 읽기가
-        // 끝나지 않는다(EOF가 오지 않는다). 서버가 끝나고 잠시 뒤에도 읽기가 끝나지 않았으면 묶음째 끝내 통로를 닫는다.
-        // 서버가 끝나면 이 스레드도 끝난다(끝낼 때는 늘 묶음째 끝내므로 영영 기다리지 않는다).
-        let watched = server.clone();
-        std::thread::spawn(move || {
-            job::wait_exit(process);
-            let deadline = Instant::now() + Duration::from_millis(1500);
-            while !watched.finished.load(Ordering::SeqCst) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            if !watched.finished.load(Ordering::SeqCst) {
-                // 손잡이(watched.child)를 쥐고 있으므로 PID가 다른 프로세스에 다시 쓰이지 않았다.
-                match &watched.job {
-                    Some(job) => job.kill(),
-                    None => kill_tree(watched.pid),
-                }
-            }
-        });
-
-        // 쓰기: 화면이 보낸 차례대로 머리를 씌워 쓴다. 보내는 쪽이 모두 사라지면(끝낼 때) 남은 것을 다 쓰고 입력을 닫는다.
-        std::thread::spawn(move || {
-            for body in receiver {
-                if stdin.write_all(&core::encode_frame(&body)).and_then(|()| stdin.flush()).is_err() {
-                    break;
-                }
-            }
-        });
-
-        // 오류 출력: 끝의 몇 KB만 쥔다.
-        let tail = server.stderr.clone();
-        std::thread::spawn(move || {
-            let mut stderr = stderr;
-            let mut chunk = [0u8; 4096];
-            while let Ok(n) = stderr.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                let mut tail = lock(&tail);
-                tail.extend(&chunk[..n]);
-                while tail.len() > STDERR_TAIL {
-                    tail.pop_front();
-                }
-            }
-        });
-
-        // 읽기: 프레임을 잘라 글 그대로 보낸다. 흐름이 끝나면(서버가 끝남) 끝났음을 알리고 남은 프로세스를 치운다.
-        let reader = server.clone();
-        std::thread::spawn(move || {
-            let mut stdout = BufReader::with_capacity(1 << 16, stdout);
-            let broken = loop {
-                match core::read_frame(&mut stdout, MAX_MESSAGE) {
-                    Ok(Some(body)) => {
-                        let _ = on_message.send(InvokeResponseBody::Raw(body));
-                    }
-                    Ok(None) => break None,
-                    Err(e) => break Some(e.to_string()),
-                }
-            };
-            reader.finished.store(true, Ordering::SeqCst);
-            if broken.is_some() {
-                reader.kill(); // 흐름이 깨지면 다음 프레임이 어디서 시작하는지 알 수 없다.
-            }
-            // 프로세스가 끝나기를 잠깐 기다린다(출력을 닫고도 한동안 도는 경우가 있다). 그래도 돌면 묶음째 끝낸다.
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let code = loop {
-                if let Some(code) = reader.exited() {
-                    break code;
-                }
-                if Instant::now() >= deadline {
-                    reader.kill();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            };
-            // 서버가 띄워 둔 것(cargo check, 매크로 서버)이 남지 않게 묶음째 끝낸다.
-            if let Some(job) = &reader.job {
-                job.kill();
-            }
-            std::thread::sleep(Duration::from_millis(100)); // 오류 출력을 마저 받는다
-            let stderr = {
-                let tail = lock(&reader.stderr);
-                let bytes: Vec<u8> = tail.iter().copied().collect();
-                String::from_utf8_lossy(&bytes).into_owned()
-            };
-            // 목록에 아직 있으면 스스로 끝난 것(죽음)이다. 없으면 화면이 끝내게 한 것(rust_lsp_stop·rust_lsp_reset)이라 기록하지 않는다.
-            let unexpected = {
-                let mut servers = lock(&SERVERS);
-                let ours = servers.get(&handle).is_some_and(|s| Arc::ptr_eq(s, &reader));
-                if ours {
-                    servers.remove(&handle);
-                }
-                ours
-            };
-            if unexpected && code != Some(0) {
-                let last: String = stderr.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-                crate::log(&format!("rust-analyzer(pid {pid})가 끝났습니다: 코드 {code:?} {} {}", broken.as_deref().unwrap_or(""), last.chars().take(600).collect::<String>()));
-            }
-            let _ = on_message.send(control(serde_json::json!({ "$cypher": "exit", "code": code, "stderr": stderr, "broken": broken, "stopped": !unexpected })));
-        });
-
+        let child = command.spawn().map_err(|e| format!("rust-analyzer를 띄우지 못했습니다({}): {e}", program.display()))?;
+        let (handle, pid) = relay(child, "rust-analyzer", generation, seat, on_message, None)?;
         Ok(LspStarted { handle, pid, path: program.to_string_lossy().into_owned(), version })
     })
     .await
+}
+
+/// 띄운 분석 서버(`child`, 표준 입출력을 파이프로 띄운 것)를 작업 개체에 넣고 목록에 올린 뒤, 중계 스레드(쓰기·읽기·오류 출력·끝남 지켜보기)를 띄운다.
+/// `name`은 기록과 오류 글에 쓰는 서버 이름, `generation`은 요청을 받았을 때의 세대, `seat`은 미리 잡아 둔 자리다.
+/// 서버가 끝나면 `on_end`를 부른 뒤 `{"$cypher":"exit",…}`를 보낸다. 돌려주는 것: (번호, PID).
+/// Rust(rust-analyzer)와 Java(jdtls)가 함께 쓴다.
+pub(crate) fn relay(
+    mut child: Child,
+    name: &'static str,
+    generation: u64,
+    seat: Seat,
+    on_message: Channel<InvokeResponseBody>,
+    on_end: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<(u32, u32), String> {
+    let job = job::Job::holding(&child);
+    if job.is_none() {
+        crate::log(&format!("{name}를 작업 개체에 넣지 못했습니다(끝낼 때 프로세스 나무를 따라 끝낸다)"));
+    }
+    let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        if let Some(on_end) = on_end {
+            on_end();
+        }
+        return Err(format!("{name}와 연결하지 못했습니다."));
+    };
+    let pid = child.id();
+    let process = job::process_handle(&child);
+    let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+    let server = Arc::new(Server {
+        pid,
+        child: Mutex::new(child),
+        job,
+        input: Mutex::new(Some(sender)),
+        stderr: Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL))),
+        finished: AtomicBool::new(false),
+    });
+    let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut servers = lock(&SERVERS);
+        // 띄우는 사이 화면이 새로 떴다(옛 화면이 부탁한 것): 넣지 않고 바로 끝낸다. 세대는 목록을 잠근 채 견주어,
+        // rust_lsp_reset이 목록을 비운 뒤에 옛 서버가 끼어드는 일이 없다.
+        if LSP_GENERATION.load(Ordering::SeqCst) != generation {
+            drop(servers);
+            server.kill();
+            if let Some(on_end) = on_end {
+                on_end();
+            }
+            return Err("화면이 새로 떠서 분석 서버를 띄우지 않았습니다.".into());
+        }
+        servers.insert(handle, server.clone());
+    }
+    drop(seat);
+
+    // 서버가 끝나는 것을 따로 지켜본다. 서버가 띄운 손자(cargo check 등)가 출력 통로의 사본을 쥐고 있으면 서버가 끝나도 읽기가
+    // 끝나지 않는다(EOF가 오지 않는다). 서버가 끝나고 잠시 뒤에도 읽기가 끝나지 않았으면 묶음째 끝내 통로를 닫는다.
+    // 서버가 끝나면 이 스레드도 끝난다(끝낼 때는 늘 묶음째 끝내므로 영영 기다리지 않는다).
+    let watched = server.clone();
+    std::thread::spawn(move || {
+        job::wait_exit(process);
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while !watched.finished.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !watched.finished.load(Ordering::SeqCst) {
+            // 손잡이(watched.child)를 쥐고 있으므로 PID가 다른 프로세스에 다시 쓰이지 않았다.
+            match &watched.job {
+                Some(job) => job.kill(),
+                None => kill_tree(watched.pid),
+            }
+        }
+    });
+
+    // 쓰기: 화면이 보낸 차례대로 머리를 씌워 쓴다. 보내는 쪽이 모두 사라지면(끝낼 때) 남은 것을 다 쓰고 입력을 닫는다.
+    std::thread::spawn(move || {
+        for body in receiver {
+            if stdin.write_all(&core::encode_frame(&body)).and_then(|()| stdin.flush()).is_err() {
+                break;
+            }
+        }
+    });
+
+    // 오류 출력: 끝의 몇 KB만 쥔다.
+    let tail = server.stderr.clone();
+    std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let mut tail = lock(&tail);
+            tail.extend(&chunk[..n]);
+            while tail.len() > STDERR_TAIL {
+                tail.pop_front();
+            }
+        }
+    });
+
+    // 읽기: 프레임을 잘라 글 그대로 보낸다. 흐름이 끝나면(서버가 끝남) 끝났음을 알리고 남은 프로세스를 치운다.
+    let reader = server.clone();
+    std::thread::spawn(move || {
+        let mut stdout = BufReader::with_capacity(1 << 16, stdout);
+        let broken = loop {
+            match core::read_frame(&mut stdout, MAX_MESSAGE) {
+                Ok(Some(body)) => {
+                    let _ = on_message.send(InvokeResponseBody::Raw(body));
+                }
+                Ok(None) => break None,
+                Err(e) => break Some(e.to_string()),
+            }
+        };
+        reader.finished.store(true, Ordering::SeqCst);
+        if broken.is_some() {
+            reader.kill(); // 흐름이 깨지면 다음 프레임이 어디서 시작하는지 알 수 없다.
+        }
+        // 프로세스가 끝나기를 잠깐 기다린다(출력을 닫고도 한동안 도는 경우가 있다). 그래도 돌면 묶음째 끝낸다.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let code = loop {
+            if let Some(code) = reader.exited() {
+                break code;
+            }
+            if Instant::now() >= deadline {
+                reader.kill();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        // 서버가 띄워 둔 것(cargo check, 매크로 서버)이 남지 않게 묶음째 끝낸다.
+        if let Some(job) = &reader.job {
+            job.kill();
+        }
+        std::thread::sleep(Duration::from_millis(100)); // 오류 출력을 마저 받는다
+        let stderr = {
+            let tail = lock(&reader.stderr);
+            let bytes: Vec<u8> = tail.iter().copied().collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        // 목록에 아직 있으면 스스로 끝난 것(죽음)이다. 없으면 화면이 끝내게 한 것(rust_lsp_stop·rust_lsp_reset)이라 기록하지 않는다.
+        let unexpected = {
+            let mut servers = lock(&SERVERS);
+            let ours = servers.get(&handle).is_some_and(|s| Arc::ptr_eq(s, &reader));
+            if ours {
+                servers.remove(&handle);
+            }
+            ours
+        };
+        if unexpected && code != Some(0) {
+            let last: String = stderr.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+            crate::log(&format!("{name}(pid {pid})가 끝났습니다: 코드 {code:?} {} {}", broken.as_deref().unwrap_or(""), last.chars().take(600).collect::<String>()));
+        }
+        if let Some(on_end) = on_end {
+            on_end();
+        }
+        let _ = on_message.send(control(serde_json::json!({ "$cypher": "exit", "code": code, "stderr": stderr, "broken": broken, "stopped": !unexpected })));
+    });
+
+    Ok((handle, pid))
 }
 
 /// 화면이 만든 LSP 메시지들(JSON 글)을 차례대로 서버에 보낸다. 쓰기 스레드의 차례에 넣기만 하므로 바로 돌아온다.
@@ -934,7 +959,6 @@ pub async fn rust_run_start(
     rows: u16,
     on_output: Channel<InvokeResponseBody>,
 ) -> Result<RunStarted, String> {
-    use tauri::{Emitter, Manager};
     if let Some(problem) = core::run_args_problem(&args) {
         return Err(problem);
     }
@@ -967,54 +991,83 @@ pub async fn rust_run_start(
             args,
             cwd: dir.clone(),
             env: vars,
-            env_remove: vec!["CLAUDECODE".into(), "CLAUDE_CODE_ENTRYPOINT".into(), "CLAUDE_CODE_CHILD_SESSION".into()],
+            env_remove: RUN_ENV_REMOVE.iter().map(|name| name.to_string()).collect(),
             path_first,
             shell_fallback: false,
             cols: cols.clamp(20, 1000),
             rows: rows.clamp(5, 1000),
         };
-        let state = app.state::<crate::AppState>();
-        let id = state.next_id.fetch_add(1, Ordering::Relaxed);
-        // 등록이 끝나기 전에 종료 알림이 먼저 지우려 들지 않도록 세션 목록을 잠근 채로 띄운다(run_start와 같다).
-        let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let exit_app = app.clone();
-        let session = PtySession::spawn(
-            options,
-            move |bytes| {
-                let _ = on_output.send(InvokeResponseBody::Raw(bytes.to_vec()));
-            },
-            move |code| {
-                exit_app.state::<crate::AppState>().sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-                // 묶음을 닫는다: cargo가 끝난 뒤에도 남은 것(실행한 프로그램이 띄운 것)이 있으면 함께 끝난다.
-                let run = lock(&RUNS).remove(&id);
-                drop(run);
-                let _ = exit_app.emit("session-exit", crate::commands::ExitPayload { id, code });
-            },
-        )
-        .map_err(|e| format!("cargo를 띄우지 못했습니다({}): {e:#}", program.display()))?;
-        let pid = session.pid();
-        // 작업 개체는 띄운 뒤에야 넣을 수 있다(가상 터미널 쪽이 프로세스를 만든다). 그 틈에 rustup 프록시가 진짜 cargo를 먼저 띄우면
-        // 그 자식은 묶음 밖이라, 끝낼 때 프로세스 나무를 먼저 따라간다(Run::kill).
-        let job = pid.and_then(job::Job::holding_pid);
-        if job.is_none() {
-            crate::log("cargo를 작업 개체에 넣지 못했습니다(멈출 때 프로세스 나무를 따라 끝낸다)");
-        }
-        let run = Run { pid, job };
-        {
-            let mut runs = lock(&RUNS);
-            // 띄우는 사이 화면이 새로 떴다(옛 화면이 부탁한 것): 넣지 않고 바로 끝낸다.
-            if RUN_GENERATION.load(Ordering::SeqCst) != generation {
-                drop(runs);
-                run.kill();
-                session.kill();
-                return Err("화면이 새로 떠서 실행하지 않았습니다.".into());
-            }
-            runs.insert(id, run);
-        }
-        sessions.insert(id, Arc::new(crate::terms::Term::pty(session, crate::terms::Log::default())));
+        let (id, pid) = spawn_run(&app, options, generation, "cargo", on_output)?;
         Ok(RunStarted { id, pid, program: program.to_string_lossy().into_owned(), cwd: dir.to_string_lossy().into_owned() })
     })
     .await
+}
+
+/// 실행에 넘기지 않는 환경 변수(이 앱을 띄운 Claude Code의 것).
+pub(crate) const RUN_ENV_REMOVE: &[&str] = &["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION"];
+
+/// 지금의 실행 세대(띄우기 전에 읽어 `spawn_run`에 넘긴다).
+pub(crate) fn run_generation() -> u64 {
+    RUN_GENERATION.load(Ordering::SeqCst)
+}
+
+impl RunStarted {
+    pub(crate) fn new(id: u32, pid: Option<u32>, program: String, cwd: String) -> Self {
+        RunStarted { id, pid, program, cwd }
+    }
+}
+
+/// [출력] 창의 실행 하나를 가상 터미널로 띄우고 작업 개체에 넣어 세션 목록과 RUNS에 올린다(cargo·Maven이 함께 쓴다).
+/// 끝나면 세션 목록·RUNS에서 빼고 `session-exit`를 알린다. `what`은 오류·기록에 쓸 이름. (세션 번호, PID).
+pub(crate) fn spawn_run(
+    app: &tauri::AppHandle,
+    options: SpawnOptions,
+    generation: u64,
+    what: &str,
+    on_output: Channel<InvokeResponseBody>,
+) -> Result<(u32, Option<u32>), String> {
+    use tauri::{Emitter, Manager};
+    let shown = options.program.clone();
+    let state = app.state::<crate::AppState>();
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    // 등록이 끝나기 전에 종료 알림이 먼저 지우려 들지 않도록 세션 목록을 잠근 채로 띄운다(run_start와 같다).
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    let exit_app = app.clone();
+    let session = PtySession::spawn(
+        options,
+        move |bytes| {
+            let _ = on_output.send(InvokeResponseBody::Raw(bytes.to_vec()));
+        },
+        move |code| {
+            exit_app.state::<crate::AppState>().sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            // 묶음을 닫는다: 실행한 것이 끝난 뒤에도 남은 것(실행한 프로그램이 띄운 것)이 있으면 함께 끝난다.
+            let run = lock(&RUNS).remove(&id);
+            drop(run);
+            let _ = exit_app.emit("session-exit", crate::commands::ExitPayload { id, code });
+        },
+    )
+    .map_err(|e| format!("{what}를 띄우지 못했습니다({shown}): {e:#}"))?;
+    let pid = session.pid();
+    // 작업 개체는 띄운 뒤에야 넣을 수 있다(가상 터미널 쪽이 프로세스를 만든다). 그 틈에 먼저 띄운 자식(rustup 프록시가 띄운
+    // 진짜 cargo, 명령 해석기가 띄운 java 등)은 묶음 밖이라, 끝낼 때 프로세스 나무를 먼저 따라간다(Run::kill).
+    let job = pid.and_then(job::Job::holding_pid);
+    if job.is_none() {
+        crate::log(&format!("{what}를 작업 개체에 넣지 못했습니다(멈출 때 프로세스 나무를 따라 끝낸다)"));
+    }
+    let run = Run { pid, job };
+    {
+        let mut runs = lock(&RUNS);
+        // 띄우는 사이 화면이 새로 떴다(옛 화면이 부탁한 것): 넣지 않고 바로 끝낸다.
+        if RUN_GENERATION.load(Ordering::SeqCst) != generation {
+            drop(runs);
+            run.kill();
+            session.kill();
+            return Err("화면이 새로 떠서 실행하지 않았습니다.".into());
+        }
+        runs.insert(id, run);
+    }
+    sessions.insert(id, Arc::new(crate::terms::Term::pty(session, crate::terms::Log::default())));
+    Ok((id, pid))
 }
 
 /// 실행 하나를 끝낸다: cargo와 그것이 띄운 것을 묶음째 끝낸다. 이미 끝났으면 아무것도 하지 않는다.
@@ -1057,7 +1110,7 @@ pub async fn rust_run_reset(app: tauri::AppHandle) -> Result<usize, String> {
 // ───────────────────────── 경로 검사 ─────────────────────────
 
 /// 뿌리 폴더를 정규화한다(심볼릭 링크·`..`를 풀어 실제 경로로).
-fn canonical_root(root: &str) -> Result<PathBuf, String> {
+pub(crate) fn canonical_root(root: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(root);
     if !path.is_absolute() {
         return Err(format!("프로젝트 폴더가 전체 경로가 아닙니다: {root}"));

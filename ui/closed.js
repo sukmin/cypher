@@ -68,7 +68,7 @@ async function reopen(record) {
 
 async function reopenOnce(record) {
   const { invoke, setStatus, notice } = api;
-  // 같은 것을 맡은 항목이 이미 열려 있으면(같은 프로젝트의 Rust IDE) 새로 만들지 않고 그 항목을 보여 준다. 기록은 다시 연 것으로 친다.
+  // 같은 것을 맡은 항목이 이미 열려 있으면(같은 프로젝트의 Rust 프로젝트) 새로 만들지 않고 그 항목을 보여 준다. 기록은 다시 연 것으로 친다.
   const twin = api.twinOf?.(record);
   if (twin) {
     save(load().filter((other) => other.ref !== record.ref));

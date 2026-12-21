@@ -1,4 +1,4 @@
-// Rust IDE의 탐색: 정의·타입 정의·구현으로 가기, 사용처 찾기([찾기 결과] 창), 뒤로·앞으로, 이 파일의 구조, 심벌 찾기, 파일 찾기.
+// 프로젝트 항목(Rust·Java)의 탐색: 정의·타입 정의·구현으로 가기, 사용처 찾기([찾기 결과] 창), 뒤로·앞으로, 이 파일의 구조, 심벌 찾기, 파일 찾기.
 //
 // 글쇠는 코드 보기 항목(code.js)과 같다: Ctrl+클릭·F12(·Ctrl+B) 정의로, Ctrl+Alt+B 구현으로, Alt+F7·Shift+F12 사용처,
 // Alt+←/→(마우스의 뒤로·앞으로 버튼) 뒤로·앞으로, Ctrl+F12 구조, Ctrl+T 심벌, Ctrl+P 파일, Ctrl+Shift+F12 타입 정의로(IntelliJ의 Ctrl+Shift+B는 앱의 동시 입력 글쇠라 쓰지 않는다).
@@ -48,15 +48,18 @@ const GOTO = {
   implementation: { method: 'textDocument/implementation', cap: 'implementationProvider', name: '구현' },
 };
 
-/** 서버의 답(Location | Location[] | LocationLink[] | null) → [{ uri, path, range(고를 곳), full(전체 범위) }] */
-export function locationsOf(result) {
+/**
+ * 서버의 답(Location | Location[] | LocationLink[] | null) → [{ uri, path, range(고를 곳), full(전체 범위) }]
+ * toPath: URI → 경로(기본 file: URI만. Java는 라이브러리의 jdt: URI도 읽기 전용 탭의 경로로 바꾼다).
+ */
+export function locationsOf(result, toPath = uriToPath) {
   const list = Array.isArray(result) ? result : result ? [result] : [];
   const out = [];
   for (const loc of list) {
     if (!loc || typeof loc !== 'object') continue;
     const uri = typeof loc.targetUri === 'string' ? loc.targetUri : typeof loc.uri === 'string' ? loc.uri : null;
     const range = loc.targetSelectionRange || loc.targetRange || loc.range;
-    const path = uri ? uriToPath(uri) : null;
+    const path = uri ? toPath(uri) : null;
     if (!path || !range?.start) continue;
     out.push({ uri, path, range, full: loc.targetRange || loc.range || range });
   }
@@ -83,6 +86,12 @@ export function createNav(ide) {
   const back = [], forward = [];
   let fileList = null;
   let refs = null; // [찾기 결과] 창에 보일 것: { title, hits: [{ path, line, col, len, text }], note }
+  let refsController = null; // 진행 중인 사용처 찾기(새로 찾으면 앞의 것을 취소한다: 서버가 오래 붙잡지 않게 $/cancelRequest)
+  /** 서버가 준 URI → 경로(항목이 정한다. 없으면 file: URI만). */
+  const toPath = (uri) => (ide.pathOfUri ? ide.pathOfUri(uri) : uriToPath(uri));
+  /** 그 파일을 열 수 있는지(디스크의 표 또는 항목이 아는 라이브러리 문서). 없으면 null. */
+  const stampOf = async (path) => (ide.stampOf ? ide.stampOf(path)
+    : ((await ide.invoke('rust_stamps', { root: ide.root(), paths: [path] }).catch(() => [null]))[0] ?? null));
 
   const status = (text) => ide.setStatus(text);
   const caps = () => ide.lsp()?.serverCapabilities || {};
@@ -142,7 +151,7 @@ export function createNav(ide) {
         if (same(spot, now)) continue;
         const path = pathOf(spot);
         if (!(spot.tab && ide.tabs().includes(spot.tab)) && !ide.tabFor(path)) {
-          const [stamp] = await ide.invoke('rust_stamps', { root: ide.root(), paths: [path] }).catch(() => [null]);
+          const stamp = await stampOf(path);
           if (stamp == null) { skipped++; continue; } // 지워진 파일·열 수 없는 곳
         }
         const tab = await ide.openFile(path, { focus: true });
@@ -162,7 +171,7 @@ export function createNav(ide) {
 
   /** 위치로 간다(오간 자리를 남긴다). 프로젝트·라이브러리 밖이면 열지 않는다. */
   async function jump(loc, { record: keep = true } = {}) {
-    const [stamp] = await ide.invoke('rust_stamps', { root: ide.root(), paths: [loc.path] }).catch(() => [null]);
+    const stamp = await stampOf(loc.path);
     if (stamp == null) { status(`열 수 없는 곳입니다(프로젝트와 라이브러리 소스 밖이거나 없는 파일): ${loc.path}`); return null; }
     if (keep) record();
     // 서버가 디스크의 글로 센 위치(분석 중인 탭이 아님)가 0번 줄이면: BOM이 있는 파일은 한 칸 당긴다(서버는 BOM도 한 글자로 센다).
@@ -191,7 +200,7 @@ export function createNav(ide) {
       if (!(err instanceof StaleError) && err?.code !== CODES.RequestCancelled) status(`${spec.name}를 찾지 못했습니다: ${err?.message || err}`);
       return;
     }
-    const found = locationsOf(result);
+    const found = locationsOf(result, toPath);
     if (!found.length) { status(`${spec.name}를 찾지 못했습니다.`); return; }
     if (found.length === 1) { await jump(found[0]); return; }
     // 여럿이면 고른다(트레이트의 구현 등).
@@ -217,12 +226,14 @@ export function createNav(ide) {
     const name = word ? view.state.sliceDoc(word.from, word.to) : '';
     // 이번 찾기의 결과. 기다리는 사이에 다른 찾기를 시작했으면(refs가 바뀜) 이것은 버린다.
     const mine = refs = { title: `사용처: ${name || '(이름 없음)'}`, hits: [], note: '찾는 중…' };
+    refsController?.abort();
+    const controller = refsController = new AbortController();
     ide.showPane('search');
     let result;
     try {
       result = await lsp.requestFor(tab.uri, 'textDocument/references', {
         textDocument: { uri: tab.uri }, position: toPosition(view.state.doc, pos), context: { includeDeclaration: true },
-      }, { timeout: 30000 });
+      }, { timeout: ide.referencesTimeout || 30000, signal: controller.signal });
     } catch (err) {
       if (refs !== mine) return;
       mine.note = err instanceof StaleError ? '찾는 사이에 문서가 바뀌었습니다. 다시 찾아 주세요.' : `찾지 못했습니다: ${err?.message || err}`;
@@ -230,7 +241,8 @@ export function createNav(ide) {
       return;
     }
     if (refs !== mine) return;
-    const found = locationsOf(result).slice(0, MAX_REF_HITS);
+    if (refsController === controller) refsController = null;
+    const found = locationsOf(result, toPath).slice(0, MAX_REF_HITS);
     const hits = await withLines(found);
     if (refs !== mine) return;
     mine.note = found.length ? '' : '찾은 곳이 없습니다.';
@@ -256,7 +268,7 @@ export function createNav(ide) {
         const tab = ide.tabFor(file.path);
         if (tab?.view) { texts.set(ide.lower(file.path), tab.view.state.doc); continue; }
         try {
-          const read = await ide.invoke('rust_file_read', { root: ide.root(), path: file.path });
+          const read = ide.readText ? await ide.readText(file.path) : await ide.invoke('rust_file_read', { root: ide.root(), path: file.path });
           texts.set(ide.lower(file.path), read.text.split('\n'));
           // BOM이 있는 열지 않은 파일: 서버는 BOM을 0번 줄의 한 글자로 센다(앱이 읽은 글에는 없다).
           if (read.encoding === BOM_ENCODING) file.locs = file.locs.map((loc) => ({ ...loc, range: withoutBom({ range: loc.range }).range }));
@@ -376,7 +388,7 @@ export function createNav(ide) {
     const word = view ? view.state.wordAt(view.state.selection.main.head) : null;
     pick(ide.pickHost(), {
       title: '심벌 찾기',
-      placeholder: '이름 (끝에 #: 함수·타입만, *: 의존 크레이트까지)',
+      placeholder: ide.texts?.symbolsPlaceholder || '이름 (끝에 #: 함수·타입만, *: 의존 크레이트까지)',
       initial: word ? view.state.sliceDoc(word.from, word.to) : '',
       delay: 200,
       source: async (query, signal) => {
@@ -388,12 +400,13 @@ export function createNav(ide) {
       },
       row: (sym) => {
         const [kind, label] = symbolKind(sym.kind);
-        const path = uriToPath(sym.location.uri) || '';
+        const path = toPath(sym.location.uri) || '';
         const line = sym.location.range?.start?.line;
-        return { icon: ICONS[kind] || '·', kind, title: `${sym.containerName ? `${sym.containerName}::` : ''}${sym.name}`, note: `${label} · ${ide.relative(path)}${line != null ? `:${line + 1}` : ''}` };
+        const joint = ide.symbolJoint || '::';
+        return { icon: ICONS[kind] || '·', kind, title: `${sym.containerName ? `${sym.containerName}${joint}` : ''}${sym.name}`, note: `${label} · ${ide.relative(path)}${line != null ? `:${line + 1}` : ''}` };
       },
       choose: (sym) => {
-        const path = uriToPath(sym.location.uri);
+        const path = toPath(sym.location.uri);
         if (path) jump({ path, range: sym.location.range || { start: { line: 0, character: 0 } } });
       },
     });

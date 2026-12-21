@@ -3,7 +3,10 @@
   "specifiers": {
     "npm:@codemirror/autocomplete@6.20.4": "6.20.4",
     "npm:@codemirror/commands@6.11.2": "6.11.2",
+    "npm:@codemirror/lang-java@6.0.3": "6.0.3",
     "npm:@codemirror/lang-json@6.0.2": "6.0.2",
+    "npm:@codemirror/lang-xml@6.1.0": "6.1.0",
+    "npm:@codemirror/lang-yaml@6.1.4": "6.1.4",
     "npm:@codemirror/language@6.13.1": "6.13.1",
     "npm:@codemirror/legacy-modes@6.5.5": "6.5.5",
     "npm:@codemirror/lint@6.9.8": "6.9.8",
@@ -34,11 +37,41 @@
         "@lezer/common"
       ]
     },
+    "@codemirror/lang-java@6.0.3": {
+      "integrity": "sha512-/+/Y132y1aq2p/u09Ddzq7E4DrJ3XKppEgqoltk5mYxq7YnVEkqDEAC/62tPoWSivoMiUkkbVi7RwdnwvCOwGg==",
+      "dependencies": [
+        "@codemirror/language",
+        "@lezer/java"
+      ]
+    },
     "@codemirror/lang-json@6.0.2": {
       "integrity": "sha512-x2OtO+AvwEHrEwR0FyyPtfDUiloG3rnVTSZV1W8UteaLL8/MajQd8DpvUb2YVzC+/T18aSDv0H9mu+xw0EStoQ==",
       "dependencies": [
         "@codemirror/language",
         "@lezer/json"
+      ]
+    },
+    "@codemirror/lang-xml@6.1.0": {
+      "integrity": "sha512-3z0blhicHLfwi2UgkZYRPioSgVTo9PV5GP5ducFH6FaHy0IAJRg+ixj5gTR1gnT/glAIC8xv4w2VL1LoZfs+Jg==",
+      "dependencies": [
+        "@codemirror/autocomplete",
+        "@codemirror/language",
+        "@codemirror/state",
+        "@codemirror/view",
+        "@lezer/common",
+        "@lezer/xml"
+      ]
+    },
+    "@codemirror/lang-yaml@6.1.4": {
+      "integrity": "sha512-JbApYqMivIa6ZwP8kCqqAU70QVehZqypbf8wpsdFh1GpPjEdJD54plnduHpd4SgsTdrWoTo2xJdCS1BpE6yBxw==",
+      "dependencies": [
+        "@codemirror/autocomplete",
+        "@codemirror/language",
+        "@codemirror/state",
+        "@lezer/common",
+        "@lezer/highlight",
+        "@lezer/lr",
+        "@lezer/yaml"
       ]
     },
     "@codemirror/language@6.13.1": {
@@ -110,6 +143,14 @@
         "@lezer/common"
       ]
     },
+    "@lezer/java@1.2.4": {
+      "integrity": "sha512-fzq1gtpgUQG6s+VxTUexrGPyJqCC2zFF348P6NsvUH2p16IB7VpZAll4zRoYzjQR1Paf+HZQwYxYcs71Pdj3bg==",
+      "dependencies": [
+        "@lezer/common",
+        "@lezer/highlight",
+        "@lezer/lr"
+      ]
+    },
     "@lezer/json@1.0.3": {
       "integrity": "sha512-BP9KzdF9Y35PDpv04r0VeSTKDeox5vVr3efE7eBbx3r4s3oNLfunchejZhjArmeieBH+nVOpgIiBJpEAv8ilqQ==",
       "dependencies": [
@@ -122,6 +163,22 @@
       "integrity": "sha512-Ez6qF9rXdnR/7hTcA6kHq1uTcPV+17hyUFjiHBVYNi0a81TgbkC0SwiNvxcuUMkvX7phuhTHo+QAXh9L2kjGdg==",
       "dependencies": [
         "@lezer/common"
+      ]
+    },
+    "@lezer/xml@1.0.7": {
+      "integrity": "sha512-hsbTCF0KaRBCdr51nZckW0LWyuv5tD9gvW1wHYHfesCsp7OCR7Y48Vs+tAKW8E2fKU+LcCBoI9eziZkLwOH72w==",
+      "dependencies": [
+        "@lezer/common",
+        "@lezer/highlight",
+        "@lezer/lr"
+      ]
+    },
+    "@lezer/yaml@1.1.0": {
+      "integrity": "sha512-BQYEPmT/2aOJM5mJ0dwDmGp33CyQb9XBAEh389zSnsvO/4WgPx1HGNqz5ZwP8hYkZaDNf757XyHIjAf2gUu49w==",
+      "dependencies": [
+        "@lezer/common",
+        "@lezer/highlight",
+        "@lezer/lr"
       ]
     },
     "@marijn/find-cluster-break@1.0.4": {

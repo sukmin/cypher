@@ -1,4 +1,4 @@
-// Rust IDE의 고치기 기능: 여러 파일을 고치는 편집(WorkspaceEdit) 적용, 이름 바꾸기(F2), 코드 액션(Alt+Enter·💡),
+// Rust 프로젝트의 고치기 기능: 여러 파일을 고치는 편집(WorkspaceEdit) 적용, 이름 바꾸기(F2), 코드 액션(Alt+Enter·💡),
 // 포맷(Shift+Alt+F, 저장할 때 포맷), 매크로 펼쳐 보기(rust-analyzer/expandMacro).
 //
 // WorkspaceEdit을 적용하는 규칙:
@@ -673,6 +673,8 @@ export function createEdit(ide) {
     // 시그니처 도움말 열기: rust-analyzer는 함수 완성 항목에 rust-analyzer.triggerParameterHints를 붙인다
     // (클라이언트가 experimental.commands에 그 이름을 밝혔을 때만 — rust-complete.js).
     if (name === 'rust-analyzer.triggerParameterHints' || name === 'editor.action.triggerParameterHints') { if (view) ide.signatureHelp?.(view); return true; }
+    // 언어마다 아는 명령(Java: java.apply.workspaceEdit, 서버가 밝힌 명령은 workspace/executeCommand로)
+    if (ide.serverCommand?.(view, command, { applyWorkspaceEdit })) return true;
     status(`분석 서버의 명령은 실행하지 않았습니다: ${name.slice(0, 80)}`);
     return false;
   }
@@ -955,7 +957,7 @@ export function createEdit(ide) {
     const tab = ide.tabOf(view);
     const items = [{ label: '코드 액션…  (Alt+Enter)', action: () => showActions(view) }];
     if (!tab?.readonly) items.push({ label: '이름 바꾸기…  (F2)', action: () => rename(view) }, { label: '포맷  (Shift+Alt+F)', action: () => format(view) });
-    items.push({ label: '매크로 펼쳐 보기', action: () => expandMacro(view) });
+    if (ide.features?.macro !== false) items.push({ label: '매크로 펼쳐 보기', action: () => expandMacro(view) });
     return items;
   }
 

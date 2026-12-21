@@ -1,11 +1,14 @@
-// Rust IDE 항목: Cargo 프로젝트(폴더) 하나를 편집하고 rust-analyzer로 분석한다.
+// 프로젝트 항목(Rust·Java): 프로젝트(폴더) 하나를 편집하고 언어 서버로 분석한다.
+// Rust 프로젝트(Cargo, rust-analyzer)와 Java 프로젝트(Maven, jdtls)가 이 한 벌을 함께 쓴다. 언어마다 다른 것(도구, 새 프로젝트,
+// 프로젝트 정보, 신뢰 확인 글, 서버 띄우기와 서버별 알림, 실행)은 언어 프로필(lang-rust.js·lang-java.js, 아래 P)에 있다.
 //
 // 구성: 위 도구 줄(프로젝트 이름, 분석 상태, 문제 수, 자동 저장) · 신뢰 확인 띠 · 왼쪽 파일 나무 · 가운데 편집기 탭 ·
 // 아래 창([문제]·[출력], 내용이 생기면 [찾기 결과]·[매크로]) · 맨 아래 상태 줄(줄·열, 인코딩, 줄 끝).
 // 프로젝트를 정하기 전에는 빈 화면(새 프로젝트, 프로젝트 열기, 끌어다 놓기, 최근 프로젝트, 도구 상태와 [설치])을 보인다.
 //
-// 편집기는 탭마다 CodeMirror 6 화면 하나(rust-editor.js), 분석은 LSP 클라이언트(rust-lsp.js)가 앱(rust_ide.rs)을 거쳐 rust-analyzer와 말한다.
-// 파일 읽기·쓰기·만들기·이름 바꾸기·삭제는 모두 프로젝트 폴더 안만 다루는 앱 명령(rust_file_*)으로 한다.
+// 편집기는 탭마다 CodeMirror 6 화면 하나(rust-editor.js), 분석은 LSP 클라이언트(rust-lsp.js)가 앱(rust_ide.rs·java_ide.rs)을 거쳐 서버와 말한다.
+// 파일 읽기·쓰기·만들기·이름 바꾸기·삭제는 두 언어 모두 프로젝트 폴더 안만 다루는 앱 명령(rust_file_*)으로 한다.
+// Java의 라이브러리 코드(jdt:// URI)는 디스크의 파일이 아니다: 경로가 `jdt:\…`인 읽기 전용 탭(tab.virtual)으로 열고 글은 서버에서 받는다.
 //
 // 지키는 것(DESIGN.md 6절):
 // - 한글 조합 중(view.composing)에는 문서를 밖에서 바꾸지 않는다: 디스크에서 다시 읽기와 진단 그리기는 조합이 끝난 뒤로 미룬다.
@@ -22,9 +25,10 @@
 // - rust-hints.js: 호버, 같은 이름 강조, 인레이 힌트, 실행 가능한 것(▶ → onRun)
 // - rust-markdown.js(서버 글을 안전하게 그리기), rust-pick.js(고르기 창)
 // 실행(3단계)은 rust-run.js: 도구 줄의 실행 구성·▶ 실행/■ 멈춤과 [출력] 창(cargo를 가상 터미널로, 셸 없이).
+// Java는 같은 창에 Maven을 돌린다(P.run.spec: java-run.js — 실행 구성·위치 링크·▶의 꼴). 프로필에 실행(P.run)이 없으면 실행 자리와 [출력] 창을 두지 않는다.
 
 import { EditorView, Text } from './vendor/codemirror/cm.js';
-import { createLsp, pathToUri, uriToPath, toContentChanges, toOffset, progressTitle } from './rust-lsp.js';
+import { createLsp, pathToUri, uriToPath, toContentChanges, toOffset } from './rust-lsp.js';
 import { createState, showDiagnostics, replaceText, isLarge, langOf, setLanguage, setReadOnly } from './rust-editor.js';
 import { createComplete } from './rust-complete.js';
 import { createNav } from './rust-nav.js';
@@ -33,15 +37,14 @@ import { createHints, runnableCommand, runnableTitle } from './rust-hints.js';
 import { closePick } from './rust-pick.js';
 import { createRunner, initRunner } from './rust-run.js';
 import { emptyZone, cleanPath } from './empty.js';
+import { rustProfile } from './lang-rust.js';
+import { javaProfile } from './lang-java.js';
 import { fileBadge } from './code-lex.js';
 import { watchCodeFont } from './code.js';
 
 let api = null;
 
-/** 신뢰한 프로젝트 폴더(분석을 켜면 그 프로젝트의 build.rs와 매크로가 실행된다). 이 컴퓨터에 기억한다. */
-const TRUST_KEY = 'cypher.rust.trusted';
-/** 최근에 연 프로젝트 폴더(빈 화면의 목록). */
-const RECENT_KEY = 'cypher.rust.recent';
+/** 최근에 연 프로젝트 폴더(빈 화면의 목록)의 수. 신뢰·최근 목록의 기억 열쇠는 프로필(P.keys)에 있다. */
 const MAX_RECENT = 10;
 /** 연 파일이 밖에서 바뀌었는지 보는 간격. 나무는 이것의 세 번에 한 번 다시 읽는다. */
 const TICK_MS = 3000;
@@ -57,17 +60,10 @@ const DRAFT_BUDGET = 256 * 1024;
 /** [문제] 창에 보이는 진단 줄의 한도. */
 const MAX_PROBLEM_ROWS = 1000;
 
-/** rust-analyzer 설정(initializationOptions이자 workspace/configuration의 답). */
-const SETTINGS = {
-  files: { watcher: 'server' },     // 밖에서 바뀐 파일은 서버가 스스로 본다
-  checkOnSave: true,                // 저장하면 cargo check로 검사한다
-  check: { command: 'check' },
-};
-
 const SEVERITY = { 1: 'error', 2: 'warning', 3: 'info', 4: 'hint' };
 const SEVERITY_MARK = { error: '●', warning: '▲', info: 'ⓘ', hint: '·' };
 const SEVERITY_NAME = { error: '오류', warning: '경고', info: '정보', hint: '힌트' };
-const LANG_NAME = { rust: 'Rust', toml: 'TOML', markdown: 'Markdown', json: 'JSON' };
+const LANG_NAME = { rust: 'Rust', toml: 'TOML', markdown: 'Markdown', json: 'JSON', java: 'Java', xml: 'XML', yaml: 'YAML', properties: 'Properties' };
 
 export function initRust(given) {
   api = given;
@@ -106,53 +102,51 @@ function readList(key) {
 function writeList(key, list) {
   try { localStorage.setItem(key, JSON.stringify(list)); } catch { /* 저장 공간 문제는 무시 */ }
 }
-const isTrusted = (root) => readList(TRUST_KEY).some((path) => lower(path) === lower(root));
-function trust(root) {
-  if (!isTrusted(root)) writeList(TRUST_KEY, [...readList(TRUST_KEY), norm(root)].slice(-500));
+/** 신뢰 목록(key: 프로필의 P.keys.trusted)에 든 폴더인지. */
+const trustedIn = (key, root) => readList(key).some((path) => lower(path) === lower(root));
+function trustIn(key, root) {
+  if (!trustedIn(key, root)) writeList(key, [...readList(key), norm(root)].slice(-500));
 }
-function remember(root) {
-  writeList(RECENT_KEY, [norm(root), ...readList(RECENT_KEY).filter((path) => lower(path) !== lower(root))].slice(0, MAX_RECENT));
+function rememberIn(key, root) {
+  writeList(key, [norm(root), ...readList(key).filter((path) => lower(path) !== lower(root))].slice(0, MAX_RECENT));
 }
-function forgetRecent(root) {
-  writeList(RECENT_KEY, readList(RECENT_KEY).filter((path) => lower(path) !== lower(root)));
-}
-
-// ───────────────────────── 도구(여러 항목이 함께 쓴다) ─────────────────────────
-
-let toolsAsked = null, toolsAt = 0;
-/** cargo·rust-analyzer·rust-src가 있는지. 1분 동안은 앞서 알아본 것을 쓴다. */
-function tools(fresh = false) {
-  if (fresh || !toolsAsked || Date.now() - toolsAt > 60_000) {
-    toolsAt = Date.now();
-    toolsAsked = api.invoke('rust_tools', { root: null }).catch((err) => ({ error: String(err) }));
-  }
-  return toolsAsked;
-}
-let installing = null;
-/** rust-analyzer와 rust-src를 rustup으로 설치한다. 출력은 한 줄씩 onLine으로. 설치 중이면 그 약속을 같이 기다린다. */
-function install(onLine = () => {}) {
-  if (installing) return installing;
-  const channel = new api.Channel();
-  channel.onmessage = (line) => onLine(String(line));
-  installing = api.invoke('rust_tools_install', { root: null, onOutput: channel })
-    .finally(() => { installing = null; tools(true); });
-  return installing;
+function forgetIn(key, root) {
+  writeList(key, readList(key).filter((path) => lower(path) !== lower(root)));
 }
 
 // ───────────────────────── 항목 ─────────────────────────
 
+/** Rust 프로젝트 항목을 만든다. */
+export const createRust = (item, host, saved, onChange) => createProject(rustProfile, item, host, saved, onChange);
+/** Java 프로젝트 항목을 만든다. */
+export const createJava = (item, host, saved, onChange) => createProject(javaProfile, item, host, saved, onChange);
+
+/** 실행(P.run)이 없는 프로필의 빈 실행기: 실행 자리와 [출력] 창을 두지 않는다. */
+function noRunner(make) {
+  return {
+    controls: [], host: make('div', 'rust-out'), busy: () => false, actions: () => [], shown() {},
+    sub: () => '', tone: () => '', state: () => ({}), dispose() {}, debug: () => null,
+    runKey() {}, runRunnable() {}, command: () => '', stateText: () => '',
+  };
+}
+
 /**
- * Rust IDE 항목을 만든다. saved: { root, analysis('on'|'off'), autosave, side, panel: { open, height }, expanded, tabs, active, drafts }
+ * 프로젝트 항목을 만든다. P: 언어 프로필(lang-rust.js·lang-java.js).
+ * saved: { root, analysis('on'|'off'), autosave, side, panel: { open, height }, expanded, tabs, active, drafts }
  */
-export function createRust(item, host, saved = {}, onChange = () => {}) {
+function createProject(P, item, host, saved = {}, onChange = () => {}) {
   const { make, invoke } = api;
+  const isTrusted = (path) => trustedIn(P.keys.trusted, path);
+  const trust = (path) => trustIn(P.keys.trusted, path);
+  const remember = (path) => rememberIn(P.keys.recent, path);
+  const forgetRecent = (path) => forgetIn(P.keys.recent, path);
   const button = (text, title, action, className = '') => {
     const node = make('button', className, text);
     if (title) node.title = title;
     node.onclick = action;
     return node;
   };
-  const setStatus = (text) => api.setStatus(`Rust IDE: ${text}`);
+  const setStatus = (text) => api.setStatus(`${P.label}: ${text}`);
 
   // ── 상태 ──
   let root = '';
@@ -178,8 +172,9 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   /** 'idle' | 'starting' | 'ready' | 'error'(띄우지 못함) | 'failed'(거듭 죽어 멈춤) | 'resting'(오래 가려져 내림) */
   let server = 'idle';
   let serverNote = '';
-  let serverStatus = null;       // experimental/serverStatus
   let crashes = [];
+  /** 띄우는 시도의 번호(띄우는 사이 내리거나 다시 띄우면 앞의 시도는 버린다). */
+  let startToken = 0;
   let restartTimer = 0, restTimer = 0, tickTimer = 0, ticks = 0, ticking = false;
   let sideWidth = clamp(saved.side, 140, 640, 230);
   let panelOpen = saved.panel?.open !== false;
@@ -205,6 +200,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   const $more = button('⋯', '메뉴', (ev) => barMenu(ev));
   /** 실행 구성·직접 입력 칸·▶ 실행/■ 멈춤(rust-run.js가 채운다). */
   const runSlot = make('span', 'rust-run-slot');
+  runSlot.hidden = !P.run;
   bar.append($title, $chip, $chipAct, make('span', 'rust-flex'), runSlot, $problems, $auto, $more);
 
   const trustBar = make('div', 'rust-trust');
@@ -260,20 +256,51 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       render: () => {},
       slot: true,
       actions: () => runner?.actions() || [],
+      // 실행이 없는 프로필(Java 1단계)은 [출력] 창을 두지 않는다.
+      shown: () => !!P.run,
     },
   };
-  let paneOn = saved.pane === 'output' ? 'output' : 'problems';
+  let paneOn = saved.pane === 'output' && P.run ? 'output' : 'problems';
   let listedProblems = 0; // [문제] 창에 보인 진단 줄 수(0이면 안내 글을 보이고 있다)
 
   // ───────── 기능 모듈에 주는 창구 ─────────
 
-  // 프로젝트 안은 상대 경로로, 라이브러리 소스는 크레이트·표준 라이브러리 이름부터 짧게 보인다(목록·결과 창에 쓰는 글).
+  // 프로젝트 안은 상대 경로로, 라이브러리 소스는 크레이트·표준 라이브러리(Java는 jar) 이름부터 짧게 보인다(목록·결과 창에 쓰는 글).
   const relative = (path) => {
     if (root && within(root, path) && lower(path) !== lower(root)) return norm(path).slice(norm(root).length + 1);
     const p = norm(path);
-    const lib = /\\(?:registry\\src\\[^\\]+|git\\checkouts\\[^\\]+)\\(.+)$/i.exec(p) || /\\lib\\rustlib\\src\\rust\\library\\(.+)$/i.exec(p);
-    return lib ? lib[1] : p;
+    return P.libraryName(p) || p;
   };
+
+  // ───────── 라이브러리 문서(Java의 jdt:// — 디스크의 파일이 아니다) ─────────
+
+  /** 읽기 전용 탭의 경로(소문자) → 서버의 URI. 서버가 준 위치를 경로로 바꿀 때 적어 둔다. */
+  const virtualUris = new Map();
+  const virtualUri = (path) => virtualUris.get(lower(path)) || null;
+  /** 서버가 준 URI → 경로: file: URI는 디스크 경로, 프로필이 아는 라이브러리 URI(jdt:)는 `jdt:\…` 꼴의 읽기 전용 경로. */
+  function pathOfUri(uri) {
+    const plain = uriToPath(uri);
+    if (plain) return plain;
+    const pseudo = P.lsp.virtualPath?.(uri);
+    if (!pseudo) return null;
+    if (virtualUris.size > 2000) virtualUris.clear();
+    virtualUris.set(lower(pseudo), String(uri));
+    return pseudo;
+  }
+  /** 그 파일을 열 수 있으면 표(stamp), 아니면 null. 라이브러리 문서는 늘 연다. */
+  async function stampOf(path) {
+    if (virtualUri(path)) return 0;
+    const [stamp] = await invoke('rust_stamps', { root, paths: [path] }).catch(() => [null]);
+    return stamp ?? null;
+  }
+  /** 파일의 글(rust_file_read의 답 꼴 { text }). 라이브러리 문서는 서버에서 받는다. */
+  async function readText(path) {
+    const uri = virtualUri(path);
+    if (!uri) return invoke('rust_file_read', { root, path });
+    const client = ide.lsp();
+    if (!client || !P.lsp.libraryDoc) throw new Error('분석 서버가 준비되지 않았습니다.');
+    return { text: await P.lsp.libraryDoc(client, uri) };
+  }
   /**
    * 분석 기능 모듈(rust-complete·nav·edit·hints)이 이 항목을 다루는 창구. 모듈은 이것만 안다(항목 안의 변수를 직접 만지지 않는다).
    *   lsp() — 준비된 LSP 클라이언트(아니면 null) · isActive(tab) — 그 탭이 지금 보이는 탭인지(아니면 아무것도 묻지 않는다)
@@ -287,7 +314,19 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     ask: (title, placeholder, value, opts) => api.ask(title, placeholder, value, opts),
     linkOpen: (url) => invoke('link_open', { target: url, cwd: root || item.cwd || '', openFile: false, line: null, col: null }).catch((err) => setStatus(`열지 못했습니다: ${err}`)),
     root: () => root,
-    lsp: () => (lsp && lsp.state === 'ready' ? lsp : null),
+    // 서버가 준비된 뒤에만 준다(Java는 initialize 답 뒤에도 프로젝트를 가져오는 동안은 준비되지 않았다).
+    lsp: () => (lsp && lsp.state === 'ready' && server === 'ready' ? lsp : null),
+    /** 호버·완성 문서의 이름 없는 코드를 강조할 언어, 서버 확장 기능, 심벌의 "담은 것 + 이름" 사이, 화면 글. */
+    language: P.language,
+    features: P.features,
+    symbolJoint: P.symbolJoint,
+    texts: P.texts,
+    referencesTimeout: P.referencesTimeout,
+    pathOfUri: (uri) => pathOfUri(uri),
+    stampOf: (path) => stampOf(path),
+    readText: (path) => readText(path),
+    /** 서버가 시킨 명령 가운데 프로필이 아는 것(Java의 java.apply.workspaceEdit 등). 했으면 참. */
+    serverCommand: (target, command, helpers) => !!P.lsp.serverCommand?.(ph, target, command, helpers),
     isActive: (tab) => !disposed && shown && !document.hidden && !!tab && tab === current && !!tab.view,
     current: () => current,
     tabs: () => tabs,
@@ -312,7 +351,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     autosave: () => autosave,
     autosaveTab: (tab) => autosaveTab(tab),
     /** 열지 않은 파일을 디스크에서 바로 고쳤다(나무를 다시 읽게). */
-    fileWritten: (path) => { changedDirs.add(lower(dirOf(path))); },
+    fileWritten: (path) => { changedDirs.add(lower(dirOf(path))); P.lsp.touched?.(ph, [{ path: norm(path), type: 2 }]); },
     /** 그 탭에서 startLine~endLine(0부터)에 걸친 LSP 진단(코드 액션에 함께 보낸다). */
     diagnosticsAt: (tab, startLine, endLine) => (diagnostics.get(tab.key)?.items || [])
       .filter((d) => d.range?.start && d.range.start.line <= endLine && (d.range.end?.line ?? d.range.start.line) >= startLine).slice(0, 50),
@@ -330,6 +369,8 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     },
     options,
     run: (runnable) => onRun(runnable),
+    /** ▶를 찾는 길: 프로필이 따로 찾으면(Java: documentSymbol과 주석 표시) 그것, 아니면 rust-analyzer의 experimental/runnables. */
+    runnables: P.run?.runnables ? (client, tab, target, opts) => P.run.runnables(ph, client, tab, target, opts) : null,
     runCommand: (view, command) => edit.runCommand(view, command),
     signatureHelp: (view) => complete.signatureHelp(view),
     norm, lower, within, nameOf, dirOf, join, relative,
@@ -340,6 +381,35 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   const edit = createEdit(ide);
   const hints = createHints(ide);
   const features = [complete, nav, edit, hints];
+
+  /**
+   * 언어 프로필(P)이 이 항목을 다루는 창구. 프로필은 이것만 안다.
+   *   data — 서버별 상태를 둘 곳(Rust: serverStatus, Java: 진행 보고·JDK·Lombok …), info — 프로젝트 정보(앱의 답 그대로)
+   *   client() — 지금의 LSP 클라이언트(준비 전이어도) · lsp() — 준비된 것만 · ready(client) — 준비됐다고 알린다
+   */
+  const ph = {
+    make, button, invoke, api, item,
+    data: {},
+    root: () => root,
+    norm, join, absolute,
+    setStatus,
+    trusted: () => !!root && isTrusted(root),
+    disposed: () => disposed,
+    client: () => lsp,
+    lsp: () => ide.lsp(),
+    /** 서버에 연 문서(디스크의 파일)의 URI. */
+    openDocs: () => tabs.filter((tab) => !tab.virtual && !!lsp?.isOpen(tab.uri)).map((tab) => tab.uri),
+    ready: (client) => markReady(client),
+    hints: () => hints,
+    /** 시그니처 도움말을 연다(그 자리가 호출 안이 아니면 서버가 빈 답을 주어 아무것도 뜨지 않는다). */
+    signatureHelp: (target) => complete.signatureHelp(target),
+    progressSoon: () => progressSoon(),
+    paintChip: () => paintChip(),
+    restartServer: () => restartServer(),
+    installFromChip: () => installAnalyzer(),
+    renderEmpty: (note) => renderEmpty(note),
+    openProject: (path, opts) => openProject(path, opts),
+  };
 
   /**
    * ▶(실행 가능한 것)를 눌렀을 때. runnable은 rust-analyzer의 experimental/runnables 항목 그대로다:
@@ -376,7 +446,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     }
     if (!list.length) { setStatus('넣을 문제가 없습니다.'); return; }
     const shown = list.slice(0, 100);
-    const head = list.length === 1 ? '' : `Rust 프로젝트 ${root}의 문제 ${list.length}개${list.length > shown.length ? `(앞의 ${shown.length}개)` : ''}:\n`;
+    const head = list.length === 1 ? '' : `${P.label} ${root}의 문제 ${list.length}개${list.length > shown.length ? `(앞의 ${shown.length}개)` : ''}:\n`;
     api.toClaude?.(item, `${head}${shown.map(({ path, d }) => `${list.length === 1 ? '' : '- '}${problemLine(path, d)}`).join('\n')}\n`, ev);
   }
   /** 편집기에서 고른 코드(또는 커서 줄)의 경로와 줄 번호를, withCode면 코드까지 Claude 세션 입력창에 넣는다. */
@@ -387,7 +457,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     let last = doc.lineAt(sel.to).number;
     if (sel.to > sel.from && doc.lineAt(sel.to).from === sel.to && last > first) last -= 1; // 다음 줄 맨 앞에서 끝난 선택
     const where = `${claudePath(tab.path)}:${first}${last > first ? `-${last}` : ''}`;
-    const code = withCode ? `\n\`\`\`rust\n${doc.sliceString(doc.line(first).from, doc.line(last).to)}\n\`\`\`\n` : ' ';
+    const code = withCode ? `\n\`\`\`${P.fence(tab.path)}\n${doc.sliceString(doc.line(first).from, doc.line(last).to)}\n\`\`\`\n` : ' ';
     api.toClaude?.(item, `${where}${code}`, ev);
   }
 
@@ -455,7 +525,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   async function prepareRun() {
     if (!root) return false;
     if (!isTrusted(root) && runAllowed !== lower(root)) {
-      const ok = confirm(`이 프로젝트는 아직 신뢰하지 않았습니다.\n실행하면 이 프로젝트의 코드(build.rs·매크로·프로그램)가 이 컴퓨터에서 실행됩니다.\n\n${root}\n\n실행할까요?`);
+      const ok = confirm(P.texts.runTrust(root));
       if (!ok) return false;
       runAllowed = lower(root);
     }
@@ -481,7 +551,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     setStatus(`실행 전에 저장했습니다: ${list.map((tab) => nameOf(tab.path)).join(', ')}`);
     return true;
   }
-  const runner = createRunner({
+  const runner = !P.run ? noRunner(make) : createRunner({
     make, invoke, setStatus, Channel: api.Channel,
     showMenu: (ev, items) => api.showMenu(ev, items),
     look: () => api.look?.() || { termFamily: 'Consolas', termPixels: 13, termTheme: {}, contrast: 1, rain: false },
@@ -490,19 +560,39 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     workspaceRoot: () => workspaceRoot,
     prepare: () => prepareRun(),
     showOutput: () => ide.showPane('output'),
-    async openAt(path, line, character) {
+    /** 그 자리를 연다. tabWidth를 주면 character는 탭을 그 칸으로 센 화면 열이다(javac의 열 번호). */
+    async openAt(path, line, character, { tabWidth = 0 } = {}) {
       if (!root) return false;
       const [stamp] = await invoke('rust_stamps', { root, paths: [path] }).catch(() => [null]);
       if (stamp == null || disposed) return false;
-      await openAt(path, { start: { line, character }, end: { line, character } });
+      const tab = await openAt(path, { start: { line, character: tabWidth ? 0 : character }, end: { line, character: tabWidth ? 0 : character } });
+      if (tabWidth && tab?.view && current === tab && line < tab.view.state.doc.lines) {
+        const text = tab.view.state.doc.line(line + 1).text;
+        let col = 0, index = 0;
+        while (index < text.length && col < character) {
+          col = text[index] === '\t' ? (Math.floor(col / tabWidth) + 1) * tabWidth : col + 1;
+          index += 1;
+        }
+        const from = tab.view.state.doc.line(line + 1).from + index;
+        tab.view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      }
       return true;
     },
+    /** 서버가 준 URI(라이브러리의 jdt:// 등)를 연다. */
+    async openUri(uri, line) {
+      const path = pathOfUri(uri);
+      if (!path || !root || disposed) return false;
+      if (!virtualUri(path) && (await stampOf(path)) == null) return false;
+      await openAt(path, { start: { line, character: 0 }, end: { line, character: 0 } });
+      return true;
+    },
+    spec: P.run?.spec?.(ph, { current: () => (current?.view && !current.virtual ? { path: current.path, text: current.view.state.doc.toString() } : null) }),
     toClaude: (text, ev) => api.toClaude?.(item, text, ev),
     linkOpen: (url) => ide.linkOpen(url),
     // 만드는 동안(프로젝트를 열기 전)에도 불린다: 그때는 아직 알릴 것이 없다.
     changed: (force) => { if (!root || disposed) return; if (panelOpen) paintPanel(); notifySoon(force); },
     finished: (info) => api.finished?.(item, info),
-    clippy: () => tools().then((found) => !!found?.clippy),
+    clippy: () => P.run.clippy?.(api),
   }, saved.run || {});
   runSlot.append(...runner.controls);
   outSlot.append(runner.host);
@@ -511,16 +601,17 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   function renderEmpty(note = '') {
     const zone = emptyZone(make, {
-      title: 'Rust IDE',
-      hint: 'Cargo 프로젝트 폴더를 열거나 새로 만듭니다. 폴더를 여기로 끌어다 놓아도 됩니다.',
+      title: P.label,
+      hint: P.texts.emptyHint,
       pick: { label: '프로젝트 열기…', tip: '프로젝트 폴더 고르기', action: pickProject },
       path: { placeholder: '프로젝트 폴더 경로', action: (path) => openProject(path) },
     });
     const box = zone.node.querySelector('.empty-box');
     box.classList.add('rust-empty-box');
-    box.querySelector('.empty-actions')?.prepend(button('새 프로젝트…', 'cargo new로 새 프로젝트 만들기', () => showNewForm(box)));
+    // 새 프로젝트는 프로필에 있을 때만(없으면 버튼을 두지 않는다).
+    if (P.newProject) box.querySelector('.empty-actions')?.prepend(button(P.newProject.label, P.newProject.tip, () => P.newProject.show(ph, box)));
     if (note) box.append(make('div', 'rust-empty-note', note));
-    box.append(recentSection(), toolsSection());
+    box.append(recentSection(), P.renderTools(ph));
     emptyEl.replaceChildren(zone.node);
     emptyFocus = zone.focus;
   }
@@ -528,7 +619,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   function recentSection() {
     const section = make('div', 'rust-recent');
-    const list = readList(RECENT_KEY);
+    const list = readList(P.keys.recent);
     if (!list.length) return section;
     section.append(make('div', 'rust-sec-head', '최근 프로젝트'));
     for (const path of list) {
@@ -544,135 +635,15 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     return section;
   }
 
-  function toolsSection() {
-    const section = make('div', 'rust-tools');
-    const head = make('div', 'rust-sec-head', '도구');
-    const again = button('다시 확인', '도구를 다시 찾기', () => fill(true), 'rust-small');
-    head.append(again);
-    const rows = make('div', 'rust-tool-rows', '확인하는 중…');
-    const actions = make('div', 'rust-tool-actions');
-    const log = make('pre', 'rust-install-log');
-    log.hidden = true;
-    section.append(head, rows, actions, log);
-    const line = (name, value, ok) => {
-      const row = make('div', `rust-tool${ok ? '' : ' missing'}`);
-      row.append(make('span', 'rust-tool-name', name), make('span', 'rust-tool-value', value));
-      return row;
-    };
-    async function fill(fresh = false) {
-      rows.textContent = '확인하는 중…';
-      actions.replaceChildren();
-      const found = await tools(fresh);
-      if (found.error) { rows.textContent = `도구를 확인하지 못했습니다: ${found.error}`; return; }
-      rows.replaceChildren(
-        line('cargo', found.cargo || '없음', !!found.cargo),
-        line('rust-analyzer', found.analyzer || '없음', !!found.analyzer),
-        line('표준 라이브러리 소스(rust-src)', found.rust_src ? '있음' : '없음', found.rust_src),
-      );
-      if (!found.rustup && !found.cargo) {
-        actions.append(make('span', '', 'Rust가 설치되어 있지 않습니다. rustup으로 설치한 뒤 [다시 확인]을 누르세요.'),
-          button('rustup.rs 열기', 'https://rustup.rs', () => invoke('link_open', { target: 'https://rustup.rs/', cwd: item.cwd || '', openFile: false, line: null, col: null }).catch(() => {})));
-      } else if (!found.analyzer || !found.rust_src) {
-        if (!found.rustup) {
-          actions.append(make('span', '', 'rustup이 없어 설치할 수 없습니다. rust-analyzer를 직접 설치해 주세요.'));
-        } else {
-          const go = button('설치', 'rustup component add rust-analyzer rust-src', async () => {
-            go.disabled = true;
-            go.textContent = '설치하는 중…';
-            log.hidden = false;
-            log.textContent = '';
-            const ok = await install((text) => { log.textContent = `${log.textContent}${text}\n`.slice(-6000); log.scrollTop = log.scrollHeight; })
-              .catch((err) => { log.textContent += `${err}\n`; return false; });
-            log.textContent += ok ? '설치했습니다.\n' : '설치하지 못했습니다.\n';
-            fill(true);
-          });
-          actions.append(go, make('span', 'rust-dim', 'rustup으로 rust-analyzer와 rust-src를 설치합니다.'));
-        }
-      }
-    }
-    fill();
-    return section;
-  }
-
-  /** 새 프로젝트 만들기(cargo new) 칸. 빈 화면의 상자를 이것으로 바꾼다. */
-  function showNewForm(box) {
-    const form = make('div', 'rust-form');
-    const field = (label, input, extra) => {
-      const row = make('label', 'rust-field');
-      row.append(make('span', '', label), input);
-      if (extra) row.append(extra);
-      return row;
-    };
-    const $name = make('input');
-    Object.assign($name, { placeholder: 'hello', spellcheck: false, autocomplete: 'off' });
-    const $parent = make('input');
-    Object.assign($parent, { value: item.cwd || '', spellcheck: false, autocomplete: 'off' });
-    const browse = button('찾아보기…', '둘 폴더 고르기', async () => {
-      const picked = await invoke('pick_folder', { start: $parent.value || item.cwd || '', title: '새 프로젝트를 둘 폴더' }).catch(() => null);
-      if (picked) { $parent.value = picked; preview(); }
-    });
-    const kinds = make('div', 'rust-field rust-kinds');
-    const radio = (value, label, checked) => {
-      const wrap = make('label');
-      const input = make('input');
-      Object.assign(input, { type: 'radio', name: `rust-kind-${item.key}`, value, checked });
-      wrap.append(input, ` ${label}`);
-      return wrap;
-    };
-    kinds.append(make('span', '', '종류'), radio('bin', '실행 파일', true), radio('lib', '라이브러리', false));
-    const git = make('label', 'rust-field');
-    const $git = make('input');
-    Object.assign($git, { type: 'checkbox', checked: true });
-    git.append(make('span', '', ''), $git, ' git 저장소 만들기');
-    const where = make('div', 'rust-form-where');
-    const message = make('div', 'rust-form-msg');
-    const create = button('만들기', 'cargo new', () => submit());
-    const cancel = button('취소', '', () => renderEmpty());
-    const actions = make('div', 'empty-actions');
-    actions.append(create, cancel);
-    form.append(make('div', 'empty-title', '새 프로젝트'), field('이름', $name), field('둘 곳', $parent, browse), kinds, git, where, actions, message);
-    const preview = () => {
-      const name = $name.value.trim();
-      where.textContent = name && $parent.value.trim() ? `만들 폴더: ${join(cleanPath($parent.value), name)}` : '';
-    };
-    $name.oninput = preview;
-    $parent.oninput = preview;
-    const onEnter = (ev) => { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); submit(); } };
-    $name.addEventListener('keydown', onEnter);
-    $parent.addEventListener('keydown', onEnter);
-    async function submit() {
-      const name = $name.value.trim();
-      const parent = norm(cleanPath($parent.value));
-      if (!name) { message.textContent = '이름을 적어 주세요.'; $name.focus(); return; }
-      if (!absolute(parent)) { message.textContent = '둘 곳은 전체 경로로 적어 주세요.'; $parent.focus(); return; }
-      const kind = form.querySelector(`input[name="rust-kind-${item.key}"]:checked`)?.value || 'bin';
-      create.disabled = true;
-      create.textContent = '만드는 중…';
-      message.textContent = '';
-      try {
-        const path = await invoke('rust_new_project', { parent, name, kind, vcs: $git.checked });
-        // 여기서 만든 프로젝트는 빌드 스크립트·매크로가 없으니 묻지 않고 신뢰한다. 다만 위쪽 폴더의 Cargo 설정(작업 공간,
-        // .cargo\config, rust-toolchain)이 함께 적용되므로, 그런 폴더가 있고 아직 신뢰하지 않았으면 묻는다(openProject).
-        await openProject(path, { created: true });
-      } catch (err) {
-        message.textContent = String(err);
-        create.disabled = false;
-        create.textContent = '만들기';
-      }
-    }
-    box.replaceChildren(form);
-    $name.focus();
-  }
-
   async function pickProject() {
-    const picked = await invoke('pick_folder', { start: item.cwd || '', title: 'Rust 프로젝트 폴더(Cargo.toml이 있는 폴더)' }).catch(() => null);
+    const picked = await invoke('pick_folder', { start: item.cwd || '', title: P.texts.pickTitle }).catch(() => null);
     if (picked) await openProject(picked);
   }
 
   // ───────── 프로젝트 열기 ─────────
 
   /**
-   * 프로젝트를 연다. Cargo.toml이 없는 폴더면 위쪽의 프로젝트를 열지 묻는다. 같은 폴더를 연 다른 Rust IDE 항목이 있으면
+   * 프로젝트를 연다. 프로젝트 파일(Cargo.toml·pom.xml)이 없는 폴더면 위쪽의 프로젝트를 열지 묻는다. 같은 폴더를 연 다른 프로젝트 항목이 있으면
    * 그 항목을 보여 주고 이 항목은 닫는다(main.js). 되살릴 때(restoring)는 묻지 않는다.
    */
   async function openProject(given, { restoring = false, created = false } = {}) {
@@ -683,23 +654,23 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     }
     let info;
     try {
-      info = await invoke('rust_project_info', { root: path });
+      info = await P.projectInfo(invoke, path);
     } catch (err) {
       if (restoring) { lostRoot = path; renderEmpty(`프로젝트 폴더를 찾을 수 없습니다: ${path}`); } else renderEmpty(String(err));
       return false;
     }
     if (disposed) return false;
     if (!info.manifest) {
-      if (!restoring && info.parent_package && confirm(`이 폴더에는 Cargo.toml이 없습니다.\n위쪽 폴더의 프로젝트를 열까요?\n\n${info.parent_package}`)) {
-        return openProject(info.parent_package);
+      if (!restoring && info.parent && confirm(P.texts.noManifestAsk(info.parent))) {
+        return openProject(info.parent);
       }
       if (restoring) lostRoot = path;
-      renderEmpty(`Cargo.toml이 없는 폴더입니다: ${path}`);
+      renderEmpty(P.texts.noManifest(path));
       return false;
     }
-    const memberOf = typeof info.workspace_root === 'string' && info.workspace_root ? norm(info.workspace_root) : '';
-    // Cargo 작업 공간의 한 패키지(멤버) 폴더다: 작업 공간 전체를 열지 이 폴더만 열지 묻는다(이 폴더만 열면 다른 패키지의 파일을
-    // 열 수 없다: 정의로 가기·[문제]의 줄·출력의 위치). 되살릴 때는 묻지 않는다(전에 고른 대로).
+    const memberOf = info.whole ? norm(info.whole) : '';
+    // Cargo 작업 공간의 한 패키지(멤버)·Maven 여러 모듈 프로젝트의 한 모듈 폴더다: 전체를 열지 이 폴더만 열지 묻는다(이 폴더만 열면
+    // 다른 패키지·모듈의 파일을 열 수 없다: 정의로 가기·[문제]의 줄·출력의 위치). 되살릴 때는 묻지 않는다(전에 고른 대로).
     if (memberOf && !restoring) {
       const choice = await askWorkspace(path, memberOf);
       if (disposed || choice == null) { if (!disposed) renderEmpty(); return false; }
@@ -708,15 +679,17 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     if (!restoring && api.openElsewhere?.(path, item)) return false;
     root = path;
     lostRoot = '';
-    project = info.package || nameOf(path);
+    project = info.name || nameOf(path);
     workspaceRoot = memberOf;
-    // 위쪽 폴더의 Cargo 설정(작업 공간·.cargo\config·rust-toolchain) 가운데 아직 신뢰하지 않은 것: 이 프로젝트의 분석·실행에 함께 적용된다.
-    upperUntrusted = (Array.isArray(info.upper) ? info.upper : []).filter((dir) => typeof dir === 'string' && !isTrusted(dir)).map(norm);
+    ph.data.info = info.raw;
+    runner.relabel?.();
+    // 위쪽 폴더의 설정(Cargo 작업 공간·.cargo\config·rust-toolchain, Maven 부모 pom·.mvn) 가운데 아직 신뢰하지 않은 것: 이 프로젝트의 분석·실행에 함께 적용된다.
+    upperUntrusted = info.upper.filter((dir) => typeof dir === 'string' && !isTrusted(dir)).map(norm);
     remember(root);
-    // 여기서 만든 새 프로젝트는 묻지 않고 신뢰한다. 단 위쪽에 신뢰하지 않은 Cargo 설정이 있으면(받아 온 작업 공간 안에 만든 것 등) 묻는다.
+    // 여기서 만든 새 프로젝트는 묻지 않고 신뢰한다. 단 위쪽에 신뢰하지 않은 설정이 있으면(받아 온 작업 공간 안에 만든 것 등) 묻는다.
     if (created && !upperUntrusted.length) trust(root);
-    if (info.error) setStatus(`Cargo.toml을 읽지 못했습니다: ${info.error}`);
-    else if (memberOf && !restoring) setStatus(`${project}: Cargo 작업 공간(${memberOf})의 이 패키지만 열었습니다. 분석은 작업 공간 전체를 보지만, 다른 패키지의 파일은 열 수 없습니다.`);
+    if (info.error) setStatus(P.texts.readError(info.error));
+    else if (memberOf && !restoring) setStatus(P.texts.memberOnly(project, memberOf));
     emptyEl.replaceChildren();
     rootEl.classList.add('open');
     $title.textContent = project;
@@ -730,11 +703,9 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     showEditor(null);
     await relist(true);
     if (!restoring) {
-      // 처음 여는 프로젝트는 src/main.rs(없으면 src/lib.rs, Cargo.toml)를 연다.
-      const candidates = ['src\\main.rs', 'src\\lib.rs', 'Cargo.toml'].map((rel) => join(root, rel));
-      const stamps = await invoke('rust_stamps', { root, paths: candidates }).catch(() => []);
-      const first = candidates.find((_, index) => stamps[index] != null);
-      if (first) {
+      // 처음 여는 프로젝트는 프로필이 정한 첫 파일(Rust: src/main.rs, 없으면 src/lib.rs, Cargo.toml)을 연다.
+      const first = await P.firstFile(ph);
+      if (first && !disposed && root) {
         expanded.add(lower(dirOf(first)));
         await relist(true);
         await openFile(first, { focus: true });
@@ -747,7 +718,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   /** 묻는 중인 고르기(작업 공간 전체/이 폴더만)의 답을 받을 곳. 항목을 닫으면 null로 끝낸다. */
   let choosing = null;
-  /** Cargo 작업 공간의 멤버 폴더를 열 때: 'workspace'(작업 공간 전체) | 'member'(이 폴더만) | null(취소). */
+  /** 작업 공간·여러 모듈 프로젝트의 멤버 폴더를 열 때: 'workspace'(전체) | 'member'(이 폴더만) | null(취소). */
   function askWorkspace(path, workspace) {
     choosing?.(null);
     return new Promise((resolve) => {
@@ -755,13 +726,13 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       choosing = done;
       const zone = make('div', 'empty-zone');
       const box = make('div', 'empty-box rust-empty-box');
-      const all = button('작업 공간 전체 열기 (권장)', workspace, () => done('workspace'));
-      const only = button('이 폴더만 열기', path, () => done('member'));
+      const all = button(P.texts.whole.all, workspace, () => done('workspace'));
+      const only = button(P.texts.whole.only, path, () => done('member'));
       const actions = make('div', 'empty-actions');
       actions.append(all, only, button('취소', '', () => done(null)));
-      box.append(make('div', 'empty-title', 'Cargo 작업 공간의 패키지입니다'),
-        make('div', 'empty-hint', `이 폴더는 Cargo 작업 공간에 든 패키지입니다. 작업 공간 전체를 열면 다른 패키지의 파일도 열 수 있습니다(정의로 가기, [문제]의 줄, 출력의 위치).`),
-        make('div', 'rust-form-where', `작업 공간: ${workspace}`), make('div', 'rust-form-where', `이 폴더: ${path}`), actions);
+      box.append(make('div', 'empty-title', P.texts.whole.title),
+        make('div', 'empty-hint', P.texts.whole.hint),
+        make('div', 'rust-form-where', `${P.texts.whole.label}: ${workspace}`), make('div', 'rust-form-where', `이 폴더: ${path}`), actions);
       zone.append(box);
       emptyEl.replaceChildren(zone);
       emptyFocus = () => all.focus();
@@ -771,7 +742,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   // ───────── 신뢰 ─────────
 
-  /** 위쪽 폴더의 Cargo 설정 가운데 아직 신뢰하지 않은 것(프로젝트를 열 때 정한다). */
+  /** 위쪽 폴더의 설정(Cargo·Maven) 가운데 아직 신뢰하지 않은 것(프로젝트를 열 때 정한다). */
   let upperUntrusted = [];
 
   /** 띠의 버튼을 누른 뒤(버튼이 사라지면 초점이 BODY로 가 Ctrl+S·F5가 먹지 않는다): 초점을 지금 편집기(없으면 나무)로 돌려준다. */
@@ -784,13 +755,8 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     const need = !!root && analysis === 'on' && !isTrusted(root);
     trustBar.hidden = !need;
     if (!need) return;
-    // 위쪽에 Cargo 작업 공간이 있으면(이 폴더가 그 패키지) 분석은 작업 공간 전체를 불러, 다른 패키지의 것도 실행된다.
-    const members = workspaceRoot ? ` Cargo 작업 공간(${workspaceRoot})에 든 다른 패키지의 빌드 스크립트·매크로도 함께 실행됩니다.` : '';
-    const upper = upperUntrusted.length
-      ? ` 위쪽 폴더의 Cargo 설정(작업 공간·.cargo\\config·rust-toolchain)도 함께 적용됩니다: ${upperUntrusted.join(', ')}`
-      : '';
     trustBar.replaceChildren(
-      make('span', 'rust-trust-text', `이 프로젝트는 아직 신뢰하지 않았습니다. 분석을 켜면 이 프로젝트의 빌드 스크립트(build.rs)와 매크로가 이 컴퓨터에서 실행됩니다.${members}${upper}`),
+      make('span', 'rust-trust-text', P.texts.trust({ whole: workspaceRoot, upper: upperUntrusted })),
       button('신뢰하고 분석 켜기', '이 폴더를 기억해 다음부터 묻지 않습니다', () => {
         trust(root);
         analysis = 'on';
@@ -838,31 +804,39 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   async function startServer() {
     clearTimeout(restartTimer);
+    clearTimeout(readyTimer);
+    const token = ++startToken;
     server = 'starting';
     serverNote = '';
-    serverStatus = null;
+    P.lsp.reset?.(ph);
     paintChip();
     notifySoon();
+    // 프로필의 띄울 설정(Rust: 설정만, Java: JDK·jdtls를 확인해 java_lsp_start로 띄우는 법과 initialize 내용). 못 띄우면 오류.
+    let opts;
+    try {
+      opts = P.lsp.options(ph);
+      if (opts && typeof opts.then === 'function') opts = await opts;
+    } catch (err) {
+      if (token !== startToken || disposed) return;
+      failedStart(String(err?.message || err));
+      return;
+    }
+    if (token !== startToken || disposed) return;
     const client = createLsp({
-      invoke, Channel: api.Channel, root, settings: SETTINGS,
+      invoke, Channel: api.Channel, root, ...opts,
       onExit: (exit) => serverExited(client, exit),
-      onLog: (text) => console.warn('[rust-analyzer]', text),
+      onLog: (text) => console.warn(`[${P.serverName}]`, text),
     });
     lsp = client;
     // 분석 기능(완성·호버·정의로 가기 …)의 클라이언트 기능 선언과 서버 요청 답을 더한다(시작 전에).
     for (const feature of features) client.use(feature);
     client.on('textDocument/publishDiagnostics', gotDiagnostics);
     client.on('$/progress', progressSoon);
-    client.on('experimental/serverStatus', (params) => {
-      const was = serverStatus?.quiescent;
-      serverStatus = params && typeof params === 'object' ? params : null;
-      // 인덱싱·검사가 끝나 조용해졌다: 그동안 빈 답을 받았을 수 있는 인레이 힌트·▶를 지금 탭에 대해 다시 묻는다.
-      if (serverStatus?.quiescent === true && was !== true) hints.settled();
-      progressSoon();
-    });
+    // 서버별 알림(Rust: experimental/serverStatus, Java: language/status·progressReport, 폴더 감시).
+    P.lsp.setup(client, ph);
     client.on('window/showMessage', (params) => {
       // 오류(1)만 알린다. 서버가 준 글이므로 상태 줄에 글자로만 넣는다.
-      if (params?.type === 1) setStatus(`rust-analyzer: ${firstLine(params.message)}`);
+      if (params?.type === 1) setStatus(`${P.serverName}: ${firstLine(params.message)}`);
     });
     try {
       await client.start();
@@ -870,24 +844,48 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       if (lsp !== client) return;
       lsp = null;
       client.stop().catch(() => {});
-      server = 'error';
-      serverNote = String(err?.message || err);
-      paintChip();
-      notifySoon();
+      // 프로필이 고쳐 다시 띄울 수 있는 것(Java: 기억한 lombok jar가 없어짐)이면 한 번 다시 띄운다.
+      if (!disposed && P.lsp.startFailed?.(ph, err)) { server = 'idle'; setTimeout(maybeStart, 0); return; }
+      failedStart(String(err?.message || err));
       return;
     }
     if (lsp !== client || disposed) { client.stop().catch(() => {}); return; }
+    if (P.lsp.readyOnStart || readyEarly === client) markReady(client);
+    // 준비됨 알림(ServiceReady)이 끝내 오지 않으면 3분 뒤 준비된 것으로 본다(그때까지 분석 기능을 묻지 않는다).
+    else readyTimer = setTimeout(() => markReady(client), 3 * 60 * 1000);
+  }
+
+  let readyTimer = 0;
+  /** initialize 답보다 먼저 온 준비됨 알림의 서버(Java). */
+  let readyEarly = null;
+  /** 서버가 준비됐다: 연 탭을 서버에 열고 분석 기능을 깨운다. */
+  function markReady(client) {
+    if (lsp !== client || disposed || server === 'ready') return;
+    if (client.state !== 'ready') { readyEarly = client; return; }
+    clearTimeout(readyTimer);
+    readyEarly = null;
     server = 'ready';
     for (const tab of tabs) syncOpen(tab);
     if (current) hints.wake(current);
     paintChip();
     renderPane();
     notifySoon();
+    P.lsp.afterReady?.(ph);
+  }
+
+  /** 띄우지 못했다(도구 없음 등): 도구 줄에 까닭과 버튼([설치]·[다시 시도])을 보인다. */
+  function failedStart(note) {
+    server = 'error';
+    serverNote = note;
+    paintChip();
+    notifySoon();
   }
 
   function serverExited(client, exit) {
     if (lsp !== client) return;
     lsp = null;
+    clearTimeout(readyTimer);
+    P.lsp.reset?.(ph);
     clearDiagnostics();
     hints.serverGone();
     if (disposed) return;
@@ -916,10 +914,12 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   /** 서버를 내린다. next: 내린 뒤의 상태('idle', 'resting'). */
   async function stopServer(next = 'idle') {
     clearTimeout(restartTimer);
+    clearTimeout(readyTimer);
+    startToken++;
     const client = lsp;
     lsp = null;
     server = next;
-    serverStatus = null;
+    P.lsp.reset?.(ph);
     clearDiagnostics();
     hints.serverGone();
     paintChip();
@@ -950,43 +950,26 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   }
 
   /** 서버가 바쁜 일(진행 중인 일 또는 아직 조용해지지 않음). */
-  const busy = () => server === 'starting' || (server === 'ready' && (!!lsp?.progress().length || serverStatus?.quiescent === false));
+  const busy = () => server === 'starting' || (server === 'ready' && (!!lsp?.progress().length || P.lsp.busy(ph)));
 
   function paintChip() {
     if (!root) return;
     let text = '분석 대기', tip = '', tone = '', action = null;
-    const tasks = lsp?.progress() || [];
     if (analysis === 'off') {
       text = '분석 꺼짐(편집만)';
       action = ['분석 켜기', turnOn];
     } else if (!isTrusted(root)) {
       text = '분석 꺼짐: 신뢰 확인 필요';
     } else if (server === 'starting') {
-      text = '분석 서버 시작 중…';
+      ({ text, tip = '' } = P.lsp.chipStarting?.(ph) || { text: '분석 서버 시작 중…' });
       tone = 'busy';
     } else if (server === 'ready') {
-      tip = lsp?.process ? `${lsp.process.version}\n${lsp.process.path}` : '';
-      if (tasks.length) {
-        const task = tasks[0];
-        text = `${progressTitle(task.title)}${Number.isFinite(task.percentage) ? ` ${Math.round(task.percentage)}%` : ' 중…'}`;
-        tip = [task.title, task.message].filter(Boolean).join(' — ');
-        tone = 'busy';
-      } else if (serverStatus?.quiescent === false) {
-        text = '분석 중…';
-        tone = 'busy';
-      } else if (serverStatus?.health === 'error' || serverStatus?.health === 'warning') {
-        text = serverStatus.health === 'error' ? '분석 문제' : '분석 경고';
-        tip = firstLine(serverStatus.message) || tip;
-        tone = serverStatus.health === 'error' ? 'fail' : 'warn';
-      } else {
-        text = '분석 준비됨';
-        tone = 'ok';
-      }
+      ({ text, tip, tone } = P.lsp.chipReady(ph, lsp));
     } else if (server === 'error') {
       text = '분석 서버를 띄우지 못했습니다';
       tip = serverNote;
       tone = 'fail';
-      action = /설치되어 있지 않습니다/.test(serverNote) ? ['설치', installAnalyzer] : ['다시 시도', restartServer];
+      action = P.lsp.errorAction?.(serverNote, ph) || ['다시 시도', restartServer];
     } else if (server === 'failed') {
       text = '분석 서버가 거듭 멈췄습니다';
       tip = serverNote;
@@ -1010,9 +993,9 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   async function installAnalyzer() {
     $chipAct.disabled = true;
     $chip.textContent = '설치하는 중…';
-    const ok = await install((line) => setStatus(`설치: ${firstLine(line)}`)).catch((err) => { setStatus(`설치하지 못했습니다: ${err}`); return false; });
+    const ok = await P.install(ph, (line) => setStatus(`설치: ${firstLine(line)}`)).catch((err) => { setStatus(`설치하지 못했습니다: ${err}`); return false; });
     $chipAct.disabled = false;
-    if (ok) { setStatus('rust-analyzer와 rust-src를 설치했습니다.'); restartServer(); } else paintChip();
+    if (ok) { setStatus(P.texts.installed); restartServer(); } else paintChip();
   }
 
   // ───────── 진단 ─────────
@@ -1187,11 +1170,12 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     try { entries = await invoke('code_list', { dir }); } catch { entries = []; }
     // 저장하는 동안 잠깐 생기는 이 앱의 임시 파일(…cypher-tmp)은 나무에 보이지 않는다.
     if (Array.isArray(entries)) entries = entries.filter((entry) => !/\.cypher-tmp$/i.test(String(entry?.name ?? '')));
-    // 흐리게 보일 폴더: 코드 보기의 규칙(bin·build·out …)은 Rust에서 맞지 않는다(src\bin은 소스다).
-    // 숨은 폴더(.git 등)와 뿌리의 target(빌드 산출물)만 흐리게 한다.
+    // 흐리게 보일 폴더는 프로필이 정한다(코드 보기의 규칙 bin·build·out …은 맞지 않는다: Rust의 src\bin은 소스다).
+    // Rust: 숨은 폴더와 뿌리의 target, Java: 숨은 폴더와 pom.xml 옆의 target.
     const atRoot = lower(dir) === lower(root);
     if (Array.isArray(entries)) {
-      entries = entries.map((entry) => ({ ...entry, dim: !!entry.dir && (String(entry.name).startsWith('.') || (atRoot && String(entry.name).toLowerCase() === 'target')) }));
+      const siblings = entries;
+      entries = entries.map((entry) => ({ ...entry, dim: P.dimEntry(entry, { atRoot, siblings }) }));
     }
     const key = lower(dir);
     const before = listed.get(key);
@@ -1318,7 +1302,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       const row = selected ? treeEl.querySelector('.code-row.focus') : null;
       dir = row ? (row.dataset.dir ? row.dataset.path : dirOf(row.dataset.path)) : root;
     }
-    const name = await api.ask(folder ? '새 폴더 이름' : '새 파일 이름', folder ? '예: tests' : '예: utils.rs (a/b.rs처럼 사이 폴더도 됩니다)');
+    const name = await api.ask(folder ? '새 폴더 이름' : '새 파일 이름', folder ? P.texts.newFolderHint : P.texts.newFileHint);
     if (!name) return;
     const parts = name.split(/[\\/]+/).filter(Boolean);
     if (!parts.length || parts.some((part) => part === '.' || part === '..')) { setStatus('쓸 수 없는 이름입니다.'); return; }
@@ -1329,6 +1313,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       setStatus(`만들지 못했습니다: ${err}`);
       return;
     }
+    P.lsp.touched?.(ph, [{ path, type: 1 }]);
     for (let up = dirOf(path); up && within(root, up) && lower(up) !== lower(root); up = dirOf(up)) expanded.add(lower(up));
     if (folder) expanded.add(lower(path));
     selected = lower(path);
@@ -1356,6 +1341,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       setStatus(String(err));
       return;
     }
+    P.lsp.touched?.(ph, [{ path, type: 3 }, { path: to, type: 1 }]);
     retarget(path, to);
     selected = lower(to);
     await relist(true);
@@ -1417,6 +1403,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
         return;
       }
     }
+    P.lsp.touched?.(ph, [{ path, type: 3 }]);
     await closeInside(path);
     setStatus(result?.link ? `링크를 지웠습니다(가리키던 곳은 그대로입니다): ${nameOf(path)}`
       : result?.trashed ? `휴지통으로 보냈습니다: ${nameOf(path)}` : `아주 지웠습니다: ${nameOf(path)}`);
@@ -1435,8 +1422,10 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   function makeTab(path, extra = {}) {
     const plain = norm(path);
+    // 라이브러리 문서(Java의 jdt:)는 서버의 URI를 그대로 쓴다(디스크의 파일이 아니다: 읽기 전용, 디스크를 보지 않는다).
+    const virtual = virtualUri(plain);
     return {
-      path: plain, key: lower(plain), uri: pathToUri(plain),
+      path: plain, key: lower(plain), uri: virtual || pathToUri(plain), virtual: !!virtual, decompiled: false,
       view: null, box: null, loading: null, loaded: false, error: '',
       encoding: 'UTF-8', eol: 'CRLF', stamp: null, savedDoc: null, dirty: false,
       readonly: false, lossy: false, large: false, deleted: false,
@@ -1507,8 +1496,15 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     tab.loading ??= (async () => {
       let file, missing = false;
       try {
-        file = await invoke('rust_file_read', { root, path: tab.path });
+        if (tab.virtual) {
+          const { text } = await readText(tab.path);
+          file = { text, encoding: 'UTF-8', eol: 'LF', stamp: null, lossy: false, readonly: true };
+          tab.decompiled = !!P.lsp.decompiled?.(text);
+        } else {
+          file = await invoke('rust_file_read', { root, path: tab.path });
+        }
       } catch (err) {
+        if (tab.virtual) { tab.error = String(err?.message || err); tab.loaded = true; return; }
         // 초안(저장하지 않은 글)이 있는데 파일이 없어졌으면(밖에서 지움·옮김) 초안을 버리지 않는다: 초안으로 편집기를 만들고
         // '지워짐'으로 보인다([저장해서 다시 만들기]·[탭 닫기]). 파일은 있는데 읽지 못한 것이면 초안을 그대로 쥔 채 까닭만 보인다.
         const [stamp] = typeof tab.draft?.text === 'string' ? await invoke('rust_stamps', { root, paths: [tab.path] }).catch(() => [undefined]) : [undefined];
@@ -1595,13 +1591,14 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   }
 
   /**
-   * 분석 서버에 이 탭을 연다(Rust 파일이고, 너무 크지 않고, 프로젝트 안이거나 라이브러리 소스일 때).
-   * 라이브러리 소스(읽기 전용 탭)도 열어야 그 안에서 호버·정의로 가기가 된다.
+   * 분석 서버에 이 탭을 연다(서버의 언어 파일(Rust: .rs, Java: .java)이고, 너무 크지 않고, 프로젝트 안이거나 라이브러리 소스일 때).
+   * 라이브러리 소스(읽기 전용 탭)도 열어야 그 안에서 호버·정의로 가기가 된다. 서버가 준비되기 전에는 열지 않는다(준비되면 모두 연다).
    */
   function syncOpen(tab) {
-    if (!lsp || lsp.state !== 'ready' || !tab.view || tab.large || langOf(tab.path) !== 'rust') return;
+    const language = P.lspLanguage(tab.path, langOf);
+    if (!lsp || lsp.state !== 'ready' || server !== 'ready' || !tab.view || tab.large || !language) return;
     if (!within(root, tab.path) && !tab.readonly) return;
-    lsp.didOpen(tab.uri, 'rust', tab.view.state.doc.toString());
+    lsp.didOpen(tab.uri, language, tab.view.state.doc.toString());
   }
 
   /** 탭을 보인다(없으면 안내 글). 다른 탭의 편집기는 숨긴다(지우지 않으므로 되돌리기 기록과 조합 중인 글이 남는다). */
@@ -1641,7 +1638,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       const el = make('div', `code-tab rust-tab${tab === current ? ' on' : ''}${tab.dirty ? ' dirty' : ''}${tab.deleted ? ' gone' : ''}${tab.readonly ? ' readonly' : ''}${tab.preview ? ' preview' : ''}`);
       const name = nameOf(tab.path);
       const twin = names.get(name.toLowerCase()) > 1;
-      el.append(fileIcon(tab.path), make('span', '', twin ? `${nameOf(dirOf(tab.path))}/${name}` : name));
+      el.append(fileIcon(tab.path), make('span', '', `${twin ? `${nameOf(dirOf(tab.path))}/${name}` : name}${tab.decompiled ? ' (디컴파일)' : ''}`));
       const close = make('span', 'close', tab.dirty ? '●' : '×');
       close.title = tab.dirty ? '저장하지 않은 변경 · 닫기' : '닫기';
       close.onclick = (ev) => { ev.stopPropagation(); closeTab(tab); };
@@ -1658,7 +1655,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
           { label: '닫기', action: () => closeTab(tab) },
           { label: '다른 탭 모두 닫기', action: () => closeTabs(tabs.filter((other) => other !== tab)) },
           { label: '모두 닫기', action: () => closeTabs([...tabs]) },
-          { label: '탐색기에서 보기', action: () => reveal(tab.path) },
+          ...(tab.virtual ? [] : [{ label: '탐색기에서 보기', action: () => reveal(tab.path) }]),
         ]);
       };
       return el;
@@ -1812,7 +1809,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
 
   /** 연 파일들의 디스크 표를 보고, 바뀐 것은 다시 읽거나(고치지 않은 탭) 띠로 알린다(고친 탭). only: 그 파일만. */
   async function checkDisk(only = '') {
-    const list = tabs.filter((tab) => tab.view && (!only || tab.key === lower(only)));
+    const list = tabs.filter((tab) => tab.view && !tab.virtual && (!only || tab.key === lower(only)));
     if (!root || !list.length) return;
     // 표를 묻는 사이 저장이 시작되거나 끝난 탭은 그 답을 버린다(저장 전의 낡은 표로 가짜 충돌을 내지 않게).
     const seqs = list.map((tab) => tab.saveSeq || 0);
@@ -1915,7 +1912,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       } else if (tab.lossy) {
         parts.push(make('span', '', '읽지 못한 글자가 있어 읽기 전용으로 열었습니다.'));
       } else if (tab.readonly) {
-        parts.push(make('span', '', '라이브러리 소스입니다(읽기 전용).'));
+        parts.push(make('span', '', P.texts.libraryBanner(tab)));
       } else if (tab.large) {
         parts.push(make('span', '', '큰 파일이라 문법 강조와 분석 없이 열었습니다.'));
       }
@@ -2089,8 +2086,10 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
   const onVisibility = () => { if (!document.hidden && shown && current) hints.wake(current); };
   document.addEventListener('visibilitychange', onVisibility);
 
-  let fileTimer = 0, flycheckWanted = false;
+  let fileTimer = 0;
   const changedDirs = new Set();
+  /** 밖에서 바뀐 파일 가운데 연 탭이 아닌 것(1초 모아 서버에 알린다). */
+  const changedFiles = new Set();
 
   // ───────── 상태 저장 ─────────
 
@@ -2129,7 +2128,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       tabs.push(makeTab(entry.path, { sel: entry.sel, top: entry.top, draft: drafts.get(lower(entry.path))?.draft, preview: entry.preview === true && !tabs.some((tab) => tab.preview) }));
     }
     for (const [key, { path: draftPath, draft }] of drafts) if (!tabs.some((tab) => tab.key === key)) tabs.push(makeTab(draftPath, { draft }));
-    // fresh: 다른 항목(코드 보기의 [Rust IDE로 열기])이 폴더를 정해 새로 만든 것 — 처음 여는 것처럼 연다(첫 파일 열기).
+    // fresh: 다른 항목(코드 보기의 [Rust 프로젝트로 열기])이 폴더를 정해 새로 만든 것 — 처음 여는 것처럼 연다(첫 파일 열기).
     restoringRoot = norm(path);
     const opened = await openProject(path, { restoring: saved.fresh !== true }).finally(() => { restoringRoot = ''; });
     if (!opened) { tabs.length = 0; return; }
@@ -2161,7 +2160,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       const unsaved = tabs.filter((tab) => tab.dirty).length;
       if (unsaved) parts.push(`저장 안 함 ${unsaved}`);
       if (server === 'starting') parts.push('분석 서버 시작 중');
-      else if (busy()) parts.push(lsp?.progress()[0] ? `${progressTitle(lsp.progress()[0].title)} 중` : '분석 중');
+      else if (busy()) parts.push(P.lsp.busyText(ph, lsp));
       else if (!parts.length) {
         if (analysis === 'off') parts.push('분석 꺼짐');
         else if (!isTrusted(root)) parts.push('신뢰 확인 필요');
@@ -2189,8 +2188,9 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
         side: sideWidth,
         panel: { open: panelOpen, height: panelHeight },
         expanded: [...expanded].slice(0, 300),
-        tabs: tabs.map((tab) => ({ path: tab.path, sel: tab.sel ?? undefined, top: tab.top ?? undefined, preview: tab.preview || undefined })),
-        active: current?.path,
+        // 라이브러리 문서(jdt:)의 탭은 남기지 않는다(서버가 다시 떠야 읽을 수 있다).
+        tabs: tabs.filter((tab) => !tab.virtual).map((tab) => ({ path: tab.path, sel: tab.sel ?? undefined, top: tab.top ?? undefined, preview: tab.preview || undefined })),
+        active: current && !current.virtual ? current.path : undefined,
         drafts: draftsOf(),
         pane: paneOn,
         // 무엇을 돌렸는지만 남긴다(다시 켠 뒤 스스로 실행하지 않는다).
@@ -2226,16 +2226,17 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       stopTick();
       clearTimeout(restTimer);
       clearTimeout(restartTimer);
+      clearTimeout(readyTimer);
       clearTimeout(notifyTimer);
       clearTimeout(progressTimer);
       clearTimeout(recountTimer);
       clearTimeout(fileTimer);
       unwatchFont();
       choosing?.(null); // 작업 공간을 고르던 중이면 그만둔다
-      // 고르기 창(파일·심벌 찾기 등)은 한 번에 하나뿐이다: 이 항목에 떠 있을 때만 닫는다(다른 Rust IDE 항목의 것을 닫지 않게).
+      // 고르기 창(파일·심벌 찾기 등)은 한 번에 하나뿐이다: 이 항목에 떠 있을 때만 닫는다(다른 프로젝트 항목의 것을 닫지 않게).
       if (main.querySelector('.rust-pick')) closePick();
       edit.dispose();
-      runner.dispose(); // 실행 중인 cargo와 그것이 띄운 것을 끝낸다
+      runner.dispose(); // 실행 중인 것(cargo 등)과 그것이 띄운 것을 끝낸다
 
       const client = lsp;
       lsp = null;
@@ -2262,15 +2263,16 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
       checkDisk(path);
       changedDirs.add(lower(dirOf(path)));
       const opened = tabs.some((tab) => tab.key === lower(path));
-      if (!opened && /\.rs$|(^|\\)Cargo\.toml$/i.test(path)) flycheckWanted = true;
+      if (!opened && changedFiles.size < 2000) changedFiles.add(norm(path));
       clearTimeout(fileTimer);
       fileTimer = setTimeout(() => {
         const touched = [...changedDirs].some((dir) => listed.has(dir));
         changedDirs.clear();
         if (touched) relist();
-        // 연 탭이 아닌 Rust 파일이 바뀌었다: 검사를 다시 돌린다(rust-analyzer의 확장 알림. 연 탭은 다시 읽을 때 저장 알림을 보낸다).
-        if (flycheckWanted && lsp?.state === 'ready') lsp.notify('rust-analyzer/runFlycheck', { textDocument: null });
-        flycheckWanted = false;
+        // 연 탭이 아닌 파일이 바뀌었다: 서버에 알린다(Rust: 검사를 다시 돌린다, Java: 폴더 감시가 없을 때 바뀐 파일을 알린다).
+        const files = [...changedFiles];
+        changedFiles.clear();
+        if (files.length) P.lsp.externalChange?.(ph, files);
       }, 1000);
     },
     freeze() { if (heldScroll == null && shown && current?.view && !current.box.hidden) heldScroll = current.view.scrollSnapshot(); },
@@ -2292,7 +2294,7 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     wantsFile: () => !root,
     async takeFile(path) {
       const plain = norm(path);
-      const ok = await invoke('rust_project_info', { root: plain }).then(() => true, () => false);
+      const ok = await P.projectInfo(invoke, plain).then(() => true, () => false);
       return openProject(ok ? plain : dirOf(plain));
     },
     /** 시험·문제 확인용. */
@@ -2300,7 +2302,8 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     restNow: () => rest(),
     debug: () => ({
       root, server, analysis, autosave, shown, counts, options: { ...options },
-      tabs: tabs.map((tab) => ({ path: tab.path, dirty: tab.dirty, deleted: tab.deleted, conflict: tab.conflict, loaded: tab.loaded, readonly: tab.readonly, open: !!lsp?.isOpen(tab.uri), version: lsp?.version(tab.uri) ?? null })),
+      tabs: tabs.map((tab) => ({ path: tab.path, dirty: tab.dirty, deleted: tab.deleted, conflict: tab.conflict, loaded: tab.loaded, readonly: tab.readonly, virtual: tab.virtual, decompiled: tab.decompiled, error: tab.error || undefined, open: !!lsp?.isOpen(tab.uri), version: lsp?.version(tab.uri) ?? null })),
+      kind: P.kind, data: ph.data,
       lsp, current: current?.path || null, pid: lsp?.process?.pid ?? null,
       nav: nav.debug(), hints: hints.debug(current), pane: panelOpen ? paneOn : null, run: runner.debug(),
       panes: Object.keys(PANES).filter((id) => !PANES[id].shown || PANES[id].shown()),
@@ -2324,6 +2327,6 @@ export function createRust(item, host, saved = {}, onChange = () => {}) {
     /** 시험·문제 확인용: 그 탭의 편집기. */
     editorOf: (path) => tabs.find((tab) => tab.key === lower(path))?.view || null,
   };
-  view.ready = restore().catch((err) => { console.error('Rust IDE를 되살리지 못했습니다', err); renderEmpty(String(err)); });
+  view.ready = restore().catch((err) => { console.error(`${P.label}를 되살리지 못했습니다`, err); renderEmpty(String(err)); });
   return view;
 }

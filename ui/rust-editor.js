@@ -1,4 +1,4 @@
-// Rust IDE의 편집기(CodeMirror 6) 설정: 언어별 문법 강조, 앱 테마를 따르는 모양, 한국어 문구, 진단 표시, 키.
+// 프로젝트 항목(Rust·Java)의 편집기(CodeMirror 6) 설정: 언어별 문법 강조, 앱 테마를 따르는 모양, 한국어 문구, 진단 표시, 키.
 //
 // 묶음(vendor/codemirror/cm.js)은 tools/codemirror/에서 만든다. 색은 모두 CSS 변수(앱 테마와 rust.css의 --c-*)로 적어,
 // 앱 테마를 바꾸면 다시 설정하지 않아도 따라간다. 글꼴은 코드 보기 항목과 같은 설정(cypher.code.font)을 쓴다(rust.css의 --rust-font·--rust-size).
@@ -9,6 +9,7 @@ import {
   foldGutter, foldKeymap, indentOnInput, bracketMatching, syntaxHighlighting, HighlightStyle, StreamLanguage, indentUnit,
   closeBrackets, closeBracketsKeymap, search, searchKeymap, highlightSelectionMatches, openSearchPanel, gotoLine,
   lintGutter, setDiagnostics, nextDiagnostic, previousDiagnostic, tags as t, rust, json, toml, Transaction,
+  java, xml, yaml, properties,
 } from './vendor/codemirror/cm.js';
 import { toOffset } from './rust-lsp.js';
 
@@ -49,6 +50,10 @@ const LANGS = {
   toml: () => StreamLanguage.define(toml),
   markdown: () => StreamLanguage.define(markdownMode),
   json: () => json(),
+  java: () => java(),
+  xml: () => xml(),
+  yaml: () => yaml(),
+  properties: () => StreamLanguage.define(properties),
 };
 
 /** 파일 이름으로 언어를 정한다(없으면 ''). */
@@ -58,6 +63,10 @@ export function langOf(path) {
   if (name.endsWith('.toml') || name === 'cargo.lock') return 'toml';
   if (name.endsWith('.md') || name.endsWith('.markdown')) return 'markdown';
   if (name.endsWith('.json')) return 'json';
+  if (name.endsWith('.java')) return 'java';
+  if (name.endsWith('.xml') || name.endsWith('.xsd') || name.endsWith('.xsl')) return 'xml';
+  if (name.endsWith('.yml') || name.endsWith('.yaml')) return 'yaml';
+  if (name.endsWith('.properties')) return 'properties';
   return '';
 }
 

@@ -1,4 +1,4 @@
-// Rust IDE의 LSP 클라이언트: 앱(rust_ide.rs)이 중계하는 rust-analyzer와 JSON-RPC로 말한다.
+// Rust 프로젝트의 LSP 클라이언트: 앱(rust_ide.rs)이 중계하는 rust-analyzer와 JSON-RPC로 말한다.
 //
 // 앱은 서버의 메시지를 글 그대로(UTF-8 바이트) 채널로 넘기고, 여기서 보낸 글에 머리(Content-Length)를 씌워 서버에 쓴다.
 // 이 파일은 화면(CodeMirror)을 모른다: 위치 변환은 CodeMirror의 Text처럼 lineAt(offset)·line(n)·lines·length를 가진 문서면 된다.
@@ -161,11 +161,15 @@ export const progressTitle = (title) => TITLES[String(title || '').trim().toLowe
  * LSP 클라이언트를 만든다.
  *   invoke, Channel — Tauri
  *   root — 프로젝트 뿌리 폴더(서버를 그 폴더에서 띄우고 rootUri로 알린다)
- *   settings — rust-analyzer 설정(initializationOptions이자 workspace/configuration의 답)
+ *   settings — 서버 설정(기본: initializationOptions이자 workspace/configuration의 답. rust-analyzer는 그대로 쓴다)
+ *   launch(channel) — 서버를 띄우는 앱 명령을 부른다(기본: rust_lsp_start). { handle, pid, path, version … }을 돌려주는 약속
+ *   initialize — initialize 요청에 더할 것(예: Java의 initializationOptions·workspaceFolders). initializationOptions를 주면 settings 대신 그것을 보낸다
+ *   configuration(item) — workspace/configuration의 항목 하나에 대한 답(기본: section이 rust-analyzer면 settings, 아니면 null)
  *   onExit({ code, stderr, expected }) — 서버가 끝났다(expected: stop()으로 끝낸 것)
  *   onLog(text) — 문제 확인용 기록(없어도 된다)
+ * 앱이 같은 채널로 보내는 알림({"$cypher":"exit"} 밖의 것, 예: Java의 파일 감시 {"$cypher":"files"})은 '$cypher/<이름>' 알림으로 전한다.
  */
-export function createLsp({ invoke, Channel, root, settings = {}, onExit = () => {}, onLog = () => {} }) {
+export function createLsp({ invoke, Channel, root, settings = {}, launch = null, initialize = null, configuration = null, onExit = () => {}, onLog = () => {} }) {
   let capabilities = BASE_CAPABILITIES;
   let handle = null;
   let nextId = 1;
@@ -226,6 +230,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, onExit = () =>
     }
     if (!message || typeof message !== 'object') return;
     if (message.$cypher === 'exit') return exited(message);
+    if (typeof message.$cypher === 'string') return emit(`$cypher/${message.$cypher}`, message);
     if ('method' in message && 'id' in message) return answer(message);
     if ('method' in message) return notified(message);
     if ('id' in message) return responded(message);
@@ -286,7 +291,8 @@ export function createLsp({ invoke, Channel, root, settings = {}, onExit = () =>
   }
 
   // ── 기본 답: 서버가 묻는 것 ──
-  answerers.set('workspace/configuration', (params) => (Array.isArray(params?.items) ? params.items : []).map((item) => (item?.section === 'rust-analyzer' ? lsp.settings : null)));
+  answerers.set('workspace/configuration', (params) => (Array.isArray(params?.items) ? params.items : [])
+    .map((item) => (configuration ? configuration(item, lsp.settings) ?? null : item?.section === 'rust-analyzer' ? lsp.settings : null)));
   answerers.set('window/workDoneProgress/create', () => null);
   answerers.set('client/registerCapability', () => null);
   answerers.set('client/unregisterCapability', () => null);
@@ -386,7 +392,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, onExit = () =>
       const channel = new Channel();
       channel.onmessage = receive;
       try {
-        lsp.process = await invoke('rust_lsp_start', { root, onMessage: channel });
+        lsp.process = await (launch ? launch(channel) : invoke('rust_lsp_start', { root, onMessage: channel }));
       } catch (err) {
         lsp.state = 'dead';
         throw err;
@@ -401,13 +407,14 @@ export function createLsp({ invoke, Channel, root, settings = {}, onExit = () =>
       const rootUri = pathToUri(root);
       const result = await lsp.request('initialize', {
         processId: null, // 앱(Cypher)이 서버의 수명을 직접 다룬다
-        clientInfo: { name: 'Cypher Rust IDE' },
+        clientInfo: { name: 'Cypher' },
         locale: 'ko',
         rootPath: root,
         rootUri,
         capabilities,
         initializationOptions: lsp.settings,
         trace: 'off',
+        ...(initialize || {}),
       }, { timeout: 60000 });
       if (lsp.state !== 'starting') throw new Error('분석 서버가 초기화 중에 끝났습니다');
       lsp.serverCapabilities = result?.capabilities || {};

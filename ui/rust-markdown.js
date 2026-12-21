@@ -1,4 +1,4 @@
-// Rust IDE: 분석 서버가 준 Markdown(호버, 완성 문서, 시그니처 문서)을 안전하게 그린다.
+// 프로젝트 항목(Rust·Java): 분석 서버가 준 Markdown(호버, 완성 문서, 시그니처 문서)을 안전하게 그린다.
 //
 // 서버가 준 글은 신뢰할 수 없는 입력이다(라이브러리의 문서 주석이 그대로 온다). 그래서 innerHTML을 쓰지 않고
 // DOM API(createElement·textContent·append)로 정해 둔 요소만 만든다. 글 안의 HTML 태그는 글자 그대로 보인다.
@@ -7,11 +7,25 @@
 // 다루는 것: 문단, 제목(#), 코드 블록(```, Rust면 편집기와 같은 색), 가로줄(---), 목록(-, *, 1.), 인용(>), 표(글자 그대로),
 //           줄 안의 `코드`, **굵게**, *기울임*, [글](주소), <주소>, [`이름`] 같은 문서 안 링크(이름만 보인다), \ 이스케이프.
 
-import { highlightCode, rustLanguage } from './vendor/codemirror/cm.js';
+import { highlightCode, rustLanguage, javaLanguage } from './vendor/codemirror/cm.js';
 import { highlightStyle } from './rust-editor.js';
 
 /** 이보다 긴 글은 자른다(아주 긴 문서가 화면을 멈추지 않게). */
 const MAX_TEXT = 60_000;
+
+/** HTML 주석을 뺀다. 한 번만 훑는다(정규식은 닫히지 않은 `<!--`가 많으면 제곱 시간이 든다). 닫히지 않은 것은 그대로 둔다. */
+function dropComments(text) {
+  let out = '', at = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', at);
+    if (open < 0) break;
+    const close = text.indexOf('-->', open + 4);
+    if (close < 0) break;
+    out += text.slice(at, open);
+    at = close + 3;
+  }
+  return out + text.slice(at);
+}
 /** 강조 색을 입힐 코드 블록의 최대 길이(넘으면 색 없이). */
 const MAX_HIGHLIGHT = 20_000;
 /** 한 문서에서 강조 색을 입힐 줄 안 `코드`의 수(하나마다 Rust 파서를 돌린다. 넘으면 색 없이). */
@@ -37,15 +51,19 @@ const el = (tag, className, text) => {
 /** 누를 수 있는 주소인지(http·https만). */
 export const safeUrl = (url) => /^https?:\/\/[^\s]+$/i.test(String(url || '').trim());
 
-/** 코드를 강조해 parent에 넣는다. Rust가 아니거나 너무 길면 글자 그대로. */
+/** 강조할 수 있는 언어(코드 블록의 언어 이름 → 파서). */
+const PARSERS = { rust: () => rustLanguage.parser, rs: () => rustLanguage.parser, java: () => javaLanguage.parser };
+
+/** 코드를 강조해 parent에 넣는다(lang: 언어 이름, 기본 rust). 아는 언어가 아니거나 너무 길면 글자 그대로. */
 export function highlightInto(parent, code, lang = 'rust') {
   const text = String(code ?? '');
-  if (!/^(rust|rs|)$/i.test(lang) || text.length > MAX_HIGHLIGHT) {
+  const parser = PARSERS[String(lang || 'rust').toLowerCase()];
+  if (!parser || text.length > MAX_HIGHLIGHT) {
     parent.append(text);
     return parent;
   }
   try {
-    const tree = rustLanguage.parser.parse(text);
+    const tree = parser().parse(text);
     highlightCode(text, tree, highlightStyle,
       (piece, classes) => parent.append(classes ? el('span', classes, piece) : piece),
       () => parent.append('\n'));
@@ -90,7 +108,7 @@ function inline(parent, text, ctx, depth = 0, onLink = ctx.onLink) {
       flush();
       ctx.nodes++;
       const code = text.slice(i + ticks.length, end).replace(/^ (.*) $/, '$1');
-      const lang = code.length < 200 && ctx.highlights++ < MAX_INLINE_HIGHLIGHTS ? 'rust' : 'text';
+      const lang = code.length < 200 && ctx.highlights++ < MAX_INLINE_HIGHLIGHTS ? ctx.lang : 'text';
       parent.append(highlightInto(el('code', 'rust-md-inline'), code, lang));
       i = end + ticks.length;
       continue;
@@ -219,15 +237,17 @@ function link(text, url, onLink) {
  *   onLink(url) — http(s) 링크를 눌렀을 때(없으면 링크를 글자로만 보인다)
  * 아주 긴 줄, 깊게 겹친 것, 짝을 찾느라 오래 걸리는 것은 글자 그대로 보인다. 그리다 예외가 나면 전체를 글자 그대로.
  */
-export function renderMarkdown(source, { onLink = null, className = '' } = {}) {
+export function renderMarkdown(source, { onLink = null, className = '', lang = 'rust' } = {}) {
   const root = el('div', `rust-md${className ? ` ${className}` : ''}`);
   let text = String(source ?? '');
   if (text.length > MAX_TEXT * 2) text = text.slice(0, MAX_TEXT * 2);
   text = text.replace(/\r\n?/g, '\n');
+  // HTML 주석(<!-- -->)은 보이지 않는 것이다(jdtls의 Javadoc 호버가 넣는다). 코드 블록(```) 밖에서만 뺀다.
+  if (text.includes('<!--')) text = text.split(/(^```[^\n]*\n[\s\S]*?^```)/m).map((part, i) => (i % 2 ? part : dropComments(part))).join('');
   let cut = false;
   if (text.length > MAX_TEXT) { text = text.slice(0, MAX_TEXT); cut = true; }
   try {
-    blocks(root, text, { onLink, budget: SCAN_BUDGET, highlights: 0, nodes: 0 }, 0);
+    blocks(root, text, { onLink, budget: SCAN_BUDGET, highlights: 0, nodes: 0, lang }, 0);
   } catch {
     root.replaceChildren(el('pre', 'rust-md-code', text));
   }
@@ -279,7 +299,7 @@ function blocks(root, text, ctx, depth) {
       let m = n + 1;
       while (m < lines.length && !lines[m].trimStart().startsWith(fence[1])) body.push(lines[m++]);
       n = m;
-      const lang = fence[2] || 'rust';
+      const lang = fence[2] || ctx.lang;
       const pre = el('pre', 'rust-md-code');
       highlightInto(pre, body.join('\n'), lang);
       root.append(pre);

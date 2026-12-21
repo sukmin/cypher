@@ -6,8 +6,8 @@
 const KEY = 'cypher.notices';
 const MAX = 20;
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-const ICONS = { done: '✔', approval: '❗', context: '◔', claude: '✉', item: '＋', timer: '⏰', info: '·' };
-const KIND_TEXT = { done: '완료', approval: '승인·입력 대기', context: '컨텍스트 경고', claude: 'Claude가 보낸 알림', item: '새 항목', timer: '타이머·알람', info: '알림' };
+const ICONS = { done: '✔', approval: '❗', context: '◔', claude: '✉', item: '＋', timer: '⏰', health: '♥', info: '·' };
+const KIND_TEXT = { done: '완료', approval: '승인·입력 대기', context: '컨텍스트 경고', claude: 'Claude가 보낸 알림', item: '새 항목', timer: '타이머·알람', health: '헬스체크', info: '알림' };
 
 // 이번 실행의 표식. 항목 번호(key)는 실행마다 새로 매겨지므로, 같은 실행에서 남긴 기록만 번호로 찾아간다.
 const BOOT = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -40,7 +40,7 @@ export const unreadCount = () => load().filter((entry) => entry.unread).length;
 
 /**
  * 알림 하나를 기록한다.
- * kind: done | approval | context | claude | item | timer | info · key: 그 알림이 가리키는 항목의 번호(없으면 null)
+ * kind: done | approval | context | claude | item | timer | health | info · key: 그 알림이 가리키는 항목의 번호(없으면 null)
  * group: 그 항목의 묶음 이름 · unread: 사용자가 그 자리에서 보지 못했을 알림이면 참
  */
 export function recordNotice({ kind = 'info', title = '', body = '', key = null, group = '', unread = true }) {

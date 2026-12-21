@@ -15,6 +15,8 @@ mod drops;
 mod engine;
 mod update;
 mod extras;
+mod health;
+mod java_ide;
 mod hex;
 mod history;
 mod http;
@@ -238,6 +240,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&item("history", "삭제한 워크스페이스 기록…")?)
         .item(&item("notices", "알림 기록\tCtrl+Shift+A")?)
         .item(&item("timers", "타이머·알람…")?)
+        .item(&item("health", "헬스체크…")?)
         .item(&item("templates", "워크스페이스 템플릿…")?)
         .separator()
         .item(&item("snippets", "자주 쓰는 프롬프트\tCtrl+Shift+P")?)
@@ -282,14 +285,14 @@ static CLOSE_HOLD: AtomicBool = AtomicBool::new(false);
 /// 닫기 요청마다 오르는 번호. 앞선 요청의 "시간이 지나면 닫기"가 뒤의 요청을 닫지 않게 견준다.
 static CLOSE_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경·저장하지 못한 Rust IDE 파일이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
+/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경·저장하지 못한 Rust 프로젝트 파일이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
 #[tauri::command]
 fn app_close_cancel() {
     CLOSE_HOLD.store(false, Ordering::SeqCst);
     CLOSING.store(false, Ordering::SeqCst);
 }
 
-/// 화면이 닫기 전에 사용자에게 물어야 한다(Rust IDE에 초안으로 담지 못하는 저장 안 한 파일이 있다): 시간이 지나도 닫지 않고 답을 기다린다.
+/// 화면이 닫기 전에 사용자에게 물어야 한다(Rust 프로젝트에 초안으로 담지 못하는 저장 안 한 파일이 있다): 시간이 지나도 닫지 않고 답을 기다린다.
 /// 닫는 중이 아니면(이미 그만두었으면) 아무것도 하지 않는다.
 #[tauri::command]
 fn app_close_hold() {
@@ -329,7 +332,7 @@ fn main() {
                         CLOSE_HOLD.store(false, Ordering::SeqCst);
                         let round = CLOSE_ROUND.fetch_add(1, Ordering::SeqCst) + 1;
                         // 커밋하지 않은 DB 변경이 있으면 화면이 먼저 사용자에게 묻는다. 그 답을 기다려야 하므로 시간이 지났다고
-                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다). 화면이 스스로 묻기로 하면(Rust IDE의
+                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다). 화면이 스스로 묻기로 하면(Rust 프로젝트의
                         // 저장 안 한 파일) `app_close_hold`로 알려 와, 그때도 시간이 지났다고 닫지 않는다.
                         let ask = db::unsaved() > 0;
                         let _ = window.emit_to("main", "app-closing", ask);
@@ -500,6 +503,8 @@ fn main() {
             conn_io::conns_import_open,
             conn_io::conns_import_apply,
             commands::wake_after,
+            health::health_validate,
+            health::health_check,
             commands::link_detect,
             commands::link_open,
             extras::git_changes,
@@ -547,6 +552,14 @@ fn main() {
             rust_ide::rust_rename,
             rust_ide::rust_remove,
             rust_ide::rust_stamps,
+            java_ide::java_tools,
+            java_ide::java_install,
+            java_ide::java_project_info,
+            java_ide::java_lsp_start,
+            java_ide::java_run_start,
+            java_ide::java_new_project,
+            java_ide::java_initializr_meta,
+            java_ide::java_initializr_create,
             rust_ide::rust_run_start,
             rust_ide::rust_run_stop,
             rust_ide::rust_run_reset,
