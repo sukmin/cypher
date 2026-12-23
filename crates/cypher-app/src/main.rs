@@ -17,6 +17,8 @@ mod update;
 mod extras;
 mod health;
 mod java_ide;
+mod java_plain;
+mod java_tomcat;
 mod hex;
 mod history;
 mod http;
@@ -427,6 +429,7 @@ fn main() {
             commands::session_write,
             commands::session_resize,
             commands::session_pause,
+            commands::session_ack,
             commands::session_scope,
             commands::session_close,
             commands::session_log_pick,
@@ -554,10 +557,21 @@ fn main() {
             rust_ide::rust_stamps,
             java_ide::java_tools,
             java_ide::java_install,
+            java_ide::java_jdk_check,
+            java_ide::java_jdk_cancel,
+            java_ide::java_jdk_remove,
+            java_ide::java_lombok_pick,
             java_ide::java_project_info,
             java_ide::java_lsp_start,
             java_ide::java_run_start,
             java_ide::java_new_project,
+            java_plain::java_direct_start,
+            java_plain::java_new_plain,
+            java_tomcat::java_tomcats,
+            java_tomcat::java_tomcat_check,
+            java_tomcat::java_tomcat_remove,
+            java_tomcat::java_tomcat_port,
+            java_tomcat::java_tomcat_start,
             java_ide::java_initializr_meta,
             java_ide::java_initializr_create,
             rust_ide::rust_run_start,

@@ -14,6 +14,7 @@
 // - 한 항목에서 한 번에 하나만 돈다. 다시 켠 뒤에는 스스로 실행하지 않는다(무엇을 돌렸는지만 기억한다).
 // - 출력의 글은 xterm.js가 그린다(DOM에 HTML로 넣지 않는다).
 
+import { receipts } from './flow.js';
 import { windowsPty, matchWidths } from './widths.js';
 import { steadyComposition, clearHiddenInput, pasteText } from './term-ime.js';
 import { runnableCommand, runnableTitle } from './rust-hints.js';
@@ -225,18 +226,25 @@ function readLine(term, y) {
  *   finished(info) — 끝남 알림(명령 항목과 같다)
  *   clippy() — clippy를 쓸 수 있는지(약속)
  *   spec — 언어의 꼴(없으면 cargo): { program, label, presets: [{ id, label, args, needs?, hint?(), plan?() — 약속, 실행할 것이나 null }],
- *     placeholder, argsTip, emptyHint, stopTip, strip, start(invoke, base) — 앱의 실행 명령, findLocations(text),
+ *       (preset은 text?(고르는 칸의 글), controls?()(고른 동안 도구 줄에 보일 노드. 'rust-run-start' 사건을 내면 실행한다)도 줄 수 있다),
+ *     initial? — 사용자가 고르기 전의 구성(기본 'run'),
+ *     placeholder, argsTip, emptyHint, stopTip, strip, start(invoke, base, plan) — 앱의 실행 명령, findLocations(text),
  *     open?(found, { runCwd, openAt, openUri }) — 위치 열기(없으면 경로로 연다), runnablePlan(runnable, setStatus),
  *     failed?(err, { write }) — 띄우지 못했을 때(참을 돌려주면 다시 실행한다: Maven을 설치한 뒤 등) }
- * saved: { config, custom, recent: { title, args, cwd, env } }
+ *   실행할 것(plan): { title, args, cwd, env, line? — 명령 대신 보일 글, url? — 서버의 주소(도는 동안 도구 줄에 버튼으로 보인다),
+ *     ready? — 다 뜬 것을 알아보는 무늬(못 본 채 끝나면 종료 코드와 상관없이 실패다), broken?·brokenText? — 떴지만 쓸 수 없는 것,
+ *     failText? — 뜨지 못하고 끝났을 때 출력 끝에 덧붙일 글(start가 채워도 된다) }
+ * saved: { config, picked, custom, recent: { title, args, cwd, env } }
  */
 export function createRunner(ctx, saved = {}) {
   const { make, invoke } = ctx;
   const spec = ctx.spec || RUST;
-  const PRESETS = spec.presets;
-  const program = spec.program;
+  // Java는 프로젝트를 연 뒤 종류(Maven·순수 자바·Eclipse)가 정해진다: 쓸 때마다 읽는다.
+  const programName = () => spec.program;
   const setStatus = (text) => ctx.setStatus(text);
   let config = typeof saved.config === 'string' ? saved.config : 'run';
+  // 사용자가 구성을 고른 적이 있는지: 없으면 프로젝트에 맞는 기본(웹 프로젝트는 "톰캣에서 실행")을 쓴다. 예전 상태에는 없다.
+  let picked = typeof saved.picked === 'boolean' ? saved.picked : config !== 'run';
   let custom = typeof saved.custom === 'string' ? saved.custom.slice(0, MAX_CUSTOM) : '';
   let recent = validRecent(saved.recent);
   if (config === 'recent' && !recent) config = 'run';
@@ -246,6 +254,9 @@ export function createRunner(ctx, saved = {}) {
   let plan = null;             // 지금(또는 마지막에) 돌린 것: { title, args, cwd, env }
   let runCwd = '';             // 앱이 실제로 쓴 작업 폴더(상대 경로 위치를 풀 때)
   let queued = 0, paused = false, pending = '', sending = false, disposed = false;
+  let watch = null;            // 서버가 다 떴는지 볼 동안의 출력: { decoder, tail }
+  let up = '';                 // 서버의 상태: '' | 'ready' | 'broken'
+  let planning = false;        // 실행할 것을 정하는 중(포트를 물을 수 있다)
 
   // ── 도구 줄 ──
   const $pick = make('select', 'rust-run-pick');
@@ -255,8 +266,13 @@ export function createRunner(ctx, saved = {}) {
   $args.title = spec.argsTip;
   const $go = make('button', 'rust-run-go', '▶ 실행');
   // 두 번 누르기의 둘째 누름은 버린다(실행하자마자 멈추거나, 멈추자마자 다시 실행하지 않게).
+  $go.onkeydown = (ev) => { if (ev.repeat && ev.key === 'Enter') ev.preventDefault(); }; // 누르고 있는 Enter가 방금 시작한 것을 멈추지 않게
   $go.onclick = (ev) => { if (ev.detail > 1) return; if (busy()) stop(); else start(); };
-  const controls = [$pick, $args, $go];
+  const $extra = make('span', 'rust-run-extra');
+  $extra.addEventListener('rust-run-start', () => { if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start(); });
+  const $open = make('button', 'rust-run-open');
+  $open.onclick = () => { if (plan?.url) ctx.linkOpen?.(plan.url); };
+  const controls = [$pick, $extra, $args, $open, $go];
 
   // ── 출력 ──
   const host = make('div', 'rust-out');
@@ -286,21 +302,27 @@ export function createRunner(ctx, saved = {}) {
   steadyComposition(term);
 
   const busy = () => phase === 'starting' || phase === 'running';
+  /** 실행한 것을 사람이 읽는 한 줄로. */
+  const lineOf = (what) => String(what.line || `${programName()} ${argsLine(what.args)}`).replace(/[\x00-\x1f\x7f]/g, ' ');
+
+  /** 화면에 적을 글: 제어 문자를 빼고 줄바꿈을 터미널의 것으로. */
+  const plain = (text) => String(text).replace(/[\x00-\x09\x0b-\x1f\x7f]/g, ' ').replace(/\n/g, '\r\n');
 
   function validRecent(value) {
     if (!value || typeof value !== 'object' || !Array.isArray(value.args) || !value.args.length) return null;
     const args = value.args.filter((arg) => typeof arg === 'string').slice(0, 64);
     if (!args.length) return null;
     const env = value.env && typeof value.env === 'object' ? Object.fromEntries(Object.entries(value.env).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 32)) : null;
-    return { title: typeof value.title === 'string' ? value.title.slice(0, 200) : `${program} ${argsLine(args)}`, args, cwd: typeof value.cwd === 'string' ? value.cwd : '', env };
+    return { title: typeof value.title === 'string' ? value.title.slice(0, 200) : `${programName()} ${argsLine(args)}`, args, cwd: typeof value.cwd === 'string' ? value.cwd : '', env };
   }
 
   function fillPick() {
+    if (!picked) config = spec.initial || 'run';
     const options = [];
     if (recent) options.push(['recent', `▶ ${recent.title}`]);
-    for (const preset of PRESETS) {
+    for (const preset of spec.presets) {
       if (preset.needs === 'clippy' && !clippy) continue;
-      options.push([preset.id, `${preset.label} (${program} ${preset.hint ? preset.hint() : preset.args.join(' ')})`]);
+      options.push([preset.id, preset.text || `${preset.label} (${programName()} ${preset.hint ? preset.hint() : preset.args.join(' ')})`]);
     }
     options.push(['custom', '직접 입력…']);
     $pick.replaceChildren(...options.map(([value, text]) => {
@@ -308,21 +330,22 @@ export function createRunner(ctx, saved = {}) {
       option.value = value;
       return option;
     }));
-    if (!options.some(([value]) => value === config)) config = 'run';
+    // 프로젝트를 열기 전에는 무엇을 고를 수 있는지 모른다: 되살린 구성을 그대로 둔다.
+    if (ctx.root() && !options.some(([value]) => value === config)) config = spec.initial || 'run';
     $pick.value = config;
-    $pick.title = config === 'recent' && recent ? `${recent.title}\n${program} ${argsLine(recent.args)}` : '실행 구성';
+    $pick.title = config === 'recent' && recent ? `${recent.title}\n${programName()} ${argsLine(recent.args)}` : '실행 구성';
   }
 
   /** 고른 구성으로 실행할 것(약속). 직접 입력이 비어 있으면 null, 구성이 정하지 못하면 { error }. */
   async function planOf(which = config) {
     if (which === 'custom') {
       const args = splitArgs($args.value, spec.strip);
-      return args.length ? { title: `${program} ${argsLine(args)}`, args, cwd: '', env: null } : null;
+      return args.length ? { title: `${programName()} ${argsLine(args)}`, args, cwd: '', env: null } : null;
     }
     if (which === 'recent' && recent) return { ...recent };
-    const preset = PRESETS.find((each) => each.id === which) || PRESETS[0];
+    const preset = spec.presets.find((each) => each.id === which) || spec.presets[0];
     if (preset.plan) return preset.plan();
-    return { title: `${program} ${preset.args.join(' ')}`, args: [...preset.args], cwd: '', env: null };
+    return { title: `${programName()} ${preset.args.join(' ')}`, args: [...preset.args], cwd: '', env: null };
   }
 
   /** 지금 상태를 말로. brief면 사이드바 줄에 맞게 짧게. */
@@ -339,15 +362,29 @@ export function createRunner(ctx, saved = {}) {
   }
 
   function refresh() {
+    const held = controls.find((node) => node !== $go && node.contains(document.activeElement));
     $go.textContent = busy() ? '■ 멈춤' : '▶ 실행';
     $go.title = busy() ? spec.stopTip : '고른 구성으로 실행 (F5)';
     $go.classList.toggle('stop', busy());
     $pick.disabled = busy();
     $args.hidden = config !== 'custom';
     $args.readOnly = busy();
+    const extra = (!busy() && spec.presets.find((each) => each.id === config)?.controls?.()) || null;
+    if ($extra.firstChild !== extra) $extra.replaceChildren(...(extra ? [extra] : []));
+    $extra.hidden = !extra;
+    $open.hidden = phase !== 'running' || !plan?.url;
+    if (!$open.hidden) {
+      let shown = plan.url;
+      try { shown = decodeURI(plan.url); } catch { /* 그대로 */ }
+      $open.textContent = shown.replace(/^https?:\/\//, '');
+      $open.title = up === 'broken' ? `${plan.brokenText || ''}\n${shown}` : up ? `기본 브라우저로 열기: ${shown}` : `뜨는 중입니다: ${shown}`;
+      $open.className = `rust-run-open ${up}`;
+    }
     $state.textContent = plan ? `${plan.title} — ${stateText()}` : stateText();
     $state.className = `rust-run-state ${busy() ? 'busy' : phase}`;
-    $state.title = plan ? `${program} ${argsLine(plan.args)}${runCwd ? `\n폴더: ${runCwd}` : ''}` : '';
+    // 초점이 있던 칸이 사라지거나 꺼지면 초점이 BODY로 가 F5·Shift+F5가 먹지 않는다: 실행 버튼으로 옮긴다.
+    if (held && (held.hidden || held.disabled || !held.contains(document.activeElement))) $go.focus({ preventScroll: true });
+    $state.title = plan ? `${lineOf(plan)}${runCwd ? `\n폴더: ${runCwd}` : ''}` : '';
     ctx.changed(false);
   }
 
@@ -367,7 +404,9 @@ export function createRunner(ctx, saved = {}) {
     if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
     let next = given;
     if (!next) {
-      try { next = await planOf(); } catch (err) { next = { error: String(err?.message || err) }; }
+      if (planning) return false; // 거듭 누름: 같은 것을 두 번 묻지 않는다
+      planning = true;
+      try { next = await planOf(); } catch (err) { next = { error: String(err?.message || err) }; } finally { planning = false; }
       if (disposed || busy()) return false;
     }
     if (next?.error) { setStatus(next.error); return false; }
@@ -399,19 +438,24 @@ export function createRunner(ctx, saved = {}) {
     paused = false;
     pending = '';
     runCwd = '';
+    up = '';
+    watch = next.url && next.ready ? { decoder: new TextDecoder(), tail: '' } : null;
     const run = ++runSeq;
     ctx.showOutput();
     // 앞 실행의 출력 가운데 아직 그리지 않은 것까지 다 그린 뒤에 화면을 지운다(명령 항목과 같다).
     term.write('', () => { if (run === runSeq && !disposed) term.reset(); });
-    term.write(`\x1b[90m${String(next.cwd || root).replace(/[\x00-\x1f\x7f]/g, ' ')}> ${program} ${argsLine(next.args)}\x1b[0m\r\n`);
+    term.write(`\x1b[90m${String(next.cwd || root).replace(/[\x00-\x1f\x7f]/g, ' ')}> ${lineOf(next)}${next.url ? ` → \x1b]8;;${next.url}\x1b\\${next.url}\x1b]8;;\x1b\\` : ''}\x1b[0m\r\n`);
     fit();
     refresh();
     ctx.changed(true);
     const channel = new ctx.Channel();
+    const flow = receipts(invoke);
     channel.onmessage = (data) => {
-      if (run !== runSeq || disposed) return;
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+      flow.got(bytes.length);
+      if (run !== runSeq || disposed) return;
       queued += bytes.length;
+      if (watch) watchReady(bytes);
       term.write(bytes, () => {
         if (run !== runSeq) return;
         queued -= bytes.length;
@@ -423,12 +467,13 @@ export function createRunner(ctx, saved = {}) {
     try {
       started = await spec.start(invoke, {
         root, cwd: next.cwd || null, args: next.args, env: next.env || null, cols: term.cols, rows: term.rows, onOutput: channel,
-      });
+      }, next);
+      flow.start(started.id);
     } catch (err) {
       if (run !== runSeq || disposed) return false;
       phase = 'fail';
       code = null;
-      const shown = String(err).replace(/^no-maven:\s*/, '');
+      const shown = String(err).replace(/^no-(?:maven|jdk|tomcat):\s*/, '');
       term.write(`\x1b[31m실행하지 못했습니다: ${shown.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ' ')}\x1b[0m\r\n`);
       refresh();
       ctx.changed(true);
@@ -452,6 +497,20 @@ export function createRunner(ctx, saved = {}) {
     return true;
   }
 
+  /** 출력에서 서버가 다 떴는지 본다(색·커서 옮기기 부호는 떼고). 떴으면 그만 본다. */
+  function watchReady(bytes) {
+    // eslint-disable-next-line no-control-regex
+    const text = (watch.tail + watch.decoder.decode(bytes, { stream: true })).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+    watch.tail = text.slice(-3000);
+    if (up !== 'broken' && plan.broken?.test(text)) { up = 'broken'; setStatus(plan.brokenText || ''); refresh(); }
+    if (plan.ready.test(text)) {
+      watch = null;
+      up ||= 'ready';
+      if (up === 'broken' && plan.failText) term.write(`\r\n\x1b[33m${plain(plan.failText)}\x1b[0m\r\n`);
+      refresh();
+    }
+  }
+
   /** ▶(실행 가능한 것): 그 인자·폴더·환경으로 실행하고, 실행 구성의 맨 위("▶ …")에 남겨 다시 돌릴 수 있게 한다. */
   function runRunnable(runnable) {
     const made = spec.runnablePlan(runnable, setStatus);
@@ -460,6 +519,7 @@ export function createRunner(ctx, saved = {}) {
     if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
     recent = next;
     config = 'recent';
+    picked = true;
     fillPick();
     refresh();
     ctx.changed(true);
@@ -471,23 +531,26 @@ export function createRunner(ctx, saved = {}) {
     if (!busy()) return;
     stopping = true;
     if (id != null) invoke('rust_run_stop', { id }).catch(() => {});
-    setStatus(`멈추는 중: ${plan?.title || program}`);
+    setStatus(`멈추는 중: ${plan?.title || programName()}`);
   }
 
   function onExit(run, exit) {
     if (run !== runSeq || disposed) return;
     id = null;
     pending = '';
-    if (stopping) setStatus(`멈췄습니다: ${plan?.title || program}`);
+    if (stopping) setStatus(`멈췄습니다: ${plan?.title || programName()}`);
     took = Date.now() - startedAt;
-    code = exit ?? null;
-    phase = stopping ? 'stopped' : exit === 0 ? 'ok' : 'fail';
+    // 톰캣은 뜨지 못해도 종료 코드 0으로 끝날 때가 있다: 다 떴다는 줄을 보지 못했으면 성공이 아니다.
+    const unborn = !stopping && exit === 0 && !!plan?.ready && up !== 'ready';
+    code = unborn ? null : exit ?? null;
+    phase = stopping ? 'stopped' : exit === 0 && !unborn ? 'ok' : 'fail';
     const color = phase === 'ok' ? '32' : phase === 'fail' ? '31' : '90';
+    const why = unborn && plan.failText ? `${plain(plan.failText)}\r\n` : '';
     // 남은 출력이 다 그려진 뒤에 끝 줄을 적는다.
-    term.write('', () => { if (run === runSeq && !disposed) term.write(`\r\n\x1b[${color}m[${stateText()}]\x1b[0m\r\n`); });
+    term.write('', () => { if (run === runSeq && !disposed) term.write(`\r\n\x1b[${color}m[${stateText()}]\x1b[0m\r\n${why}`); });
     refresh();
     ctx.changed(true);
-    if (!stopping) ctx.finished({ ok: phase === 'ok', code, took, command: `${program} ${argsLine(plan?.args || [])}`, text: `${plan?.title || program} — ${stateText()}` });
+    if (!stopping) ctx.finished({ ok: phase === 'ok', code, took, command: plan ? lineOf(plan) : programName(), text: `${plan?.title || programName()} — ${stateText()}` });
   }
 
   /** 화면에 남아 있는 출력의 끝 max줄(빈 끝 줄은 뺀다). */
@@ -508,7 +571,7 @@ export function createRunner(ctx, saved = {}) {
     const picked = term.getSelection().trim();
     const body = picked || output(CLAUDE_LINES);
     // 이번 세션에서 아직 실행하지 않았으면(다시 켠 뒤 등) 명령 없이 출력만 넘긴다.
-    const head = plan ? `${spec.label} ${ctx.root()}에서 \`${program} ${argsLine(plan.args)}\`${runCwd ? ` (폴더: ${runCwd})` : ''} — ${stateText()}` : `${spec.label} ${ctx.root()}의 ${program} 출력`;
+    const head = plan ? `${spec.label} ${ctx.root()}에서 \`${lineOf(plan)}\`${runCwd ? ` (폴더: ${runCwd})` : ''} — ${stateText()}` : `${spec.label} ${ctx.root()}의 ${programName()} 출력`;
     return `${head}\n${picked ? '선택한 출력' : `출력의 끝부분(${CLAUDE_LINES}줄까지)`}:\n${body || '(출력 없음)'}\n`;
   }
 
@@ -548,7 +611,7 @@ export function createRunner(ctx, saved = {}) {
   async function openLocation(found) {
     if (spec.open) {
       if (await spec.open(found, { runCwd, openAt: ctx.openAt, openUri: ctx.openUri })) return;
-      setStatus(`열 수 없는 위치입니다: ${found.text || found.path}${found.line ? `:${found.line}` : ''} (프로젝트에서 찾지 못했습니다)`);
+      setStatus(`열 수 없는 위치입니다: ${found.path || found.file || found.cls || ''}${found.line ? `:${found.line}` : ''} (프로젝트에서 찾지 못했습니다)`);
       return;
     }
     const bases = [runCwd, ctx.workspaceRoot(), ctx.root()].filter(Boolean);
@@ -610,7 +673,8 @@ export function createRunner(ctx, saved = {}) {
 
   $pick.addEventListener('change', () => {
     config = $pick.value;
-    $pick.title = config === 'recent' && recent ? `${recent.title}\n${program} ${argsLine(recent.args)}` : '실행 구성';
+    picked = true;
+    $pick.title = config === 'recent' && recent ? `${recent.title}\n${programName()} ${argsLine(recent.args)}` : '실행 구성';
     refresh();
     ctx.changed(true);
     if (config === 'custom') $args.focus();
@@ -665,7 +729,11 @@ export function createRunner(ctx, saved = {}) {
     },
     focus: () => term.focus(),
     /** 프로젝트를 열었다: 실행 구성의 이름(Java의 "실행"은 Spring Boot인지에 따라 다르다)을 다시 적는다. */
-    relabel() { if (!busy()) fillPick(); refresh(); },
+    relabel() {
+      Object.assign($args, { placeholder: spec.placeholder, title: spec.argsTip });
+      if (!busy()) fillPick();
+      refresh();
+    },
     start: () => start(),
     stop,
     runRunnable,
@@ -685,10 +753,10 @@ export function createRunner(ctx, saved = {}) {
       return '';
     },
     tone: () => (busy() ? 'busy' : phase === 'fail' ? 'fail' : phase === 'ok' ? 'ok' : ''),
-    command: () => (plan ? `${program} ${argsLine(plan.args)}` : ''),
+    command: () => (plan ? lineOf(plan) : ''),
     output,
     report,
-    state: () => ({ config, custom, recent }),
+    state: () => ({ config, picked, custom, recent }),
     dispose() {
       disposed = true;
       resize.disconnect();
@@ -696,7 +764,7 @@ export function createRunner(ctx, saved = {}) {
       if (id != null) { live.delete(id); invoke('rust_run_stop', { id }).catch(() => {}); }
       term.dispose();
     },
-    debug: () => ({ phase, code, id, config, custom, recent, plan, runCwd, cols: term.cols, rows: term.rows, queued, paused }),
+    debug: () => ({ phase, code, id, config, picked, custom, recent, plan, up, runCwd, cols: term.cols, rows: term.rows, queued, paused }),
     /** 시험용: 출력의 위치를 찾는 것, 터미널. */
     findLocations: (text) => spec.findLocations(text),
     terminal: () => term,

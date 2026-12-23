@@ -7,6 +7,7 @@
 // Rust 프로젝트의 동작은 프로필로 나누기 전과 같아야 한다(기억 열쇠 cypher.rust.*도 그대로).
 
 import { progressTitle } from './rust-lsp.js';
+import { fenceOf } from './rust-langs.js';
 import { cleanPath } from './empty.js';
 
 const firstLine = (text) => String(text ?? '').split('\n')[0].slice(0, 400);
@@ -84,7 +85,7 @@ export const rustProfile = {
     newFolderHint: '예: tests',
   },
   /** Claude에 넣는 코드 블록의 언어. */
-  fence: () => 'rust',
+  fence: fenceOf,
   /** 라이브러리 소스의 짧은 이름(크레이트·표준 라이브러리 이름부터). 아니면 null. */
   libraryName(path) {
     const lib = /\\(?:registry\\src\\[^\\]+|git\\checkouts\\[^\\]+)\\(.+)$/i.exec(path) || /\\lib\\rustlib\\src\\rust\\library\\(.+)$/i.exec(path);

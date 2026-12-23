@@ -112,11 +112,19 @@ function record(state, entry, result, now) {
   return { wasOk: before ? before.ok : null, failedFor: before && !before.ok && Number.isFinite(before.since) ? now - before.since : 0 };
 }
 
+/** 지금 한 줄씩 확인하고 있는 것(runOne). */
+const probing = new Set();
+/** 방금(이 안에) 한 줄씩 확인한 것은 전체 확인에서 한 번 거른다. */
+const JUST_NOW = 2000;
+
 /** 지금 확인하는 것을 모두 확인하고, 실패한 것과 되살아난 것을 알린다. */
 async function runAll() {
   if (running) return;
-  const targets = activeOf(load());
-  if (!targets.length) return;
+  const all = activeOf(load());
+  if (!all.length) return;
+  // 추가하거나 다시 시작한 것은 바로 확인한다(runOne): 때가 겹치면 같은 주소에 거듭 보내지 않는다.
+  const { results: last } = loadState();
+  const targets = all.filter((entry) => !probing.has(entry.id) && !(Math.abs(Date.now() - (last[entry.id]?.at || 0)) < JUST_NOW));
   running = true;
   try {
     // 확인을 시작한 때를 먼저 적는다: 다른 Cypher 창이 같은 때에 또 확인하지 않게 한다.
@@ -157,7 +165,8 @@ async function runAll() {
 async function runOne(id) {
   const entry = load().list.find((other) => other.id === id);
   if (!entry) return;
-  const result = await probe(entry);
+  probing.add(id);
+  const result = await probe(entry).finally(() => probing.delete(id));
   const now = Date.now();
   const again = load().list.find((other) => other.id === id);
   if (!again || again.url !== entry.url) return;

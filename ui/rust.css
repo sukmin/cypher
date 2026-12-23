@@ -61,6 +61,8 @@
 /* 도구 줄 */
 .rust-bar { gap: 8px; }
 .rust-title { flex: 0 1 auto; max-width: 30%; color: var(--text); font-weight: bold; }
+.rust-kind { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--dim); font-size: 11px; white-space: nowrap; }
+.rust-kind[hidden], .rust-run-slot[hidden], .rust-field[hidden] { display: none; }
 .rust-chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 8px; font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 9px; font-variant-numeric: tabular-nums; }
 .rust-chip.busy { color: var(--busy); border-color: var(--busy); }
 .rust-chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
@@ -73,6 +75,7 @@
 /* 신뢰 확인 띠 */
 .rust-trust { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--attention) 16%, var(--panel)); border-bottom: 1px solid var(--line); }
 .rust-trust[hidden] { display: none; }
+.rust-notice { background: color-mix(in srgb, var(--attention) 8%, var(--panel)); }
 .rust-trust-text { flex: 1 1 320px; min-width: 0; }
 .rust-trust button { padding: 2px 8px; font-size: 12px; }
 
@@ -220,7 +223,14 @@
 .rust-run-slot { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .rust-run-pick { flex: 0 1 auto; min-width: 0; max-width: 220px; height: 22px; font-size: 12px; color: var(--text); background: var(--control); border: 1px solid var(--line); border-radius: 4px; }
 .rust-run-args { flex: 0 1 200px; min-width: 80px; height: 22px; padding: 0 6px; font: 12px var(--mono-font); color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
-.rust-run-args[hidden] { display: none; }
+.rust-run-args[hidden], .rust-run-extra[hidden], .rust-run-open[hidden] { display: none; }
+.rust-run-extra, .java-run-fields { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.rust-run-args.java-run-port { flex: 0 0 50px; min-width: 50px; }
+.rust-run-args.java-run-context { flex: 0 1 96px; min-width: 48px; }
+/* 돌고 있는 서버의 주소: 다 뜨기 전에는 흐리게 */
+.rust-run-open { flex: 0 1 auto !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-family: var(--mono-font); }
+.rust-run-open.ready { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 60%, transparent); }
+.rust-run-open.broken { color: var(--dead); border-color: var(--dead); }
 .rust-run-go { flex: none; min-width: 64px; font-weight: bold; }
 .rust-run-go.stop { color: var(--dead); border-color: var(--dead); }
 .rust-tab.preview > span { opacity: 0.75; }

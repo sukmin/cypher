@@ -6,13 +6,18 @@ cm.js는 아래 패키지를 한 파일로 묶은 것이다(묶는 법: tools/co
   @codemirror/state 6.7.6, @codemirror/view 6.44.2, @codemirror/language 6.13.1, @codemirror/commands 6.11.2,
   @codemirror/search 6.7.3, @codemirror/autocomplete 6.20.4, @codemirror/lint 6.9.8, @codemirror/lang-rust 6.0.2,
   @codemirror/lang-json 6.0.2, @codemirror/lang-java 6.0.3, @codemirror/lang-xml 6.1.0,
-  @codemirror/legacy-modes 6.5.5 (toml, properties), @codemirror/streamparser 6.0.0
+  @codemirror/lang-javascript 6.2.5, @codemirror/lang-html 6.4.12, @codemirror/lang-css 6.3.1, @codemirror/lang-sass 6.0.2,
+  @codemirror/lang-less 6.0.2, @codemirror/lang-vue 0.1.3, @codemirror/lang-sql 6.10.0, @codemirror/lang-python 6.2.1,
+  @codemirror/lang-php 6.0.2, @codemirror/lang-cpp 6.0.3, @codemirror/lang-markdown 6.5.3,
+  @codemirror/legacy-modes 6.5.5 (toml, properties, shell, powershell, groovy, clike, ruby, lua, perl, swift, protobuf, cmake,
+  velocity, jinja2, r), @codemirror/streamparser 6.0.0
     Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-  @codemirror/lang-yaml 6.1.4
+  @codemirror/lang-yaml 6.1.4, @codemirror/lang-go 6.0.1
     Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-  @lezer/common 1.5.7, @lezer/highlight 1.2.5, @lezer/lr 1.4.13, @lezer/rust 1.0.3, @lezer/xml 1.0.7, style-mod 4.1.5
+  @lezer/common 1.5.7, @lezer/highlight 1.2.5, @lezer/lr 1.4.13, @lezer/rust 1.0.3, @lezer/xml 1.0.7, style-mod 4.1.5,
+  @lezer/javascript 1.5.8, @lezer/html 1.3.14, @lezer/css 1.3.9, @lezer/sass 1.1.0, @lezer/php 1.0.6
     Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
-  @lezer/java 1.2.4
+  @lezer/java 1.2.4, @lezer/python 1.1.22, @lezer/go 1.0.3, @lezer/cpp 1.1.6, @lezer/markdown 1.8.3
     Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
   @lezer/yaml 1.1.0
     Copyright (C) 2024 by Marijn Haverbeke <marijnh@gmail.com> and others

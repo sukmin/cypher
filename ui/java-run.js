@@ -1,4 +1,4 @@
-// Java 프로젝트의 실행: Maven 실행 구성, [출력]의 위치 링크, 줄 번호 옆 ▶(main·@Test).
+// Java 프로젝트의 실행: Maven 실행 구성, [출력]의 위치 링크, 줄 번호 옆 ▶(main·@Test). Maven이 아닌 것(순수 자바·Eclipse)은 java-plain.js.
 //
 // rust-run.js의 [출력] 창(createRunner)에 넘길 꼴(spec)을 만든다. 실행은 앱의 java_run_start(java_ide.rs): 프로그램은 앱이 찾은
 // Maven뿐이고(화면은 인자만 준다), 인자에 명령 해석기가 다르게 읽는 글자(% ^ ! " & | < > ( ))는 앱이 받지 않는다.
@@ -11,6 +11,7 @@
 
 import { toOffset } from './rust-lsp.js';
 import { argsLine } from './rust-run.js';
+import { directPlans, isDirect } from './java-plain.js';
 
 const IDENT = '[\\p{L}_$][\\p{L}\\p{N}_$]*';
 // 경로의 길이는 500자까지만 본다(아주 긴 줄에서 정규식이 오래 돌지 않게).
@@ -43,27 +44,36 @@ export function findMavenLocations(text) {
 
 // ───────────────────────── main·테스트 찾기 ─────────────────────────
 
-const TEST_MARK = /@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b/;
+export const TEST_MARK = /@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b/;
 const SPRING_MARK = /@(?:[\w.]+\.)?SpringBootApplication\b/;
 const MAIN_NAME = /^main\s*\(\s*(?:java\.lang\.)?String\s*(?:\[\s*\]|\.\.\.)\s*\)/;
+const MAIN_BARE = /^main\s*\(\s*\)/; // 자바 25부터: 인자 없는 main
 const PACKAGE = /^\s*package\s+([\p{L}_$][\p{L}\p{N}_$]*(?:\s*\.\s*[\p{L}_$][\p{L}\p{N}_$]*)*)\s*;/mu;
-// 본문에서 main 찾기(분석 서버 없이, 실행 구성의 "실행"에 쓴다): static … void main(String[] …) / (String… …)
-const MAIN_TEXT = /\bstatic\b[^;{}()]*\bvoid\s+main\s*\(\s*(?:final\s+)?(?:java\.lang\.)?String\s*(?:\[\s*\]|\.\.\.)/;
+// 본문에서 main 찾기(분석 서버 없이, 실행 구성의 "실행"에 쓴다): static … void main(String[] args) / (String... args) / (String args[]).
+const MAIN_PARAM = `(?:final\\s+|@[\\w.]{1,100}\\s+)*(?:java\\.lang\\.)?String\\s*(?:@[\\w.]{1,100}\\s*)?(?:\\[\\s*\\]|\\.\\.\\.|${IDENT}\\s*\\[\\s*\\])`;
+const MAIN_TEXT = new RegExp(`\\bstatic\\b[^;{}()]*\\bvoid\\s+main\\s*\\(\\s*${MAIN_PARAM}`, 'u');
+// 자바 25부터는 static이 아니어도, 인자가 없어도 된다(JEP 512).
+const MAIN_TEXT_25 = new RegExp(`\\bvoid\\s+main\\s*\\(\\s*(?:\\)|${MAIN_PARAM})`, 'u');
+/** static이 아니거나 인자가 없는 main도 실행할 수 있는지: 자바 25부터, JDK로 바로 돌리는 프로젝트만. */
+const looseMain = (ph) => isDirect(ph) && (ph.data.info?.java_version || ph.data.tools?.project?.major || 0) >= 25;
 
 /** 글에서 주석과 문자열을 지운다(같은 길이로: 자리가 그대로). main·주석 표시를 찾을 때 주석 안의 글에 속지 않게. */
 function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"/g, (m) => m.replace(/[^\n]/g, ' '));
 }
 
-/** 파일 글에서 main 클래스: { fqn, name, spring } 또는 null. 이름은 파일 이름(공개 최상위 클래스). */
-export function mainOfText(path, text) {
+/** 파일 글에서 main 클래스: { fqn, name, spring } 또는 null. 이름은 파일 이름(공개 최상위 클래스). loose: 자바 25의 main도 본다. */
+export function mainOfText(path, text, loose = false) {
   const name = String(path).replace(/\//g, '\\').split('\\').pop().replace(/\.java$/i, '');
   if (!new RegExp(`^${IDENT}$`, 'u').test(name)) return null;
   const plain = stripComments(String(text || ''));
-  if (!MAIN_TEXT.test(plain)) return null;
+  if (!MAIN_TEXT.test(plain) && !(loose && MAIN_TEXT_25.test(plain))) return null;
   const pkg = PACKAGE.exec(plain)?.[1]?.replace(/\s+/g, '') || '';
   return { fqn: pkg ? `${pkg}.${name}` : name, name, spring: SPRING_MARK.test(plain) };
 }
+
+/** 프로젝트에 맞춰 지금 글의 main을 찾는다. */
+export const mainOf = (ph, cur) => (cur && /\.java$/i.test(cur.path) ? mainOfText(cur.path, cur.text, looseMain(ph)) : null);
 
 /** 파일이 든 Maven 모듈의 폴더(가장 가까운 pom.xml의 폴더, 프로젝트 폴더까지). 같은 폴더는 기억해 둔다. */
 async function moduleOf(ph, path) {
@@ -118,11 +128,14 @@ export async function javaRunnables(ph, lsp, tab, view, { signal } = {}) {
   const plain = stripComments(doc.toString());
   const head = (symbol) => plain.slice(toOffset(doc, symbol.range.start), toOffset(doc, symbol.selectionRange.start));
   const pkg = symbols.find((s) => s.kind === 4)?.name || PACKAGE.exec(plain)?.[1]?.replace(/\s+/g, '') || '';
-  const isTest = /\\src\\test\\/i.test(ph.norm(tab.path));
-  const dir = await moduleOf(ph, tab.path);
+  // Maven이 아니면 JDK로 바로 돌린다: 돌릴 수 있는 테스트(JUnit jar)는 앱이 알아본 것(layout.tests)을 따른다.
+  const direct = isDirect(ph) ? directPlans(ph) : null;
+  const loose = looseMain(ph);
+  const isTest = direct ? !!direct.tests : /\\src\\test\\/i.test(ph.norm(tab.path));
+  const dir = direct ? '' : await moduleOf(ph, tab.path);
   const out = [];
   const at = (symbol) => ({ targetUri: tab.uri, targetSelectionRange: symbol.selectionRange });
-  const make = (label, plan, symbol) => ({ label, title: plan.title, command: `mvn ${argsLine(plan.args)}`, location: at(symbol), java: plan });
+  const make = (label, plan, symbol) => ({ label, title: plan.title, command: `${direct ? 'java' : 'mvn'} ${argsLine(plan.args)}`, location: at(symbol), java: plan });
   for (const type of symbols.filter((s) => [5, 10, 11, 23].includes(s.kind) && s.range && s.selectionRange)) {
     const name = String(type.name).replace(/<.*$/, '').trim();
     if (!new RegExp(`^${IDENT}$`, 'u').test(name)) continue;
@@ -132,14 +145,16 @@ export async function javaRunnables(ph, lsp, tab, view, { signal } = {}) {
     for (const method of (Array.isArray(type.children) ? type.children : []).filter((c) => c?.kind === 6 && c.range && c.selectionRange)) {
       const decl = head(method);
       const mname = String(method.name).replace(/\s*\(.*$/s, '');
-      if (MAIN_NAME.test(String(method.name)) && /\bstatic\b/.test(decl)) {
-        out.push(make(`main ${fqn}`, mainPlan(ph, dir, { fqn, name, spring }), method));
+      if (MAIN_NAME.test(String(method.name)) ? loose || /\bstatic\b/.test(decl) : loose && MAIN_BARE.test(String(method.name))) {
+        out.push(make(`main ${fqn}`, direct ? direct.main({ fqn, name }) : mainPlan(ph, dir, { fqn, name, spring }), method));
       } else if (isTest && TEST_MARK.test(decl) && new RegExp(`^${IDENT}$`, 'u').test(mname)) {
         tests.push(mname);
-        out.push(make(`test ${fqn}#${mname}`, testPlan(ph, dir, `${name}#${mname}`, `테스트: ${name}.${mname}`), method));
+        if (!direct) out.push(make(`test ${fqn}#${mname}`, testPlan(ph, dir, `${name}#${mname}`, `테스트: ${name}.${mname}`), method));
+        // JUnit 4의 실행기는 메서드 하나만 돌리지 못한다: 클래스의 ▶만 단다.
+        else if (direct.tests === 'junit5') out.push(make(`test ${fqn}#${mname}`, direct.test({ fqn, name }, mname), method));
       }
     }
-    if (tests.length) out.push(make(`test-class ${fqn}`, testPlan(ph, dir, name, `테스트: ${name} 전체`), type));
+    if (tests.length) out.push(make(`test-class ${fqn}`, direct ? direct.test({ fqn, name }) : testPlan(ph, dir, name, `테스트: ${name} 전체`), type));
   }
   return out;
 }
@@ -147,34 +162,9 @@ export async function javaRunnables(ph, lsp, tab, view, { signal } = {}) {
 // ───────────────────────── 실행 꼴(spec) ─────────────────────────
 
 /**
- * [출력] 창에 넘길 Maven의 꼴. ph: 프로필 창구(rust.js), deps: { jdk() — JAVA_HOME으로 줄 폴더, installMaven(onLine) — 약속(설치했으면 참),
- * current() — 지금 탭 { path, text } 또는 null }.
+ * 찾은 위치를 여는 함수를 만든다. candidatesOf(runCwd, tail): 패키지 경로(`com\\example\\X.java`)가 있을 만한 전체 경로들.
  */
-export function mavenSpec(ph, deps) {
-  const info = () => ph.data.info || {};
-  const presets = [
-    {
-      id: 'run', label: '실행',
-      hint: () => (info().spring_boot ? 'spring-boot:run' : 'compile exec:java'),
-      async plan() {
-        if (info().spring_boot) return { title: 'mvn spring-boot:run', args: ['spring-boot:run'], cwd: '', env: null };
-        const cur = deps.current();
-        const main = cur && /\.java$/i.test(cur.path) ? mainOfText(cur.path, cur.text) : null;
-        if (main) {
-          const plan = mainPlan(ph, await moduleOf(ph, cur.path), main);
-          if (plan.note) ph.setStatus(plan.note);
-          return plan;
-        }
-        ph.setStatus('지금 파일에 main 메서드가 없어 pom.xml의 exec.mainClass로 실행합니다(main이 있는 파일을 열거나 ▶를 누르세요).');
-        return { title: 'mvn compile exec:java', args: ['compile', 'exec:java'], cwd: '', env: null };
-      },
-    },
-    { id: 'test', label: '테스트', args: ['test'] },
-    { id: 'compile', label: '컴파일', args: ['compile'] },
-    { id: 'package', label: '패키지', args: ['package'] },
-    { id: 'clean', label: 'clean', args: ['clean'] },
-  ];
-
+export function locationOpener(ph, candidatesOf) {
   /** 프로젝트 파일 목록(위치 찾기에 쓴다. 한 번 읽어 30초 동안 쓴다). */
   let files = null, filesAt = 0;
   async function projectFiles() {
@@ -191,14 +181,7 @@ export function mavenSpec(ph, deps) {
     hits.sort((a, b) => Number(/\\src\\test\\/i.test(`\\${b}`)) - Number(/\\src\\test\\/i.test(`\\${a}`)));
     return hits.length ? ph.join(ph.root(), hits[0]) : null;
   }
-  /** 모듈 폴더들(프로젝트 폴더와 pom의 모듈). */
-  const bases = (runCwd) => {
-    const root = ph.root();
-    const list = [runCwd, root, ...(Array.isArray(info().modules) ? info().modules.map((m) => ph.join(root, String(m))) : [])];
-    return [...new Set(list.filter(Boolean).map((b) => ph.norm(b)))];
-  };
-
-  async function open(found, { runCwd, openAt, openUri }) {
+  return async function open(found, { runCwd, openAt, openUri }) {
     if (found.kind === 'compile') return openAt(found.path, found.line - 1, Math.max(0, found.col - 1), { tabWidth: 8 });
     let parts = found.kind === 'stack' ? found.cls.split('.') : found.cls.split('.');
     let file = found.file;
@@ -209,9 +192,9 @@ export function mavenSpec(ph, deps) {
     }
     const pkg = parts.slice(0, -1);
     const tail = [...pkg, file].join('\\');
-    // ① 원본 폴더(src\main\java·src\test\java)에서 패키지 경로로
+    // ① 소스 폴더(Maven: src\main\java·src\test\java)에서 패키지 경로로
     if (pkg.length || found.kind === 'stack') {
-      const candidates = bases(runCwd).flatMap((base) => [ph.join(base, `src\\main\\java\\${tail}`), ph.join(base, `src\\test\\java\\${tail}`)]);
+      const candidates = candidatesOf(runCwd, tail);
       const stamps = await ph.invoke('rust_stamps', { root: ph.root(), paths: candidates }).catch(() => []);
       const hit = candidates.find((_, index) => stamps[index] != null);
       if (hit) return openAt(hit, found.line - 1, 0);
@@ -227,12 +210,24 @@ export function mavenSpec(ph, deps) {
       if (typeof uri === 'string' && uri) return openUri(uri, found.line - 1);
     } else if (found.kind === 'stack' && !lsp) {
       ph.setStatus('라이브러리의 위치는 분석 서버가 준비된 뒤에 열 수 있습니다.');
+      return true; // 까닭을 알렸다: "열 수 없는 위치" 글로 덮지 않는다
     }
     return false;
-  }
+  };
+}
 
+/** 띄우지 못했을 때(JDK·Maven이 없음) 묻고 받는 함수를 만든다. */
+export function mavenFailed(ph, deps) {
   /** Maven이 없어 띄우지 못했다: 받을지 묻고 받는다(설치 과정을 [출력]에 적는다). 설치했으면 참(같은 실행을 다시 한다). */
-  async function failed(err, { write }) {
+  return async function failed(err, { write }) {
+    if (/^no-jdk/.test(err)) {
+      const major = await deps.suggestJdk();
+      if (!confirm(`${err.replace(/^no-jdk:\s*/, '')}\n\nEclipse Temurin ${major} JDK를 GitHub(adoptium)에서 받아 sha256을 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?`)) {
+        write('도구 줄의 [JDK] 버튼에서 JDK를 고르거나 설치한 뒤 다시 실행하세요.');
+        return false;
+      }
+      return deps.installJdk(major, (line) => write(line));
+    }
     if (!/^no-maven/.test(err)) return false;
     const ok = confirm('Maven을 찾지 못했습니다(프로젝트에 mvnw.cmd가 없고 PATH에도 mvn이 없습니다).\n\nrepo.maven.apache.org에서 Maven 3.10.2(약 9MB)를 받아 sha512를 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?');
     if (!ok) { write('Maven을 설치하거나 PATH에 넣은 뒤 다시 실행하세요. 빈 화면의 [도구]에서도 설치할 수 있습니다.'); return false; }
@@ -246,8 +241,47 @@ export function mavenSpec(ph, deps) {
       write(`Maven을 설치하지 못했습니다: ${e}`);
       return false;
     }
-  }
+  };
+}
 
+/**
+ * [출력] 창에 넘길 Maven의 꼴. ph: 프로필 창구(rust.js), deps: { jdk() — JAVA_HOME으로 줄 프로젝트 JDK 폴더의 약속(없으면 빈 글),
+ * installJdk(major, onLine) — 약속(설치했으면 참), suggestJdk() — 권할 Temurin의 주 판의 약속, installMaven(onLine) — 약속(설치했으면 참),
+ * current() — 지금 탭 { path, text } 또는 null }.
+ */
+export function mavenSpec(ph, deps) {
+  const info = () => ph.data.info || {};
+  const presets = [
+    {
+      id: 'run', label: '실행',
+      hint: () => (info().spring_boot ? 'spring-boot:run' : 'compile exec:java'),
+      async plan() {
+        if (info().spring_boot) return { title: 'mvn spring-boot:run', args: ['spring-boot:run'], cwd: '', env: null };
+        const cur = deps.current();
+        const main = mainOf(ph, cur);
+        if (main) {
+          const plan = mainPlan(ph, await moduleOf(ph, cur.path), main);
+          if (plan.note) ph.setStatus(plan.note);
+          return plan;
+        }
+        ph.setStatus('지금 파일에 main 메서드가 없어 pom.xml의 exec.mainClass로 실행합니다(main이 있는 파일을 열거나 ▶를 누르세요).');
+        return { title: 'mvn compile exec:java', args: ['compile', 'exec:java'], cwd: '', env: null };
+      },
+    },
+    { id: 'test', label: '테스트', args: ['test'] },
+    { id: 'compile', label: '컴파일', args: ['compile'] },
+    { id: 'package', label: '패키지', args: ['package'] },
+    { id: 'clean', label: 'clean', args: ['clean'] },
+  ];
+
+  /** 모듈 폴더들(프로젝트 폴더와 pom의 모듈). */
+  const bases = (runCwd) => {
+    const root = ph.root();
+    const list = [runCwd, root, ...(Array.isArray(info().modules) ? info().modules.map((m) => ph.join(root, String(m))) : [])];
+    return [...new Set(list.filter(Boolean).map((b) => ph.norm(b)))];
+  };
+  const open = locationOpener(ph, (runCwd, tail) => bases(runCwd).flatMap((base) => [ph.join(base, `src\\main\\java\\${tail}`), ph.join(base, `src\\test\\java\\${tail}`)]));
+  const failed = mavenFailed(ph, deps);
   return {
     program: 'mvn',
     label: 'Java 프로젝트',
@@ -257,8 +291,8 @@ export function mavenSpec(ph, deps) {
     emptyHint: 'Maven 인자를 입력하세요(예: verify -DskipTests).',
     stopTip: '실행 중인 Maven과 그것이 띄운 프로그램(Spring Boot 앱 등)을 모두 끝냅니다 (Shift+F5)',
     strip: /^(?:\.[\\/])?mvnw?(?:\.cmd)?$/i,
-    start: (invoke, base) => invoke('java_run_start', {
-      root: base.root, cwd: base.cwd, jdk: deps.jdk() || null, args: base.args, cols: base.cols, rows: base.rows, onOutput: base.onOutput,
+    start: async (invoke, base) => invoke('java_run_start', {
+      root: base.root, cwd: base.cwd, jdk: (await deps.jdk()) || null, args: base.args, cols: base.cols, rows: base.rows, onOutput: base.onOutput,
     }),
     findLocations: findMavenLocations,
     open,

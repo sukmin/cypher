@@ -370,6 +370,25 @@ function blocks(root, text, ctx, depth) {
   endPara();
 }
 
+/**
+ * 자바 문서 주석의 HTML → Markdown 글. jdtls는 매개변수 정보의 문서를 바꾸지 않고 그대로 준다(호버는 바꿔 준다).
+ * 흔한 태그만 바꾸고 나머지 태그는 지운다. `<` 뒤가 태그 이름이 아니면(`a < b`) 글자로 둔다.
+ */
+export function fromJavadoc(text) {
+  return text.slice(0, MAX_TEXT)
+    .replace(/\{@(?:code|literal)\s+([^{}]{1,500})\}/g, (_, code) => `\`${code.replace(/</g, '&lt;').replace(/>/g, '&gt;')}\``)
+    .replace(/\{@(?:link|linkplain|value)\s+([^{}\s]{1,300})(?:\s+([^{}]{1,300}))?\}/g, (_, name, label) => `\`${label || name.replace(/^#/, '').replace('#', '.')}\``)
+    .replace(/<\/?(?:code|tt)>/gi, '`')
+    .replace(/<\/?(?:b|strong)>/gi, '**')
+    .replace(/<\/?(?:i|em)>/gi, '*')
+    .replace(/<li>\s*/gi, '\n- ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:p|ul|ol|dl|dt|dd|pre|blockquote|table|tr|div|h[1-6])(?:\s[^<>]{0,300})?\/?>/gi, '\n\n')
+    .replace(/<\/?[a-z][a-z0-9]{0,15}(?:\s[^<>]{0,300})?\/?>/gi, '')
+    .replace(/&(lt|gt|amp|quot|nbsp|#39);/g, (_, name) => ({ lt: '<', gt: '>', amp: '&', quot: '"', nbsp: ' ', '#39': "'" })[name])
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** LSP의 MarkupContent · MarkedString · MarkedString[] → Markdown 글. */
 export function markupText(contents) {
   if (contents == null) return '';

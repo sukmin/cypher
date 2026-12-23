@@ -1,4 +1,4 @@
-// Java 프로젝트의 [새 프로젝트…]: Maven 템플릿(앱이 파일을 쓴다) 또는 Spring Boot(start.spring.io에서 zip을 받아 앱이 푼다).
+// Java 프로젝트의 [새 프로젝트…]: Maven 템플릿(앱이 파일을 쓴다), Spring Boot(start.spring.io에서 zip을 받아 앱이 푼다), 순수 자바(src\Main.java).
 //
 // - Maven: 그룹(groupId)·이름(artifactId)·패키지·자바 판 → java_new_project. pom.xml(JUnit 5, exec.mainClass), App.java, AppTest.java, .gitignore.
 // - Spring Boot: 이 칸을 고를 때 start.spring.io의 메타데이터(java_initializr_meta)를 받는다. Spring Boot 판·자바 판·패키징·설정 파일 형식·
@@ -106,7 +106,7 @@ export function showNewJavaProject(host, box, opts) {
     wrap.append(input, ` ${label}`);
     return wrap;
   };
-  kinds.append(make('span', '', '종류'), radio('maven', 'Maven', true), radio('spring', 'Spring Boot', false));
+  kinds.append(make('span', '', '종류'), radio('maven', 'Maven', true), radio('spring', 'Spring Boot', false), radio('plain', '순수 자바', false));
 
   const $group = text('com.example');
   const $artifact = text('', 'demo');
@@ -138,14 +138,16 @@ export function showNewJavaProject(host, box, opts) {
   springFields.append(field('Spring Boot', $boot), field('패키징', $packaging), field('설정 파일', $config), field('의존성', $search), depsEl, $picked);
   spring.append(springNote, springFields);
 
+  // Maven·Spring Boot만
+  const groupRow = field('그룹', $group), packageRow = field('패키지', $package), javaRow = field('자바', $java);
   const where = make('div', 'rust-form-where');
   const message = make('div', 'rust-form-msg');
   const create = button('만들기', '', () => submit());
   const cancel = button('취소', '', () => host.renderEmpty());
   const actions = make('div', 'empty-actions');
   actions.append(create, cancel);
-  form.append(make('div', 'empty-title', '새 Java 프로젝트'), kinds, field('그룹', $group), field('이름', $artifact), field('패키지', $package),
-    field('둘 곳', $parent, browse), field('자바', $java), spring, git, where, actions, message);
+  form.append(make('div', 'empty-title', '새 Java 프로젝트'), kinds, groupRow, field('이름', $artifact), packageRow,
+    field('둘 곳', $parent, browse), javaRow, spring, git, where, actions, message);
 
   const kind = () => form.querySelector(`input[name="java-kind-${item.key}"]:checked`)?.value || 'maven';
   const values = () => ({
@@ -167,20 +169,27 @@ export function showNewJavaProject(host, box, opts) {
   for (const input of [$group, $artifact, $package, $parent]) input.addEventListener('keydown', onEnter);
   $search.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) ev.preventDefault(); });
 
-  // 자바 판: Maven은 설치된 JDK 이하의 LTS(25·21·17), Spring Boot는 메타데이터의 것.
-  let jdkMajor = 0;
+  // 자바 판: Maven은 8·11·17·21·25와 찾은 JDK의 판(처음 값은 JDK가 있는 LTS 가운데 가장 새 것), Spring Boot는 메타데이터의 것.
+  let jdkMajors = [];
+  let javaPicked = ''; // 사용자가 고른 판: 목록을 다시 채워도 그대로 둔다
+  $java.onchange = () => { javaPicked = $java.value; };
+  const keepJava = () => { if (javaPicked && [...$java.options].some((option) => option.value === javaPicked)) $java.value = javaPicked; };
   function fillJava() {
+    const top = Math.max(0, ...jdkMajors);
     if (kind() === 'spring' && metaCache) {
       const list = metaCache.java.values.map((v) => [v.id, v.name]);
-      const fits = list.map(([id]) => Number(id)).filter((n) => !jdkMajor || n <= jdkMajor).sort((a, b) => b - a);
+      const fits = list.map(([id]) => Number(id)).filter((n) => !top || n <= top).sort((a, b) => b - a);
       fillSelect($java, list, String(fits[0] ?? metaCache.java.default ?? ''));
+      keepJava();
       return;
     }
-    const list = [25, 21, 17].filter((n) => !jdkMajor || n <= jdkMajor);
-    if (!list.length) list.push(17);
-    fillSelect($java, list.map((n) => [String(n), String(n)]), String(list[0]));
+    const lts = [25, 21, 17, 11, 8];
+    const list = [...new Set([...lts, ...jdkMajors])].sort((a, b) => b - a);
+    const first = lts.find((n) => jdkMajors.includes(n)) ?? lts.find((n) => n <= top) ?? 17;
+    fillSelect($java, list.map((n) => [String(n), jdkMajors.includes(n) || !jdkMajors.length ? String(n) : `${n} (JDK 없음)`]), String(first));
+    keepJava();
   }
-  Promise.resolve(opts.tools({ root: '' })).then((found) => { jdkMajor = found?.jdk?.major || 0; fillJava(); }).catch(() => {});
+  Promise.resolve(opts.tools()).then((found) => { jdkMajors = [...new Set((found?.jdks || []).filter((jdk) => jdk.compiler && jdk.major >= 8).map((jdk) => jdk.major))]; fillJava(); }).catch(() => {});
 
   function renderDeps() {
     depsEl.replaceChildren();
@@ -235,9 +244,10 @@ export function showNewJavaProject(host, box, opts) {
     return metaCache;
   }
   async function switchKind() {
-    const isSpring = kind() === 'spring';
+    const isSpring = kind() === 'spring', isPlain = kind() === 'plain';
     spring.hidden = !isSpring;
-    create.title = isSpring ? 'start.spring.io에서 프로젝트를 받아 만들기' : 'Maven 템플릿으로 만들기';
+    for (const row of [groupRow, packageRow, javaRow]) row.hidden = isPlain;
+    create.title = isSpring ? 'start.spring.io에서 프로젝트를 받아 만들기' : isPlain ? 'src\\Main.java가 든 폴더 만들기(빌드 도구 없음)' : 'Maven 템플릿으로 만들기';
     message.textContent = '';
     if (!isSpring) { fillJava(); return; }
     const meta = await loadMeta();
@@ -254,7 +264,8 @@ export function showNewJavaProject(host, box, opts) {
 
   async function submit() {
     const v = values();
-    const problem = problemOf(v);
+    const isPlain = kind() === 'plain';
+    const problem = isPlain && !v.artifact ? '이름을 적어 주세요.' : problemOf(isPlain ? { ...v, group: 'a', pkg: 'a' } : v);
     if (problem) { message.textContent = problem; return; }
     if (!host.absolute(v.parent)) { message.textContent = '둘 곳은 전체 경로로 적어 주세요.'; $parent.focus(); return; }
     const isSpring = kind() === 'spring';
@@ -268,6 +279,7 @@ export function showNewJavaProject(host, box, opts) {
           parent: v.parent, boot: $boot.value, java: $java.value, group: v.group, artifact: v.artifact, package: v.pkg,
           packaging: $packaging.value, config: $config.value, dependencies: [...picked], vcs: $git.checked,
         })
+        : isPlain ? await invoke('java_new_plain', { parent: v.parent, name: v.artifact, vcs: $git.checked })
         : await invoke('java_new_project', { parent: v.parent, group: v.group, artifact: v.artifact, package: v.pkg, java: Number($java.value), vcs: $git.checked });
       if (made.note) host.setStatus(made.note);
       await host.openProject(made.path, { created: true });

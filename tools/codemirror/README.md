@@ -70,17 +70,24 @@ properties 모드). 이것들이 쓰는 state·view·language·autocomplete·`@l
 | `.java` | `java()` (언어 객체는 `javaLanguage`) |
 | `pom.xml`, `.xml` | `xml()` (`xmlLanguage`). 태그 자동 닫기가 기본으로 켜진다(`xml({ autoCloseTags: false })`로 끔) |
 | `.yml`, `.yaml` (`application.yml`) | `yaml()` (`yamlLanguage`) |
-| `.properties` (`application.properties`) | `StreamLanguage.define(properties)` — TOML과 같은 옛 방식 모드 |
+| `.properties` (`application.properties`) | `ui/rust-langs.js`의 설정 모드(묶음의 `properties`는 이름만 남겨 두었다) |
 
-```js
-import { java, xml, yaml, properties, StreamLanguage } from './vendor/codemirror/cm.js';
-const lang = { java: java(), xml: xml(), yml: yaml(), yaml: yaml(), properties: StreamLanguage.define(properties) }[ext];
-```
+## 그 밖의 언어(HTML·Vue·JS·SQL·Dockerfile 등)
+
+파일 이름 → 언어, 언어 → 문법, 상태줄 이름(`LANG_NAME`), 코드 블록 이름(`fenceOf`)은 모두 `ui/rust-langs.js`에 있다
+(`ui/rust-editor.js`가 다시 내보낸다). 언어를 더할 때는 `entry.js`에 내보내기를 더해 묶고, 그 파일의 `TABLE`과 `BY_EXT`·`BY_NAME`에 적는다.
+
+- Lezer 문법: `lang-javascript`(JS·TS·JSX·TSX), `lang-html`, `lang-css`, `lang-sass`, `lang-less`, `lang-vue`, `lang-sql`, `lang-python`,
+  `lang-go`, `lang-php`, `lang-cpp`, `lang-markdown`. 옛 방식 모드(`legacy-modes` 6.5.5): shell, powershell, groovy, clike(Kotlin·Scala·C#·Dart·
+  Objective-C), ruby, lua, perl, swift, protobuf, cmake, velocity, jinja2, r.
+- `ui/rust-langs.js`에 직접 둔 모드: Dockerfile·nginx·diff(legacy-modes의 것은 가리는 것이 적거나 틀려서), Makefile, 배치 파일, 설정(.properties·.ini·.env),
+  무시 목록, .http, 주석 있는 JSON.
+- 템플릿(JSP·EJS·ERB·FreeMarker·Handlebars)은 `<% … %>`·`${ … }`·`{{ … }}`를 먼저 가르고 나머지만 이어서 HTML로 읽는다(`parseMixed`의 겹쳐 읽기, lang-php와 같은 방법).
+- SQL은 따옴표 없는 한글 이름이 오류 노드가 되어, 파서에 ASCII가 아닌 글자를 영문자로 바꿔 읽힌다.
+- 묶음 크기: 621,635 → 1,237,511바이트(gzip 209,120 → 424,831). `deno.lock`에는 새 패키지만 더해졌고 기존 판은 그대로다.
 
 ## 들어 있는 것
 
-state, view, language, commands, search, autocomplete, lint, lang-rust(고친 것, 위), lang-json, lang-java, lang-xml, lang-yaml,
-legacy-modes의 toml·properties 모드, @lezer/highlight(`tags` 등), @lezer/common(`NodeProp` 등).
-새로 내보내는 이름: `java`, `javaLanguage`, `xml`, `xmlLanguage`, `yaml`, `yamlLanguage`, `properties`(나머지 327개 이름은 그대로).
-Markdown 강조는 묶음을 키우지 않으려고 `ui/rust-editor.js`의 작은 StreamLanguage 모드로 한다
-(`@codemirror/lang-markdown`은 lang-html·css·javascript까지 끌어온다).
+state, view, language, commands, search, autocomplete, lint, lang-rust(고친 것, 위), lang-json, lang-java, lang-xml, lang-yaml, 위 "그 밖의 언어"의 것,
+@lezer/highlight(`tags` 등), @lezer/common(`NodeProp`·`Parser`·`parseMixed` 등). 이미 내보낸 이름은 빼지 않는다.
+Markdown은 lang-html이 어차피 들어 있어 `lang-markdown`으로 한다(코드 블록 안도 그 언어로 칠한다). 편집 동작(목록 이어 쓰기 등)은 껐다.

@@ -6,69 +6,19 @@
 import {
   EditorState, EditorView, Compartment, Prec, keymap, lineNumbers, highlightActiveLineGutter, highlightSpecialChars, drawSelection,
   dropCursor, rectangularSelection, crosshairCursor, highlightActiveLine, history, defaultKeymap, historyKeymap, indentWithTab,
-  foldGutter, foldKeymap, indentOnInput, bracketMatching, syntaxHighlighting, HighlightStyle, StreamLanguage, indentUnit,
+  foldGutter, foldKeymap, indentOnInput, bracketMatching, syntaxHighlighting, HighlightStyle, indentUnit,
   closeBrackets, closeBracketsKeymap, search, searchKeymap, highlightSelectionMatches, openSearchPanel, gotoLine,
-  lintGutter, setDiagnostics, nextDiagnostic, previousDiagnostic, tags as t, rust, json, toml, Transaction,
-  java, xml, yaml, properties,
+  lintGutter, setDiagnostics, nextDiagnostic, previousDiagnostic, tags as t, Transaction,
 } from './vendor/codemirror/cm.js';
 import { toOffset } from './rust-lsp.js';
+import { langOf, support, indentOf, tooLong } from './rust-langs.js';
+
+// 언어(파일 이름 → 언어, 상태줄 이름, 코드 블록 이름)는 rust-langs.js에 있다. 쓰는 쪽은 편집기와 함께 여기서 가져온다.
+export { langOf, LANG_NAME, fenceOf } from './rust-langs.js';
 
 /** 이보다 긴 파일과 이보다 긴 줄이 있는 파일은 문법 강조·분석 없이 연다(멈추지 않게). */
 export const LARGE_TEXT = 2_000_000;
 export const LONG_LINE = 20_000;
-
-// ───────────────────────── 언어 ─────────────────────────
-
-/** 작은 Markdown 강조(제목·인용·목록·코드·강조·링크). @codemirror/lang-markdown은 lang-html까지 끌어와 묶음이 커져서 직접 둔다. */
-const markdownMode = {
-  name: 'markdown',
-  startState: () => ({ fence: false }),
-  copyState: (state) => ({ ...state }),
-  token(stream, state) {
-    if (stream.sol()) {
-      if (stream.match(/^\s*(```|~~~)/)) { state.fence = !state.fence; stream.skipToEnd(); return 'meta'; }
-      if (state.fence) { stream.skipToEnd(); return 'monospace'; }
-      if (stream.match(/^#{1,6}(\s.*)?$/)) return 'heading';
-      if (stream.match(/^\s*>.*$/)) return 'quote';
-      if (stream.match(/^\s*([-*+]|\d+[.)])(?=\s)/)) return 'list';
-    }
-    if (state.fence) { stream.skipToEnd(); return 'monospace'; }
-    if (stream.match(/^`[^`]*`/)) return 'monospace';
-    if (stream.match(/^(\*\*|__)(?=\S)(.*?\S)\1/)) return 'strong';
-    if (stream.match(/^([*_])(?=\S)([^*_]*?\S)\1/)) return 'emphasis';
-    if (stream.match(/^!?\[[^\]]*\]\([^)]*\)/)) return 'link';
-    if (stream.match(/^<https?:\/\/[^>]*>/)) return 'url';
-    if (stream.match(/^<!--.*?(-->|$)/)) return 'comment';
-    stream.next();
-    stream.eatWhile(/[^`*_![<]/);
-    return null;
-  },
-};
-
-const LANGS = {
-  rust: () => rust(),
-  toml: () => StreamLanguage.define(toml),
-  markdown: () => StreamLanguage.define(markdownMode),
-  json: () => json(),
-  java: () => java(),
-  xml: () => xml(),
-  yaml: () => yaml(),
-  properties: () => StreamLanguage.define(properties),
-};
-
-/** 파일 이름으로 언어를 정한다(없으면 ''). */
-export function langOf(path) {
-  const name = String(path).split(/[\\/]/).pop().toLowerCase();
-  if (name.endsWith('.rs')) return 'rust';
-  if (name.endsWith('.toml') || name === 'cargo.lock') return 'toml';
-  if (name.endsWith('.md') || name.endsWith('.markdown')) return 'markdown';
-  if (name.endsWith('.json')) return 'json';
-  if (name.endsWith('.java')) return 'java';
-  if (name.endsWith('.xml') || name.endsWith('.xsd') || name.endsWith('.xsl')) return 'xml';
-  if (name.endsWith('.yml') || name.endsWith('.yaml')) return 'yaml';
-  if (name.endsWith('.properties')) return 'properties';
-  return '';
-}
 
 /** 너무 커서 강조·분석 없이 열 글인지. */
 export function isLarge(text) {
@@ -85,28 +35,36 @@ export function isLarge(text) {
 
 // ───────────────────────── 모양 ─────────────────────────
 
-/** 문법 강조: 코드 보기 항목과 같은 색 변수(--c-*)를 쓴다. */
+/**
+ * 문법 강조: 코드 보기 항목과 같은 색 변수(--c-*)를 쓴다. 태그가 여기 없으면 그 태그의 부모(예: heading1 → heading)의 색을 따른다.
+ * 연산자·괄호·쉼표와 보통 변수 이름은 일부러 색을 주지 않는다(글자색 그대로).
+ */
 export const highlightStyle = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword, t.modifier, t.self], color: 'var(--c-kw)' },
   { tag: [t.typeName, t.className, t.namespace], color: 'var(--c-ty)' },
-  { tag: [t.function(t.definition(t.variableName)), t.definition(t.typeName)], color: 'var(--c-def)' },
+  { tag: [t.function(t.definition(t.variableName)), t.function(t.definition(t.propertyName)), t.definition(t.typeName), t.definition(t.className)], color: 'var(--c-def)' },
   { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'var(--c-call)' },
-  { tag: [t.constant(t.variableName), t.bool, t.null, t.atom], color: 'var(--c-cn)' },
-  { tag: [t.number, t.integer, t.float], color: 'var(--c-num)' },
-  { tag: [t.string, t.character, t.special(t.string), t.monospace], color: 'var(--c-str)' },
-  { tag: t.escape, color: 'var(--c-esc)' },
+  { tag: [t.constant(t.variableName), t.bool, t.null, t.atom, t.color], color: 'var(--c-cn)' },
+  { tag: [t.number, t.integer, t.float, t.unit], color: 'var(--c-num)' },
+  { tag: [t.string, t.character, t.special(t.string), t.monospace, t.attributeValue], color: 'var(--c-str)' },
+  { tag: [t.escape, t.regexp, t.special(t.brace)], color: 'var(--c-esc)' },
   { tag: [t.lineComment, t.blockComment, t.comment], color: 'var(--c-com)', fontStyle: 'italic' },
-  { tag: t.docComment, color: 'var(--c-doc)', fontStyle: 'italic' },
-  { tag: t.macroName, color: 'var(--c-mac)' },
+  { tag: [t.docComment, t.docString], color: 'var(--c-doc)', fontStyle: 'italic' },
+  { tag: [t.macroName, t.standard(t.variableName), t.standard(t.name)], color: 'var(--c-mac)' },
   { tag: t.labelName, color: 'var(--c-mac)', fontStyle: 'italic' },
-  { tag: [t.attributeName, t.annotation, t.meta, t.processingInstruction], color: 'var(--c-ann)' },
-  { tag: [t.propertyName, t.special(t.variableName)], color: 'var(--c-prop)' },
+  { tag: [t.tagName, t.angleBracket], color: 'var(--c-tag)' },
+  { tag: t.attributeName, color: 'var(--c-attr)' },
+  { tag: [t.annotation, t.meta, t.processingInstruction, t.documentMeta], color: 'var(--c-ann)' },
+  { tag: [t.propertyName, t.special(t.variableName), t.special(t.name)], color: 'var(--c-prop)' },
   { tag: t.heading, color: 'var(--c-def)', fontWeight: 'bold' },
   { tag: t.strong, fontWeight: 'bold' },
   { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
   { tag: [t.link, t.url], color: 'var(--c-attr)', textDecoration: 'underline' },
-  { tag: t.quote, color: 'var(--c-com)' },
-  { tag: t.list, color: 'var(--c-kw)' },
+  { tag: [t.quote, t.contentSeparator], color: 'var(--c-com)' },
+  { tag: t.inserted, color: 'var(--c-add)' },
+  { tag: t.deleted, color: 'var(--c-del)' },
+  { tag: t.changed, color: 'var(--c-mod)' },
   { tag: t.invalid, color: 'var(--c-del)' },
 ]);
 
@@ -157,14 +115,14 @@ export const phrases = EditorState.phrases.of({
 
 /** 언어(문법 강조)를 담는 칸. 모든 편집기가 같은 칸을 쓴다(칸은 열쇠일 뿐이다): 이름을 바꿔 확장자가 바뀌면 setLanguage로 갈아 끼운다. */
 const languageSlot = new Compartment();
-const languageOf = (path, large) => {
-  const lang = large ? '' : langOf(path);
-  return lang && LANGS[lang] ? LANGS[lang]() : [];
+const languageOf = (path, large, length) => {
+  const lang = langOf(path);
+  return (!large && !tooLong(lang, length) && support(lang)) || [];
 };
 
 /** 열린 편집기의 언어를 파일 이름에 맞춰 다시 정한다(이름을 바꿔 확장자가 바뀌었을 때, 다시 읽어 큰 파일이 됐을 때). */
 export function setLanguage(view, path, large = false) {
-  view.dispatch({ effects: languageSlot.reconfigure(languageOf(path, large)) });
+  view.dispatch({ effects: languageSlot.reconfigure(languageOf(path, large, view.state.doc.length)) });
 }
 
 /** 읽기 전용 여부를 담는 칸(다시 읽은 파일이 읽지 못한 글자를 품게 되면 읽기 전용으로 바꾼다). */
@@ -218,11 +176,11 @@ export function createState({ text, path, readOnly = false, large = false, keys 
       highlightActiveLine(),
       highlightSelectionMatches(),
       search({ top: true }),
-      indentUnit.of('    '),
+      indentUnit.of(indentOf(text)),
       EditorState.tabSize.of(4),
       syntaxHighlighting(highlightStyle),
       editorTheme,
-      languageSlot.of(languageOf(path, large)),
+      languageSlot.of(languageOf(path, large, text.length)),
       readOnlySlot.of(EditorState.readOnly.of(readOnly)),
       Prec.high(keymap.of([
         ...keys,

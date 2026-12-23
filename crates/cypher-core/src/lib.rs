@@ -6,6 +6,8 @@ pub mod config;
 pub mod health;
 pub mod http;
 pub mod java_ide;
+pub mod java_layout;
+pub mod java_tomcat;
 pub mod links;
 pub mod magnet;
 pub mod profile;

@@ -24,7 +24,7 @@ import {
   completionStatus, syntaxTree, indentUnit, pickedCompletion, acceptCompletion, selectedCompletion, insertNewlineAndIndent,
 } from './vendor/codemirror/cm.js';
 import { toOffset, toPosition, StaleError } from './rust-lsp.js';
-import { renderMarkdown, markupText, highlightInto } from './rust-markdown.js';
+import { renderMarkdown, markupText, fromJavadoc, highlightInto } from './rust-markdown.js';
 import { editsToChanges, whenNotComposing } from './rust-edit.js';
 
 const MAX_ITEMS = 3000;
@@ -320,9 +320,10 @@ function signatureDom(help, lang = 'rust') {
     head.append(count);
   }
   dom.append(head);
-  const paramDoc = markupText(param?.documentation).trim();
+  const textOf = (given) => (lang === 'java' && typeof given === 'string' ? fromJavadoc(given) : markupText(given)).trim();
+  const paramDoc = textOf(param?.documentation);
   if (paramDoc) dom.append(renderMarkdown(paramDoc, { className: 'rust-signature-doc', lang }));
-  const doc = markupText(sig.documentation).trim();
+  const doc = textOf(sig.documentation);
   if (doc) dom.append(renderMarkdown(doc.length > 1200 ? `${doc.slice(0, 1200)}…` : doc, { className: 'rust-signature-doc', lang }));
   return dom;
 }

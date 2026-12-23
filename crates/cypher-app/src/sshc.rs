@@ -12,6 +12,7 @@
 //!   Pageant에서 찾는다. 서버의 키는 `~/.ssh/known_hosts`로 확인하고, 처음 보는 서버는 물어본 뒤 거기에 적는다.
 
 use cypher_core::ssh::{self as rules, HostKey, HostSettings, SshTarget};
+use cypher_pty::{flow_cost, FLOW_LIMIT};
 use russh::client::{self, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect, MethodKind, Pty};
@@ -279,6 +280,8 @@ enum Input {
 pub struct SshTerm {
     input: mpsc::UnboundedSender<Input>,
     paused: watch::Sender<bool>,
+    /// 화면으로 보냈지만 화면이 받았다고 알리지 않은 출력(`flow_cost`의 합).
+    in_flight: Arc<AtomicUsize>,
     killed: watch::Sender<bool>,
     conn: Arc<Mutex<Option<Arc<Conn>>>>,
     /// 이 세션이 든 워크스페이스. 사용자가 세션을 다른 워크스페이스로 옮기면 바뀐다(`set_scope`).
@@ -312,13 +315,19 @@ impl SshTerm {
         let slot = conn.clone();
         let scope = Arc::new(Mutex::new(scope));
         let held = scope.clone();
-        let output: Output = Arc::new(on_output);
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let sent = in_flight.clone();
+        let output: Output = Arc::new(move |bytes: &[u8]| {
+            sent.fetch_add(flow_cost(bytes.len()), Ordering::SeqCst);
+            on_output(bytes)
+        });
+        let flow = in_flight.clone();
         tauri::async_runtime::spawn(async move {
-            let mut io = Io { input: input_rx, output, killed: killed_rx, size, ready: Some(Box::new(on_ready)) };
+            let mut io = Io { input: input_rx, output, in_flight: flow, killed: killed_rx, size, ready: Some(Box::new(on_ready)) };
             let code = run(&mut io, spec, env, share, held, saved, paused_rx, slot).await;
             on_exit(code);
         });
-        SshTerm { input, paused, killed, conn, scope }
+        SshTerm { input, paused, in_flight, killed, conn, scope }
     }
 
     /// 이 세션이 다른 워크스페이스로 옮겨졌다(또는 워크스페이스의 이름이 바뀌었다). 쓰고 있는 연결에도 알린다:
@@ -349,6 +358,13 @@ impl SshTerm {
         let _ = self.paused.send(paused);
     }
 
+    /// 화면이 출력을 이만큼(`flow_cost`의 합) 받았다.
+    pub fn ack(&self, amount: usize) {
+        let _ = self.in_flight.try_update(Ordering::SeqCst, Ordering::SeqCst, |now| Some(now.saturating_sub(amount)));
+        // 기다리던 순환이 다시 보게 깨운다(값은 그대로다).
+        self.paused.send_modify(|_| {});
+    }
+
     pub fn kill(&self) {
         let _ = self.killed.send(true);
     }
@@ -363,6 +379,7 @@ impl SshTerm {
 struct Io {
     input: mpsc::UnboundedReceiver<Input>,
     output: Output,
+    in_flight: Arc<AtomicUsize>,
     killed: watch::Receiver<bool>,
     /// 화면의 크기(가로, 세로). 접속·인증하는 동안 바뀐 크기도 적어 두었다가 터미널을 요청할 때 쓴다.
     size: (u16, u16),
@@ -1445,10 +1462,10 @@ async fn shell(io: &mut Io, conn: &Arc<Conn>, mut paused: watch::Receiver<bool>)
 
     let mut code: Option<u32> = None;
     let mut replies = 0u8; // pty·셸 요청의 답(성공/실패)을 센다
-    // 화면이 멈춘 동안(출력을 따라가지 못함) 받은 출력. 이 동안에도 채널을 비워야 같은 연결을 쓰는 다른 세션이 멈추지 않는다.
+    // 화면이 멈춘 동안(출력을 따라가지 못하거나, 보낸 것을 아직 다 받지 못함) 받은 출력. 이 동안에도 채널을 비워야 같은 연결을 쓰는 다른 세션이 멈추지 않는다.
     let mut held: Vec<u8> = Vec::new();
     loop {
-        let stopped = *paused.borrow();
+        let stopped = *paused.borrow() || io.in_flight.load(Ordering::SeqCst) >= FLOW_LIMIT;
         if !stopped && !held.is_empty() {
             // 다시 받기 시작했다: 모아 둔 것을 조각으로 보낸다(그사이 다시 멈추면 나머지는 그대로 둔다).
             let chunk: Vec<u8> = held.drain(..held.len().min(64 * 1024)).collect();
@@ -1683,6 +1700,7 @@ mod tests {
         /// 화면에 그 글이 나올 때까지 기다린다.
         async fn wait_for(&self, text: &str) {
             for _ in 0..500 {
+                self.term.ack(usize::MAX); // 화면처럼 받는 대로 알린다
                 if self.seen.lock().unwrap().contains(text) {
                     return;
                 }
@@ -2108,6 +2126,26 @@ mod tests {
             clone.term.kill();
             probe.wait_exit().await;
             clone.wait_exit().await;
+
+            // 화면이 받았다고 알리지 않으면 한도까지만 보내고, 알리면 나머지가 온다. 그동안에도 복제 세션은 멈추지 않는다.
+            let slow = Probe::start(port, &env, None);
+            slow.wait_for("비밀번호: ").await;
+            slow.term.write(b"secret\r");
+            slow.wait_for("welcome").await;
+            slow.term.ack(usize::MAX);
+            let side = Probe::start(port, &env, slow.term.connection());
+            side.wait_for("welcome").await;
+            slow.term.write(b"flood\r");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let seen = slow.seen.lock().unwrap().len();
+            assert!((FLOW_LIMIT / 2..FLOW_LIMIT * 2).contains(&seen), "{seen}");
+            side.term.write(b"side\r");
+            side.wait_for("echo:side").await;
+            slow.wait_for("flood-end").await;
+            slow.term.kill();
+            side.term.kill();
+            slow.wait_exit().await;
+            side.wait_exit().await;
 
             // 공용 known_hosts에서 막은 키는, 사용자 파일에 그 키가 있어도 접속하지 않는다.
             let global = env.home.join("ssh_known_hosts");

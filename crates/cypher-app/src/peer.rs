@@ -88,6 +88,44 @@ pub fn pid_of(client: SocketAddr, server: SocketAddr) -> Option<u32> {
     None
 }
 
+/// 이 컴퓨터에서 그 포트로 듣고 있는 프로그램의 프로세스 번호(IPv4·IPv6의 모든 주소와 루프백. 다른 주소 하나에만 연 것은 빼고).
+pub fn listener_on(port: u16) -> Option<u32> {
+    const AF_INET6: u32 = 23;
+    const TCP_TABLE_OWNER_PID_LISTENER: u32 = 3;
+    [AF_INET, AF_INET6].into_iter().find_map(|family| {
+        let mut size: u32 = 0;
+        let mut table: Vec<u8> = Vec::new();
+        for _ in 0..4 {
+            let buffer = if table.is_empty() { std::ptr::null_mut() } else { table.as_mut_ptr() };
+            // SAFETY: `table`은 `size` 바이트 이상이고(처음에는 크기만 묻는다), `size`는 유효한 변수다.
+            let result = unsafe { GetExtendedTcpTable(buffer, &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) };
+            if result == 0 && !table.is_empty() {
+                return find_listener(&table, family == AF_INET6, port);
+            }
+            if result != ERROR_INSUFFICIENT_BUFFER && result != 0 {
+                return None;
+            }
+            size = size.saturating_add(4096);
+            table = vec![0u8; size as usize];
+        }
+        None
+    })
+}
+
+/// 듣는 표에서 그 포트의 줄을 찾는다. IPv4 한 줄: 상태, 이쪽 주소(4)·포트, 저쪽 주소·포트, 프로세스 번호.
+/// IPv6 한 줄(56바이트): 이쪽 주소(16)·범위·포트, 저쪽 주소(16)·범위·포트, 상태, 프로세스 번호.
+fn find_listener(table: &[u8], six: bool, port: u16) -> Option<u32> {
+    let word = |at: usize| table.get(at..at + 4).map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]));
+    let (row, address, length, port_at, pid_at) = if six { (56, 0, 16, 20, 52) } else { (ROW, 4, 4, 8, 20) };
+    (0..word(0)? as usize).find_map(|index| {
+        let at = 4 + index * row;
+        let ip = table.get(at + address..at + address + length)?;
+        let number = table.get(at + port_at..at + port_at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]))?;
+        let here = ip.iter().all(|&b| b == 0) || if six { ip[..15].iter().all(|&b| b == 0) && ip[15] == 1 } else { ip[0] == 127 };
+        (number == port && here).then(|| word(at + pid_at)).flatten()
+    })
+}
+
 /// 표에서 "이쪽이 `ip:port`, 저쪽 포트가 `remote_port`"인 줄을 찾아 프로세스 번호를 돌려준다.
 /// 표의 맨 앞 4바이트는 줄 수, 포트는 네트워크 순서(큰 자리 먼저)로 아래 두 바이트에 들어 있다.
 fn find_row(table: &[u8], ip: [u8; 4], port: u16, remote_port: u16) -> Option<u32> {

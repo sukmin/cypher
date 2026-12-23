@@ -29,7 +29,7 @@ const INSTRUCTIONS: &str = "Cypher는 한 업무를 워크스페이스로 묶어
 어려운 조작은 하기 전에 사용자에게 확인하세요. mindmap_write로 마인드맵 항목을 개요 글로, \
 erd_write로 ERD 항목을 erDiagram 표기로 만들거나 고칠 수 있습니다. 이 업무에서 할 일은 todo_write로 TODO 항목(체크 목록)에 \
 적고, 끝낸 것은 todo_check로 체크해 사용자가 진행을 볼 수 있게 합니다. 사용자가 명령 항목으로 돌리는 명령(시험, 개발 서버 등)과 \
-Rust 프로젝트 항목에서 돌리는 cargo와 Java 프로젝트 항목에서 돌리는 Maven의 출력은 run_output으로 읽습니다(명령을 실행하거나 멈추는 것은 사용자가 합니다). \
+Rust 프로젝트 항목에서 돌리는 cargo와 Java 프로젝트 항목에서 돌리는 Maven·Java·톰캣의 출력은 run_output으로 읽습니다(명령을 실행하거나 멈추는 것은 사용자가 합니다). \
 결과물을 사용자의 사이드바에 놓을 수도 있습니다: memo_write(메모 만들기·덧붙이기), image_add(그림 파일을 이미지 항목으로), \
 doc_show(Markdown·글자 파일을 문서 항목으로 보여 주기), table_show(CSV·TSV·JSON 파일을 표 항목으로 보여 주기). \
 이 컴퓨터의 HTML 파일(.html)은 browser_navigate에 그 파일의 전체 경로를 주면 브라우저(사이트 항목)로 열 수 있습니다\
@@ -121,7 +121,7 @@ fn workspace_tools() -> Value {
               "done": { "type": "boolean", "description": "true(기본): 끝냄으로 체크 · false: 체크 풀기" } },
             "required": ["id", "items"] } },
         { "name": "run_output",
-          "description": "명령 항목(사용자가 사이드바에 두고 돌리는 명령: 시험, 빌드, 개발 서버 등)이나 Rust 프로젝트 항목의 [출력](cargo run·test·check·build), Java 프로젝트 항목의 [출력](Maven의 실행·test·compile·package 등)의 상태와 출력의 끝부분을 읽는다. 상태는 실행 중·성공·실패(종료 코드)·멈춤·아직 실행하지 않음 가운데 하나다. 명령을 실행하거나 멈추는 것은 사용자가 한다(이 도구는 읽기만 한다).",
+          "description": "명령 항목(사용자가 사이드바에 두고 돌리는 명령: 시험, 빌드, 개발 서버 등)이나 Rust 프로젝트 항목의 [출력](cargo run·test·check·build), Java 프로젝트 항목의 [출력](Maven의 실행·test·compile·package 등, JDK로 바로 한 컴파일·실행, 톰캣에서 실행)의 상태와 출력의 끝부분을 읽는다. 상태는 실행 중·성공·실패(종료 코드)·멈춤·아직 실행하지 않음 가운데 하나다. 명령을 실행하거나 멈추는 것은 사용자가 한다(이 도구는 읽기만 한다).",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "integer", "description": "명령 항목이나 Rust·Java 프로젝트 항목의 번호(cypher_items가 준 번호)" },
               "lines": { "type": "integer", "description": "읽을 줄 수(끝에서부터). 기본 80, 400까지." } },

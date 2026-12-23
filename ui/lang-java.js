@@ -1,4 +1,4 @@
-// 프로젝트 항목의 언어 프로필: Java(Maven 프로젝트, Eclipse JDT Language Server = jdtls).
+// 프로젝트 항목의 언어 프로필: Java(Maven·Eclipse·순수 자바 프로젝트, Eclipse JDT Language Server = jdtls).
 //
 // 모양은 lang-rust.js와 같다(rust.js의 createProject가 쓴다). jdtls를 다루는 법은 target\java-ide\SPIKE.md 2절을 따른다:
 // - 준비됨의 기준은 language/status의 ServiceReady다(initialize 답 뒤에도 프로젝트를 가져오는 동안은 "시작 중").
@@ -6,14 +6,17 @@
 // - jdtls는 디스크의 변경을 스스로 알아채지 못한다: 앱의 폴더 감시({"$cypher":"files"})를 workspace/didChangeWatchedFiles로 넘긴다.
 // - 라이브러리·JDK의 정의는 jdt:// URI로 온다: java/classFileContents로 글을 받아 읽기 전용 탭(경로 `jdt:\…`)으로 연다.
 // - Lombok: 준비된 뒤 클래스패스에 lombok jar가 있으면 그 jar를 -javaagent로 주어 서버를 한 번 다시 띄운다(프로젝트마다 기억, 신뢰한 프로젝트만).
-// 실행(Maven, [출력] 창과 ▶)은 java-run.js, 새 프로젝트(Maven 템플릿·Spring Initializr)는 java-new.js에 있다.
+// JDK(프로젝트마다 고르기, Temurin 받기, 도구 줄의 버튼)는 java-jdk.js, 실행(Maven, [출력] 창과 ▶)은 java-run.js,
+// 톰캣(고르기·받기, 웹 프로젝트를 톰캣에서 실행)은 java-tomcat.js, 새 프로젝트(Maven 템플릿·Spring Initializr)는 java-new.js에 있다.
 
 import { pathToUri, uriToPath } from './rust-lsp.js';
+import { fenceOf } from './rust-langs.js';
 import { mavenSpec, javaRunnables } from './java-run.js';
+import { directSpec, editOnlyOf, isOutput, layoutOf, layoutWarning, specByKind } from './java-plain.js';
 import { showNewJavaProject } from './java-new.js';
+import { libraryTomcat, refreshTomcat, tomcatButton, tomcatNotice, withTomcat } from './java-tomcat.js';
+import { forgetTools, installForProject, installTemurin, javaTools, jdkButton, jdkLine, launchKey, projectTools, refreshJdk, showJdkMenu, wantedJava } from './java-jdk.js';
 
-/** 사용자가 고른 JDK 폴더(이 컴퓨터에 기억, 명령마다 넘긴다). */
-export const JDK_KEY = 'cypher.java.jdk';
 /** 프로젝트(소문자 경로) → -javaagent로 줄 lombok jar. */
 export const LOMBOK_KEY = 'cypher.java.lombok';
 
@@ -21,12 +24,30 @@ const firstLine = (text) => String(text ?? '').split('\n')[0].slice(0, 400);
 const lowerPath = (path) => String(path || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 const nameOf = (path) => String(path).replace(/\//g, '\\').replace(/\\+$/, '').split('\\').pop();
 
-export function chosenJdk() {
-  try { return localStorage.getItem(JDK_KEY) || ''; } catch { return ''; }
+/** 분석 서버에 준 구성이 달라졌는지 견줄 글(Maven은 jdtls가 pom.xml을 스스로 다시 읽는다). 순수 자바의 소스 폴더는 파일의 package 글로 짐작한 것이라 빼 둔다. */
+function layoutKey(host) {
+  const info = host.data.info, layout = layoutOf(host);
+  if (!layout) return info?.kind || '';
+  return JSON.stringify([info.kind, (layout.libraries || []).map((lib) => lib.path), layout.unresolved, layout.encoding, info.kind === 'eclipse' ? layout.sources : null]);
 }
-function setChosenJdk(path) {
-  try { if (path) localStorage.setItem(JDK_KEY, path); else localStorage.removeItem(JDK_KEY); } catch { /* 저장 공간 문제는 무시 */ }
+/** 프로젝트의 구성이 바뀌었을 수 있는 변경(pom.xml, .classpath, jar, 폴더). */
+const shapes = (changes, root) => changes.some(({ path }) => /(^|\\)(pom\.xml|\.classpath|[^\\]*\.jar)$/i.test(path) || lowerPath(path) === lowerPath(root) || !nameOf(path).includes('.'));
+/** 프로젝트의 정보를 다시 읽고, 달라졌으면 JDK·톰캣을 다시 고른다. restart면 분석 서버의 구성도 맞춘다(필요하면 다시 띄운다). */
+async function syncInfo(host, { restart = false } = {}) {
+  const fresh = await host.refreshInfo();
+  if (host.disposed() || !host.root()) return;
+  if (restart && host.client() && host.data.launchedLayout != null && host.data.launchedLayout !== layoutKey(host)) {
+    host.closeVirtual();
+    host.setStatus('프로젝트의 구성이 바뀌어 분석 서버를 다시 띄웁니다.');
+    host.restartServer();
+  } else if (fresh) await refreshJdk(host, { restart: 'project' });
 }
+/** 구성이 바뀌는 일은 여러 번에 나뉘어 온다(복사, 되돌리기): 1.5초 잠잠해진 뒤 한 번 읽는다. */
+function syncSoon(host) {
+  clearTimeout(host.data.infoTimer);
+  host.data.infoTimer = setTimeout(() => { if (!host.disposed() && host.root()) syncInfo(host, { restart: true }); }, 1500);
+}
+
 function lombokMap() {
   try {
     const value = JSON.parse(localStorage.getItem(LOMBOK_KEY) || '{}');
@@ -50,18 +71,6 @@ function rememberLombok(root, jar) {
 
 // ───────────────────────── 도구(여러 항목이 함께 쓴다) ─────────────────────────
 
-const toolsCache = new Map(); // `${root}|${jdk}` → { at, promise }
-/** JDK·jdtls·Maven의 상태. 1분 동안은 앞서 알아본 것을 쓴다. */
-function javaTools(api, { fresh = false, root = '' } = {}) {
-  const jdk = chosenJdk();
-  const key = `${lowerPath(root)}|${jdk}`;
-  const known = toolsCache.get(key);
-  if (!fresh && known && Date.now() - known.at < 60_000) return known.promise;
-  const promise = api.invoke('java_tools', { jdk: jdk || null, root: root || null }).catch((err) => ({ error: String(err) }));
-  toolsCache.set(key, { at: Date.now(), promise });
-  if (toolsCache.size > 50) toolsCache.delete(toolsCache.keys().next().value);
-  return promise;
-}
 let installing = null;
 /** jdtls를 받아 설치한다(사용자가 [설치]를 눌렀을 때만). 출력은 한 줄씩 onLine으로. 설치 중이면 그 약속을 같이 기다린다. 설치했으면 참. */
 function installJdtls(api, onLine = () => {}) {
@@ -70,7 +79,7 @@ function installJdtls(api, onLine = () => {}) {
   channel.onmessage = (line) => onLine(String(line));
   installing = api.invoke('java_install', { what: 'jdtls', onOutput: channel })
     .then(() => true)
-    .finally(() => { installing = null; toolsCache.clear(); });
+    .finally(() => { installing = null; forgetTools(); });
   return installing;
 }
 
@@ -82,24 +91,8 @@ export function installMaven(api, onLine = () => {}) {
   channel.onmessage = (line) => onLine(String(line));
   mavenInstalling = api.invoke('java_install', { what: 'maven', onOutput: channel })
     .then(() => true)
-    .finally(() => { mavenInstalling = null; toolsCache.clear(); });
+    .finally(() => { mavenInstalling = null; forgetTools(); });
   return mavenInstalling;
-}
-
-/** 도구 상태(다른 모듈이 쓴다: 새 프로젝트의 자바 판 등). */
-export const toolsOf = (api, opts) => javaTools(api, opts);
-
-/** JDK 폴더를 고르게 한다(폴더 고르기 창). 쓸 수 있는 JDK면 기억하고 참. */
-async function pickJdk(host) {
-  const picked = await host.invoke('pick_folder', { start: chosenJdk() || '', title: 'JDK 폴더(bin\\java.exe가 있는 폴더)' }).catch(() => null);
-  if (!picked) return false;
-  const found = await host.invoke('java_tools', { jdk: picked, root: host.root() || null }).catch((err) => ({ error: String(err) }));
-  if (found.error) { host.setStatus(`JDK를 확인하지 못했습니다: ${found.error}`); return false; }
-  if (found.jdk?.source !== 'chosen') { host.setStatus(found.jdk_problem || '쓸 수 없는 JDK 폴더입니다.'); return false; }
-  setChosenJdk(found.jdk.home);
-  toolsCache.clear();
-  host.setStatus(`JDK를 골랐습니다: 자바 ${found.jdk.version} (${found.jdk.home})`);
-  return true;
 }
 
 // ───────────────────────── jdtls 설정 ─────────────────────────
@@ -131,13 +124,14 @@ const EXTENDED = {
 };
 
 /** jdtls 설정(initializationOptions.settings이자 workspace/configuration의 답). */
-function javaSettings(jdk) {
+function javaSettings(runtimes) {
   return {
     java: {
       jdt: { ls: { lombokSupport: { enabled: true }, protobufSupport: { enabled: false }, androidSupport: { enabled: false } } },
       configuration: {
         updateBuildConfiguration: 'automatic',
-        runtimes: [{ name: `JavaSE-${jdk.major}`, path: jdk.home, default: true }],
+        // 판마다의 JDK(앱이 정한다: cypher-core의 runtimes). 프로젝트 JDK가 default다.
+        runtimes,
       },
       import: {
         maven: { enabled: true, offline: { enabled: false } },
@@ -170,11 +164,12 @@ function javaSettings(jdk) {
   };
 }
 
-/** workspace/configuration에 따로 답할 것: 생성 코드의 들여쓰기(null로 답하면 탭이 된다). */
-const CONFIG_ANSWERS = { 'java.format.tabSize': 4, 'java.format.insertSpaces': true, 'java.format.tabWidth': 4 };
-function configure(item, settings) {
+/** workspace/configuration에 따로 답할 것: 생성 코드의 들여쓰기(null로 답하면 탭이 된다). unit: 고치는 파일이 쓰는 들여쓰기 한 단계. */
+function configure(item, settings, unit = '    ') {
   const section = typeof item?.section === 'string' ? item.section : '';
-  if (section in CONFIG_ANSWERS) return CONFIG_ANSWERS[section];
+  const tabbed = unit[0] === '\t';
+  if (section === 'java.format.insertSpaces') return !tabbed;
+  if (section === 'java.format.tabSize' || section === 'java.format.tabWidth') return tabbed ? 4 : unit.length;
   if (!section) return settings;
   let node = settings;
   for (const part of section.split('.')) {
@@ -196,17 +191,20 @@ const TASKS = {
   'refreshing workspace': '작업 공간 새로 고침',
   'updating maven dependencies': 'Maven 의존성 갱신',
   'update project configuration': '프로젝트 설정 갱신',
+  'setting classpath containers': '클래스패스 맞추기',
   'searching': '찾기',
 };
 // 끝의 "..."·"…"는 떼고 견준다(jdtls는 "Searching..."처럼 보낸다).
 const taskTitle = (task) => TASKS[String(task || '').trim().toLowerCase().replace(/\s*(\.{3}|…)$/, '')] || String(task || '작업');
 
-/** 진행 중인 작업(오래 소식이 없는 것은 끝난 것으로 본다: jdtls가 complete를 보내지 않는 일이 있다). */
+/** 이만큼 소식이 없는 작업은 끝난 것으로 본다(jdtls가 complete를 보내지 않는 일이 있다). */
+const REPORT_KEEP = 60_000;
+/** 진행 중인 작업. */
 function activeReports(host) {
   const now = Date.now();
   const reports = host.data.reports;
   if (!reports) return [];
-  for (const [id, report] of reports) if (now - report.at > 60_000) reports.delete(id);
+  for (const [id, report] of reports) if (now - report.at > REPORT_KEEP) reports.delete(id);
   return [...reports.values()];
 }
 
@@ -234,7 +232,7 @@ async function findLombok(lsp, root) {
     // test 범위는 provided(대개 Lombok의 범위)까지 담는다.
     const found = await lsp.request('workspace/executeCommand', { command: 'java.project.getClasspaths', arguments: [uri, JSON.stringify({ scope: 'test' })] }, { timeout: 20000 }).catch(() => null);
     const entries = Array.isArray(found?.classpaths) ? found.classpaths : [];
-    const jar = entries.find((path) => typeof path === 'string' && /(^|[\\/])lombok-\d[^\\/]*\.jar$/i.test(path));
+    const jar = entries.find((path) => typeof path === 'string' && /(^|[\\/])lombok(-\d[^\\/]*)?\.jar$/i.test(path));
     if (jar) return jar;
   }
   return null;
@@ -282,10 +280,12 @@ export const javaProfile = {
   /** 사용처 찾기를 기다리는 시간(넘으면 $/cancelRequest로 취소한다). JDK의 흔한 이름은 60초를 넘기기도 한다(SPIKE 2.8). */
   referencesTimeout: 30000,
   texts: {
-    emptyHint: 'Maven 프로젝트 폴더(pom.xml이 있는 폴더)를 엽니다. 폴더를 여기로 끌어다 놓아도 됩니다.',
-    pickTitle: 'Java 프로젝트 폴더(pom.xml이 있는 폴더)',
-    noManifestAsk: (parent) => `이 폴더에는 pom.xml이 없습니다.\n위쪽 폴더의 프로젝트를 열까요?\n\n${parent}`,
-    noManifest: (path) => `pom.xml이 없는 폴더입니다: ${path}`,
+    emptyHint: '자바 프로젝트 폴더(Maven·Spring·Eclipse·순수 자바)를 엽니다. 폴더를 여기로 끌어다 놓아도 됩니다.',
+    pickTitle: 'Java 프로젝트 폴더',
+    noManifestAsk: (parent, usable) => (usable
+      ? `위쪽 폴더에 프로젝트가 있습니다. 그 프로젝트를 열까요?\n[취소]를 누르면 이 폴더만 엽니다.\n\n${parent}`
+      : `이 폴더에는 자바 파일이 없습니다.\n위쪽 폴더의 프로젝트를 열까요?\n\n${parent}`),
+    noManifest: (path) => `자바 프로젝트가 아닙니다(pom.xml, .classpath, .java 파일이 없음): ${path}`,
     readError: (err) => `pom.xml을 읽지 못했습니다: ${err}`,
     whole: {
       title: '여러 모듈 프로젝트의 모듈입니다',
@@ -295,11 +295,12 @@ export const javaProfile = {
       label: '전체',
     },
     memberOnly: (project, whole) => `${project}: 여러 모듈 프로젝트(${whole})의 이 모듈만 열었습니다. 다른 모듈의 파일은 열 수 없습니다.`,
-    trust: ({ upper }) => {
+    trust: ({ upper, kind }) => {
+      if (kind && kind !== 'maven') return '이 프로젝트는 아직 신뢰하지 않았습니다. 분석을 켜면 프로젝트의 라이브러리(jar)를 읽고, Lombok이 있으면 이 컴퓨터에서 실행됩니다.';
       const above = upper.length ? ` 위쪽 폴더의 Maven 설정(부모 pom, .mvn)도 함께 적용됩니다: ${upper.join(', ')}` : '';
       return `이 프로젝트는 아직 신뢰하지 않았습니다. 분석을 켜면 Maven이 의존성과 플러그인을 인터넷(repo.maven.apache.org 등)에서 내려받고, 프로젝트가 쓰는 주석 처리기(annotation processor)와 Lombok이 이 컴퓨터에서 실행됩니다.${above}`;
     },
-    runTrust: (root) => `이 프로젝트는 아직 신뢰하지 않았습니다.\n실행하면 이 프로젝트의 코드와 Maven 플러그인이 이 컴퓨터에서 실행됩니다.\n\n${root}\n\n실행할까요?`,
+    runTrust: (root, kind) => `이 프로젝트는 아직 신뢰하지 않았습니다.\n실행하면 이 프로젝트의 코드와 ${kind && kind !== 'maven' ? '주석 처리기가' : 'Maven 플러그인이'} 이 컴퓨터에서 실행됩니다.\n\n${root}\n\n실행할까요?`,
     installed: 'jdtls를 설치했습니다.',
     libraryBanner: (tab) => (tab.decompiled
       ? '디컴파일한 코드입니다(읽기 전용). 소스 jar가 없어 .class에서 만든 글이라 원래 소스와 다를 수 있습니다.'
@@ -309,30 +310,25 @@ export const javaProfile = {
     newFolderHint: '예: src/test/java',
   },
   /** Claude에 넣는 코드 블록의 언어. */
-  fence(path) {
-    const name = String(path).toLowerCase();
-    if (name.endsWith('.java')) return 'java';
-    if (name.endsWith('.xml')) return 'xml';
-    if (name.endsWith('.yml') || name.endsWith('.yaml')) return 'yaml';
-    if (name.endsWith('.properties')) return 'properties';
-    if (name.endsWith('.json')) return 'json';
-    if (name.endsWith('.md')) return 'markdown';
-    return '';
-  },
+  fence: fenceOf,
   /** 라이브러리(jdt:) 탭의 짧은 이름. */
   libraryName(path) {
     const m = /^jdt:\\(.+)$/i.exec(path);
     return m ? m[1] : null;
   },
-  /** 흐리게 보일 폴더: 숨은 폴더와 pom.xml 옆의 target(빌드 산출물). */
-  dimEntry: (entry, { siblings }) => !!entry.dir && (String(entry.name).startsWith('.')
+  /** 흐리게 보일 폴더: 숨은 폴더, pom.xml 옆의 target, Maven이 아닌 프로젝트의 산출물 폴더. */
+  dimEntry: (entry, { siblings, ...at }) => !!entry.dir && (String(entry.name).startsWith('.') || isOutput(entry, at)
     || (String(entry.name).toLowerCase() === 'target' && siblings.some((other) => !other.dir && String(other.name).toLowerCase() === 'pom.xml'))),
   lspLanguage: (path, langOf) => (langOf(path) === 'java' ? 'java' : null),
 
   async projectInfo(invoke, path) {
     const info = await invoke('java_project_info', { root: path });
     return {
-      manifest: !!info.pom,
+      manifest: info.kind !== 'none',
+      /** 위쪽 프로젝트의 일부로 보이는 폴더(소스 폴더 하나 등). */
+      part: info.kind === 'plain' && !!info.parent_pom,
+      label: info.label || '',
+      editOnly: editOnlyOf(info),
       name: info.artifact_id || info.name || '',
       parent: info.parent_pom || '',
       whole: typeof info.aggregator === 'string' ? info.aggregator : '',
@@ -341,10 +337,18 @@ export const javaProfile = {
       raw: info,
     };
   },
-  /** 처음 여는 프로젝트에서 열 파일: src\main\java 아래의 첫 클래스(…Application.java·App.java·Main.java를 먼저), 없으면 pom.xml. */
+  /** 정해 둔 인코딩이 MS949인 Eclipse 프로젝트의 자바 파일에 아직 한글이 없으면, 저장할 인코딩은 프로젝트의 것이다(UTF-8로 저장하면 Eclipse에서 깨진다). */
+  encodingOf(host, path, file) {
+    const given = String(layoutOf(host)?.encoding || '').toUpperCase();
+    // eslint-disable-next-line no-control-regex
+    return ['MS949', 'EUC-KR', 'CP949', 'X-WINDOWS-949'].includes(given) && file.encoding === 'UTF-8' && /\.java$/i.test(path) && /^[\x00-\x7f]*$/.test(file.text) ? 'ANSI (CP949)' : '';
+  },
+  /** 처음 여는 프로젝트에서 열 파일: 소스 폴더(Maven은 src\main\java) 아래의 첫 클래스(…Application.java·App.java·Main.java를 먼저), 없으면 pom.xml. */
   async firstFile(host) {
     const root = host.root();
-    let dir = host.join(root, 'src\\main\\java');
+    const sources = layoutOf(host)?.sources || [];
+    const first = sources.find((source) => !source.test) || sources[0];
+    let dir = first ? first.path : host.join(root, 'src\\main\\java');
     for (let depth = 0; depth < 12; depth++) {
       const entries = await host.invoke('code_list', { dir }).catch(() => null);
       if (!Array.isArray(entries) || !entries.length) break;
@@ -380,26 +384,39 @@ export const javaProfile = {
       if (tip) row.title = tip;
       return row;
     };
-    const SOURCE = { chosen: '고른 폴더', JAVA_HOME: 'JAVA_HOME', PATH: 'PATH', found: '자동으로 찾음' };
     const MAVEN = { wrapper: '프로젝트의 mvnw', path: '설치된 Maven', cypher: 'Cypher가 받은 Maven' };
     async function fill(fresh = false) {
       rows.textContent = '확인하는 중…';
       actions.replaceChildren();
-      const found = await javaTools(api, { fresh, root: host.root() });
+      const found = await javaTools(api, { fresh });
       if (found.error) { rows.textContent = `도구를 확인하지 못했습니다: ${found.error}`; return; }
+      const majors = [...new Set(found.jdks.filter((jdk) => jdk.compiler).map((jdk) => jdk.major))].sort((a, b) => a - b);
       rows.replaceChildren(
-        line('JDK', found.jdk ? `자바 ${found.jdk.version} — ${found.jdk.home} (${SOURCE[found.jdk.source] || found.jdk.source})` : '없음', !!found.jdk,
-          found.candidates?.length ? `찾은 JDK:\n${found.candidates.map((jdk) => `자바 ${jdk.version} — ${jdk.home}`).join('\n')}` : ''),
+        line('JDK', majors.length ? majors.join(' · ') : '없음', !!majors.length, found.jdks.map((jdk) => `${jdkLine(jdk)}\n${jdk.home}`).join('\n\n')),
+        line('분석 서버용 자바', found.server ? `자바 ${found.server.version} — ${found.server.home}` : `없음 (자바 ${found.server_min} 이상 필요)`, !!found.server),
         line('분석 서버(jdtls)', found.jdtls ? `${found.jdtls_version} — ${found.jdtls}` : '설치되지 않음', !!found.jdtls),
         line('Maven', found.maven ? `${MAVEN[found.maven.kind] || found.maven.kind} — ${found.maven.path}` : '없음', !!found.maven),
       );
-      if (found.jdk_problem) actions.append(make('div', 'rust-dim', found.jdk_problem));
       const jdkRow = make('div', 'rust-tool-actions');
-      jdkRow.append(button(found.jdk ? '다른 JDK 고르기…' : 'JDK 폴더 선택…', `자바 ${found.min_jdk || 21} 이상의 JDK 폴더를 고릅니다(분석 서버가 그 JDK로 돕니다)`, async () => {
-        if (await pickJdk(host)) fill(true);
-      }));
-      if (chosenJdk()) jdkRow.append(button('자동으로 찾기', '고른 JDK를 잊고 JAVA_HOME·PATH·흔한 자리에서 찾습니다', () => { setChosenJdk(''); toolsCache.clear(); fill(true); }));
+      jdkRow.append(button('JDK 목록…', '찾은 JDK 보기, Temurin 설치, JDK 폴더 추가', (ev) => showJdkMenu(host, ev, () => fill(true))),
+        make('span', 'rust-dim', '프로젝트마다 자바 판에 맞는 JDK를 고릅니다. 없는 판은 Eclipse Temurin을 받아 쓸 수 있습니다.'));
       actions.append(jdkRow);
+      const temurin = found.temurin.find((row) => row.major === found.server_min);
+      if (!found.server && temurin) {
+        const go = button(`Temurin ${temurin.major} 설치`, 'adoptium.net의 Eclipse Temurin JDK를 GitHub에서 받아 설치합니다', async () => {
+          go.disabled = true;
+          go.textContent = '설치하는 중…';
+          log.hidden = false;
+          log.textContent = '';
+          const put = (text) => { log.textContent = `${log.textContent}${text}\n`.slice(-6000); log.scrollTop = log.scrollHeight; };
+          await installTemurin(api, temurin.major, put).catch((err) => put(`설치하지 못했습니다: ${err}`));
+          fill(true);
+        });
+        go.disabled = !!found.jdk_installing;
+        const row = make('div', 'rust-tool-actions');
+        row.append(go, make('span', 'rust-dim', `분석 서버를 돌릴 자바가 없습니다. Eclipse Temurin ${temurin.version} JDK(약 ${Math.round(temurin.size / 1048576)}MB)를 GitHub(adoptium)에서 받아 sha256을 확인한 뒤 설치합니다.`));
+        actions.append(row);
+      }
       if (!found.jdtls) {
         const go = button('설치', 'download.eclipse.org에서 jdtls를 받아 설치합니다', async () => {
           go.disabled = true;
@@ -441,8 +458,26 @@ export const javaProfile = {
   /** 빈 화면의 [새 프로젝트…]: Maven 템플릿 또는 Spring Boot(start.spring.io). */
   newProject: {
     label: '새 프로젝트…',
-    tip: 'Maven 템플릿이나 Spring Boot(start.spring.io)로 새 프로젝트 만들기',
-    show: (host, box) => showNewJavaProject(host, box, { tools: (opts) => javaTools(host.api, opts) }),
+    tip: 'Maven 템플릿, Spring Boot(start.spring.io), 순수 자바로 새 프로젝트 만들기',
+    show: (host, box) => showNewJavaProject(host, box, { tools: () => javaTools(host.api) }),
+  },
+
+  /** 도구 줄의 프로젝트 JDK·톰캣 버튼과, 프로젝트를 연 뒤 JDK와 톰캣 알아보기(알림 띠도 그린다). */
+  barTool: (host) => {
+    const tools = document.createDocumentFragment();
+    tools.append(jdkButton(host), tomcatButton(host));
+    return tools;
+  },
+  opened: (host) => {
+    // 앞서 열려 있던 프로젝트의 것은 버린다.
+    clearTimeout(host.data.infoTimer);
+    Object.assign(host.data, { tools: null, launched: '', jdkWarn: '', lombokNote: '', lombokRefused: false, lombokTries: 0, tomcats: null, launchedTomcat: null, launchedLayout: null });
+    // 톰캣은 JDK에 맞춰 고르므로 JDK를 알아본 뒤에 본다.
+    host.data.onJdk = () => refreshTomcat(host);
+    host.data.otherNotice = () => tomcatNotice(host);
+    refreshTomcat(host);
+    host.notice('', []);
+    refreshJdk(host);
   },
 
   // ── 분석 서버 ──
@@ -451,24 +486,49 @@ export const javaProfile = {
     /** initialize 답 뒤에도 프로젝트를 가져오는 동안은 준비되지 않았다: language/status의 ServiceReady를 기다린다. */
     readyOnStart: false,
     async options(host) {
-      const found = await javaTools(host.api, { fresh: true, root: host.root() });
+      const found = await projectTools(host, { fresh: true });
       if (found.error) throw new Error(found.error);
       if (!found.jdtls) throw new Error('jdtls가 설치되어 있지 않습니다. [설치]를 누르면 download.eclipse.org에서 받습니다(약 50MB).');
-      if (!found.jdk) throw new Error(`JDK: ${found.jdk_problem || 'JDK를 찾지 못했습니다.'}`);
-      host.data.jdk = found.jdk;
+      if (!found.server) throw new Error(`자바: 분석 서버를 돌릴 자바 ${found.server_min} 이상이 없습니다. [Temurin ${found.server_min} 설치]를 누르면 GitHub(adoptium)에서 받습니다.`);
+      host.data.tools = found;
+      const launched = launchKey(found);
+      if (host.data.launched && host.data.launched !== launched) host.closeVirtual();
+      host.data.launched = launched;
+      const tomcat = await libraryTomcat(host);
+      host.data.launchedTomcat = tomcat;
+      host.data.launchedLayout = layoutKey(host);
       const root = host.root();
-      const lombok = host.trusted() ? lombokOf(root) : '';
+      let lombok = host.trusted() && !host.data.lombokRefused ? lombokOf(root) : '';
+      if (lombok) {
+        // 기억해 둔 것이 너무 낡은 판이면(0.34.0이 기억한 것 등) 바꾼다. 확인하지 못하면(파일이 없어짐) 그대로 두어 startFailed가 다룬다.
+        const pick = await host.invoke('java_lombok_pick', { jar: lombok }).catch(() => null);
+        if (pick && lowerPath(pick.jar) !== lowerPath(lombok)) { lombok = ''; rememberLombok(root, ''); }
+      }
       host.data.lombok = lombok;
-      const rootUri = pathToUri(root);
-      const settings = javaSettings(found.jdk);
-      return {
-        settings,
-        launch: (channel) => host.invoke('java_lsp_start', { root, jdk: found.jdk.home, lombok: lombok || null, onMessage: channel }),
-        initialize: {
+      const settings = javaSettings(found.runtimes);
+      const initialize = {};
+      /** 서버에 알릴 뿌리: Maven은 프로젝트 폴더, 그 밖에는 앱이 만든 분석용 프로젝트(소스 폴더가 연결된 폴더. 사용자의 폴더에는 쓰지 않는다). */
+      const setRoot = (path) => {
+        const rootUri = pathToUri(path);
+        Object.assign(initialize, {
+          rootPath: path,
+          rootUri,
           workspaceFolders: [{ uri: rootUri, name: nameOf(root) }],
           initializationOptions: { bundles: [], workspaceFolders: [rootUri], settings, extendedClientCapabilities: EXTENDED },
+        });
+      };
+      setRoot(root);
+      return {
+        settings,
+        launch: async (channel) => {
+          const started = await host.invoke('java_lsp_start', {
+            root, java: found.server.home, projectJdk: found.project?.home || null, tomcat: tomcat || null, runtimes: JSON.stringify(found.runtimes), lombok: lombok || null, onMessage: channel,
+          });
+          if (started.workspace) setRoot(started.workspace);
+          return started;
         },
-        configuration: configure,
+        initialize,
+        configuration: (item, given) => configure(item, given, host.unitOf(item?.scopeUri)),
       };
     },
     /** 띄우지 못했다: 기억한 lombok jar가 없어졌으면 잊고 다시 띄운다(참을 돌려주면 다시 띄운다). */
@@ -482,6 +542,8 @@ export const javaProfile = {
     },
     setup(client, host) {
       host.data.reports = new Map();
+      // 버튼·알림을 다시 그리고, 띄울 준비를 하는 사이에 JDK를 바꿨으면 그것으로 다시 띄운다.
+      refreshJdk(host, { restart: 'project' });
       // jdtls에 더 밝힐 것: 바뀐 파일 알림(앱의 폴더 감시를 넘긴다), 서버 명령 실행, 작업 공간 폴더.
       client.use({
         capabilities: {
@@ -507,6 +569,9 @@ export const javaProfile = {
         if (params.complete) host.data.reports.delete(id);
         else host.data.reports.set(id, { task: String(params.task || ''), status: String(params.status || ''), at: Date.now() });
         host.progressSoon();
+        // 끝났다는 소식이 끝내 오지 않으면 그때 표시를 걷는다.
+        clearTimeout(host.data.reportTimer);
+        if (host.data.reports.size) host.data.reportTimer = setTimeout(() => { if (!host.disposed()) host.progressSoon(); }, REPORT_KEEP + 500);
       });
       client.on('language/eventNotification', (params) => {
         // 100: 클래스패스가 바뀜, 200: 프로젝트를 가져옴 → 그동안 빈 답을 받은 인레이 힌트를 다시 묻는다.
@@ -516,13 +581,15 @@ export const javaProfile = {
       client.on('$cypher/files', (message) => {
         const changes = (Array.isArray(message?.changes) ? message.changes : [])
           .filter((change) => change && typeof change.path === 'string' && [1, 2, 3].includes(change.type));
-        forward(client, changes, host);
+        forward(client, changes.filter((change) => !/(^|\\)\.classpath$|\.jar$/i.test(change.path)), host);
+        if (shapes(changes, host.root())) syncSoon(host);
         // 감시가 끊겼다(폴더가 지워졌거나 접근이 끊김): 이제부터는 Cypher가 아는 변경만 넘긴다.
         if (message?.ended && client.process) { client.process.watching = false; host.paintChip(); }
       });
     },
     reset(host) {
       clearTimeout(host.data.refreshTimer);
+      clearTimeout(host.data.reportTimer);
       host.data.reports?.clear();
       host.data.status = null;
     },
@@ -538,15 +605,26 @@ export const javaProfile = {
       return { text: '분석 서버 시작 중…', tip: host.data.status?.message || '' };
     },
     chipReady(host, lsp) {
-      const base = lsp?.process ? `${lsp.process.version}\n${lsp.process.path}${host.data.jdk ? `\nJDK: 자바 ${host.data.jdk.version} — ${host.data.jdk.home}` : ''}${host.data.lombok ? `\nLombok: ${host.data.lombok}` : ''}${lsp.process.watching === false ? '\n폴더 감시를 걸지 못해 밖에서 바뀐 파일은 Cypher가 아는 것만 알립니다.' : ''}` : '';
+      const base = lsp?.process ? `${lsp.process.version}\n${lsp.process.path}${host.data.tools?.project ? `\n프로젝트 JDK: 자바 ${host.data.tools.project.version} — ${host.data.tools.project.home}` : ''}${host.data.tools?.server ? `\n분석 서버용 자바: ${host.data.tools.server.version} — ${host.data.tools.server.home}` : ''}${host.data.launchedTomcat ? `\n서블릿 API: ${host.data.launchedTomcat}` : ''}${host.data.lombok ? `\nLombok: ${host.data.lombok}` : ''}${lsp.process.watching === false ? '\n폴더 감시를 걸지 못해 밖에서 바뀐 파일은 Cypher가 아는 것만 알립니다.' : ''}` : '';
       const report = activeReports(host)[0];
       if (report) return { text: `${taskTitle(report.task)} 중…`, tip: [report.task, report.status].filter(Boolean).join(' — '), tone: 'busy' };
       if (host.data.jdkWarn) return { text: '분석 준비됨(JDK 확인)', tip: `${host.data.jdkWarn}\n\n${base}`, tone: 'warn' };
+      const missing = layoutWarning(host);
+      if (missing) return { text: missing.text, tip: `${missing.tip}\n\n${base}`, tone: 'warn' };
+      if (host.data.lombokNote) return { text: '분석 준비됨(Lombok 없이)', tip: `${host.data.lombokNote}\n\n${base}`, tone: 'warn' };
       return { text: '분석 준비됨', tip: base, tone: 'ok' };
     },
     errorAction(note, host) {
       if (/jdtls가 설치되어 있지 않습니다/.test(note)) return ['설치', () => host.installFromChip()];
-      if (/^JDK:/.test(note) || /자바 \d+ 이상/.test(note)) return ['JDK 고르기…', async () => { if (await pickJdk(host)) host.restartServer(); }];
+      if (/^자바:/.test(note)) {
+        const major = host.data.tools?.server_min || 25;
+        return [`Temurin ${major} 설치`, async () => {
+          // 분석 서버만 돌릴 자바다: 이 프로젝트의 JDK로 고르지 않는다(자동 고르기에는 든다).
+          const ok = await installTemurin(host.api, major, (line) => host.setStatus(`Temurin ${major}: ${firstLine(line)}`)).then(() => true, (err) => { host.setStatus(`Temurin ${major}: ${err}`); return false; });
+          // 설치가 끝난 것을 보고 이미 다시 띄우는 중이면(refreshJdk, 거듭 누름) 두 번 띄우지 않는다.
+          if (ok && !host.disposed() && host.startError()) host.restartServer();
+        }];
+      }
       return null;
     },
     /** 준비된 뒤: 꺼져 있던 동안 바뀐 파일 반영, JDK 판 확인, Lombok 찾기. */
@@ -554,24 +632,39 @@ export const javaProfile = {
       const lsp = host.client();
       if (!lsp) return;
       // 서버가 꺼진 동안 바뀐 파일은 다시 띄워도 반영되지 않는다(SPIKE 2.12): 프로젝트 폴더가 바뀌었다고 알린다.
-      forward(lsp, [{ path: host.root(), type: 2 }]);
-      const need = host.data.info?.java_version;
-      const have = host.data.jdk?.major;
+      forward(lsp, [{ path: host.root(), type: 2 }, ...(layoutOf(host)?.sources || []).map((source) => ({ path: source.path, type: 2 }))]);
+      const need = wantedJava(host);
+      const have = host.data.tools?.project?.major;
       host.data.jdkWarn = need && have && need > have
-        ? `이 프로젝트는 자바 ${need}을(를) 씁니다. 고른 JDK는 자바 ${have}라 분석이 맞지 않을 수 있습니다. 빈 화면의 도구에서 JDK를 바꾸거나, 자바 ${need} 이상의 JDK를 설치하세요.`
+        ? `이 프로젝트는 자바 ${need}을(를) 씁니다. 지금 JDK는 자바 ${have}라 분석이 맞지 않을 수 있습니다. 도구 줄의 [JDK ${have}] 버튼에서 자바 ${need} 이상의 JDK를 고르거나 설치하세요.`
         : '';
       if (host.data.jdkWarn) { host.setStatus(host.data.jdkWarn); host.paintChip(); }
       if (!host.trusted() || host.data.lombok || host.data.lombokRefused) return;
-      const jar = await findLombok(lsp, host.root()).catch(() => null);
-      if (!jar || host.client() !== lsp || host.disposed()) return;
+      const found = await findLombok(lsp, host.root()).catch(() => null);
+      if (!found || host.client() !== lsp || host.disposed()) return;
+      // 낡은 Lombok(1.18.20 미만)은 분석 서버에 붙여도 풀리지 않는다: 저장소(~\.m2)에 있는 가장 새 것을 대신 쓴다(실행에는 프로젝트의 것 그대로).
+      const pick = await host.invoke('java_lombok_pick', { jar: found }).catch(() => ({ jar: found }));
+      if (host.client() !== lsp || host.disposed()) return;
+      if (!pick.jar) {
+        host.data.lombokRefused = true;
+        host.data.lombokNote = `Lombok ${pick.version}은(는) 너무 낮은 판이라 분석 서버에 붙일 수 없습니다. Lombok 없이 분석하므로 @Data·@Builder 등이 만드는 메서드가 오류로 보일 수 있습니다(실행에는 영향 없음). Lombok을 1.18.20 이상으로 올리면 됩니다.`;
+        host.setStatus(host.data.lombokNote);
+        host.paintChip();
+        return;
+      }
+      const jar = pick.jar;
+      // 다시 띄워도 붙지 않는 것이 되풀이되면(고른 jar가 띄울 때마다 달라지는 저장소 등) 그만둔다.
+      host.data.lombokTries = (host.data.lombokTries || 0) + 1;
+      if (host.data.lombokTries > 3) { host.data.lombokRefused = true; return; }
       rememberLombok(host.root(), jar);
-      host.setStatus(`Lombok을 찾아 분석 서버를 다시 띄웁니다: ${jar}`);
+      host.setStatus(pick.replaced ? `Lombok ${pick.version}은(는) 너무 낮은 판이라 분석에는 다른 판을 씁니다. 분석 서버를 다시 띄웁니다: ${jar}` : `Lombok을 찾아 분석 서버를 다시 띄웁니다: ${jar}`);
       host.restartServer();
     },
     /** 밖(Claude 세션 등)에서 바뀐 파일들: 폴더 감시가 없을 때만 넘긴다(있으면 감시가 이미 넘겼다). */
     async externalChange(host, paths) {
       const lsp = host.client();
       if (!lsp || lsp.process?.watching !== false) return;
+      if (shapes(paths.map((path) => ({ path })), host.root())) syncSoon(host);
       const wanted = paths.filter((path) => /\.java$|(^|\\)pom\.xml$/i.test(path));
       if (!wanted.length) return;
       const stamps = await host.invoke('rust_stamps', { root: host.root(), paths: wanted }).catch(() => wanted.map(() => 0));
@@ -581,6 +674,7 @@ export const javaProfile = {
     touched(host, changes) {
       const lsp = host.client();
       if (!lsp || lsp.process?.watching !== false) return;
+      if (shapes(changes, host.root())) syncSoon(host);
       forward(lsp, changes, host);
     },
     /** jdt:// URI → 읽기 전용 탭의 경로. */
@@ -621,14 +715,26 @@ export const javaProfile = {
     },
   },
 
-  /** 실행([출력] 창의 Maven, ▶). */
+  /** 실행([출력] 창, ▶): Maven은 java-run.js, 순수 자바·Eclipse는 java-plain.js, 톰캣은 java-tomcat.js. */
   run: {
+    /** 실행 전에(저장한 뒤): pom.xml·lib를 고치고 바로 실행해도 맞는 JDK로 돌게 프로젝트의 정보를 다시 읽는다. */
+    before: (host) => syncInfo(host),
     /** [출력] 창(rust-run.js)에 넘길 꼴. ctx: { current() — 지금 탭 { path, text } }. */
-    spec: (host, ctx) => mavenSpec(host, {
-      jdk: () => host.data.jdk?.home || chosenJdk() || '',
-      installMaven: (onLine) => installMaven(host.api, onLine),
-      current: () => ctx.current(),
-    }),
+    spec: (host, ctx) => {
+      const deps = {
+        jdk: async () => (await projectTools(host)).project?.home || '',
+        installJdk: (major, onLine) => installForProject(host, major, onLine),
+        suggestJdk: async () => {
+          const tools = await projectTools(host);
+          const want = wantedJava(host) || tools.server_min || 25;
+          return (tools.temurin?.find((row) => row.major >= want) || tools.temurin?.at(-1))?.major || 25;
+        },
+        installMaven: (onLine) => installMaven(host.api, onLine),
+        tomcat: () => libraryTomcat(host),
+        current: () => ctx.current(),
+      };
+      return withTomcat(host, deps, specByKind(host, mavenSpec(host, deps), directSpec(host, deps)));
+    },
     /** ▶를 달 것(main·@Test). */
     runnables: (host, lsp, tab, view, opts) => javaRunnables(host, lsp, tab, view, opts),
   },

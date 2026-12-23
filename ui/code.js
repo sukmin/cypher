@@ -219,8 +219,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   // 연 폴더에 Cargo.toml이 있으면 보인다: 같은 워크스페이스에 Rust 프로젝트 항목으로 연다(이미 연 항목이 있으면 그것).
   const $rust = button('Rust 프로젝트로 열기', '이 폴더를 Rust 프로젝트 항목으로 엽니다(편집·분석·실행)', () => api.openRust?.(item, root));
   $rust.hidden = true;
-  // 연 폴더에 pom.xml이 있으면 보인다: 같은 워크스페이스에 Java 프로젝트 항목으로 연다(이미 연 항목이 있으면 그것).
-  const $java = button('Java 프로젝트로 열기', '이 폴더를 Java 프로젝트 항목으로 엽니다(편집·분석·Maven 실행)', () => api.openJava?.(item, root));
+  // 연 폴더에 pom.xml이나 .classpath(Eclipse)가 있으면 보인다: 같은 워크스페이스에 Java 프로젝트 항목으로 연다(이미 연 항목이 있으면 그것).
+  const $java = button('Java 프로젝트로 열기', '이 폴더를 Java 프로젝트 항목으로 엽니다(편집·분석·실행)', () => api.openJava?.(item, root));
   $java.hidden = true;
   const bar = make('div', 'doc-bar');
   bar.append(
@@ -571,7 +571,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   function renderTree() {
     const rootFiles = listed.get(lower(root)) || [];
     $rust.hidden = !api.openRust || !rootFiles.some((entry) => !entry.dir && String(entry.name).toLowerCase() === 'cargo.toml');
-    $java.hidden = !api.openJava || !rootFiles.some((entry) => !entry.dir && String(entry.name).toLowerCase() === 'pom.xml');
+    $java.hidden = !api.openJava || !rootFiles.some((entry) => !entry.dir && ['pom.xml', '.classpath'].includes(String(entry.name).toLowerCase()));
     const rows = [];
     if (changedOnly) {
       // 바뀐 파일과 그 안의 바뀐 곳: Claude 세션이 방금 쓴 것이 앞, 그 뒤로 이름순.
@@ -678,7 +678,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       { label: 'Claude에 넣기 (경로)', action: () => api.toClaude?.(item, `${relative(path)} `, ev) },
       { label: '탐색기에서 보기', action: () => outside(path) },
       ...(api.openRust && /(^|\\)Cargo\.toml$/i.test(path) ? [{ label: 'Rust 프로젝트로 열기', action: () => api.openRust(item, dirOf(path)) }] : []),
-      ...(api.openJava && /(^|\\)pom\.xml$/i.test(path) ? [{ label: 'Java 프로젝트로 열기', action: () => api.openJava(item, dirOf(path)) }] : []),
+      ...(api.openJava && /(^|\\)(?:pom\.xml|\.classpath)$/i.test(path) ? [{ label: 'Java 프로젝트로 열기', action: () => api.openJava(item, dirOf(path)) }] : []),
     ]);
   });
   $tree.addEventListener('keydown', (ev) => {

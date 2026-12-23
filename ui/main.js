@@ -19,6 +19,7 @@ import { initTemplate, saveTemplate, showTemplates } from './template.js';
 import { initTodo, createTodo } from './todo.js';
 import { initRun, createRun } from './run.js';
 import { initTable, createTable } from './table.js';
+import { receipts } from './flow.js';
 import { setPty, windowsPty, matchWidths } from './widths.js';
 import { initSsh, showSsh, cleanSpec, specLabel, saveHost, savedHosts, isSaved } from './ssh.js';
 import { initConns, showConnections } from './conns.js';
@@ -88,9 +89,9 @@ const KINDS = {
   // Rust 프로젝트: Cargo 프로젝트(폴더) 하나를 편집하고 rust-analyzer로 분석한다. 워크스페이스에 여러 개 둘 수 있지만, 같은 폴더를 연 항목이
   // 이미 있으면 새로 열지 않고 그 항목을 보여 준다(openRustElsewhere). 분석 서버는 그 항목이 화면에 보일 때 띄운다.
   rust: { label: 'Rust 프로젝트', icon: '⚙', hint: 'Cargo 프로젝트 편집·분석·실행', create: createRust },
-  // Java 프로젝트: Maven 프로젝트(폴더) 하나를 편집하고 jdtls로 분석한다. Rust 프로젝트와 같은 화면(rust.js)을 언어 프로필만 바꿔 쓴다.
+  // Java 프로젝트: Maven·Eclipse·순수 자바 프로젝트(폴더) 하나를 편집하고 jdtls로 분석한다. Rust 프로젝트와 같은 화면(rust.js)을 언어 프로필만 바꿔 쓴다.
   // 같은 폴더를 연 Java 프로젝트 항목이 이미 있으면 그 항목을 보여 준다(projectOpenAt).
-  java: { label: 'Java 프로젝트', icon: '☕', hint: 'Maven 프로젝트 편집·분석·실행', create: createJava },
+  java: { label: 'Java 프로젝트', icon: '☕', hint: '자바 프로젝트(Maven·Eclipse·순수 자바) 편집·분석·실행', create: createJava },
   // 헥사 에디터: 왼쪽 절반은 바이트, 오른쪽 절반은 파일 형식(매직 넘버)·구조·값 해석. 덮어쓰기로 고쳐 저장한다.
   hex: { label: '헥사', icon: '⬡', hint: '바이트 보기·편집', create: createHex },
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
@@ -897,8 +898,10 @@ async function startProcess(s, worktree = null) {
   }
   fitVisible(); // 띄우기 전에 실제 크기를 재 둔다.
   const channel = new Channel();
+  const flow = receipts(invoke);
   channel.onmessage = (data) => {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+    flow.got(bytes.length);
     s.queued += bytes.length;
     term.write(bytes, () => {
       s.queued -= bytes.length;
@@ -925,6 +928,7 @@ async function startProcess(s, worktree = null) {
       resume: resumeOf(s) || null, worktree: worktree || null, onOutput: channel,
       command, ssh: s.ssh || null, cloneOf: s.cloneOf ?? null, group: scope, password: takeOncePassword(s),
     });
+    flow.start(s.id);
     if (s.ssh) s.scopeSent = scope; // 앱이 알고 있는 이 세션의 워크스페이스(syncSshScopes)
     s.cloneOf = null; // 다시 시작할 때는 새로 접속한다.
     // 번호를 받기 전에 셸이 열렸다(나눠 쓰는 연결은 금방 열린다).
@@ -4601,8 +4605,8 @@ function groupItemsText(s) {
     if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
     if (isProject(other)) {
       const java = other.kind === 'java';
-      const kindName = java ? 'Java 프로젝트' : 'Rust 프로젝트';
       const info = other.view.summary?.();
+      const kindName = java ? `Java 프로젝트${info?.label ? `(${info.label})` : ''}` : 'Rust 프로젝트';
       if (!info?.root) return `- ${head} ${kindName} ${name} — ${info?.lostRoot ? `프로젝트 폴더를 찾을 수 없음: ${info.lostRoot} (폴더를 옮겼거나 지웠을 수 있다)` : '(아직 프로젝트를 열지 않음)'}`;
       const analysis = { ready: '분석 켜짐', starting: '분석 서버 시작 중', idle: '분석 대기', resting: '분석 쉬는 중', failed: '분석 서버 멈춤', error: '분석 서버 멈춤', untrusted: '신뢰 확인 전(분석 안 함)', off: '분석 꺼짐' }[info.analysis] || info.analysis;
       const problems = info.analysis === 'ready' ? ` · 오류 ${info.errors}·경고 ${info.warnings}` : '';
@@ -4610,7 +4614,7 @@ function groupItemsText(s) {
       const whole = info.workspaceRoot ? (java ? ` (여러 모듈 프로젝트: ${info.workspaceRoot})` : ` (Cargo 작업 공간: ${info.workspaceRoot})`) : '';
       // Java는 분석 서버가 연 파일의 오류만 낸다(열지 않은 파일의 오류는 [문제]에 없다): 오류 수가 프로젝트 전체의 것이 아님을 적는다.
       const scope = java && info.analysis === 'ready' ? ' — 오류 수는 연 파일의 것' : '';
-      return `- ${head} ${kindName} ${name} — 프로젝트 폴더: ${info.root}${whole} · ${analysis}${problems}${scope}${run} (사용자가 편집·실행하는 화면. 코드는 그 폴더의 파일을 고치면 된다 — 열린 탭은 스스로 다시 읽는다. ${java ? 'Maven' : 'cargo'} 실행 출력은 run_output에 id ${other.key}. 실행·멈춤은 사용자가 한다)`;
+      return `- ${head} ${kindName} ${name} — 프로젝트 폴더: ${info.root}${whole} · ${analysis}${problems}${scope}${run} (사용자가 편집·실행하는 화면. 코드는 그 폴더의 파일을 고치면 된다 — 열린 탭은 스스로 다시 읽는다. ${java ? '' : 'cargo '}실행 출력은 run_output에 id ${other.key}. 실행·멈춤은 사용자가 한다)`;
     }
     return `- ${head} ${KINDS[other.kind]?.label || other.kind} ${name}`;
   });
@@ -4792,7 +4796,7 @@ async function todoCheck(s, { item, items, done }) {
 
 /** 명령 항목의 상태와 출력의 끝부분. 읽기만 한다(실행·멈춤은 사용자가 한다). */
 function runOutput(s, { item, lines }) {
-  // 프로젝트 항목의 [출력](Rust는 cargo, Java는 Maven 실행)도 같은 도구로 읽는다.
+  // 프로젝트 항목의 [출력](Rust는 cargo, Java는 Maven이나 JDK 실행)도 같은 도구로 읽는다.
   const project = sessions.get(Number(item));
   if (isProject(project)) {
     const target = itemInGroup(s, item, project.kind);

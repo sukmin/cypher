@@ -1070,6 +1070,11 @@ pub(crate) fn spawn_run(
     Ok((id, pid))
 }
 
+/// 실행이 아직 돌고 있는지.
+pub(crate) fn run_alive(id: u32) -> bool {
+    lock(&RUNS).contains_key(&id)
+}
+
 /// 실행 하나를 끝낸다: cargo와 그것이 띄운 것을 묶음째 끝낸다. 이미 끝났으면 아무것도 하지 않는다.
 #[tauri::command]
 pub async fn rust_run_stop(app: tauri::AppHandle, id: u32) -> Result<bool, String> {

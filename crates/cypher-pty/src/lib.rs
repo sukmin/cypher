@@ -24,6 +24,15 @@ pub struct SpawnOptions {
     pub rows: u16,
 }
 
+/// 화면이 아직 받았다고 알리지 않은 출력을 이만큼까지만 보낸다(`flow_cost`로 센 값). 이것이 없으면 화면으로 가는 길(창 스레드의
+/// 할 일 목록)에 조각이 끝없이 쌓여, 저장 같은 다른 명령까지 그 뒤에서 기다리게 된다.
+pub const FLOW_LIMIT: usize = 256 << 10;
+
+/// 출력 조각 하나의 무게: 글자 수에 조각마다 드는 값을 더한다(작은 조각이 수천 개 쌓이는 것도 막는다). 화면(ui/flow.js)도 같은 식으로 센다.
+pub const fn flow_cost(len: usize) -> usize {
+    len + 1024
+}
+
 pub struct PtySession {
     /// 프로세스가 끝나면 None으로 바뀐다(ConPTY를 닫아야 읽기 스레드가 끝난다).
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
@@ -37,8 +46,10 @@ pub struct PtySession {
 
 #[derive(Default)]
 struct Gate {
-    /// 참이면 읽기 스레드가 멈춘다.
+    /// 참이면 읽기 스레드가 멈춘다(화면이 그리지 못한 것이 많다).
     paused: bool,
+    /// 화면으로 보냈지만 화면이 받았다고 알리지 않은 출력(`flow_cost`의 합).
+    in_flight: usize,
     /// 프로그램이 끝났거나 끝내라고 했다. 이 뒤로는 멈추지 않는다: 남은 출력을 끝까지 읽어야 읽기 스레드가 끝나고,
     /// 그래야 종료를 알릴 수 있다. 화면이 닫힌 세션에 뒤늦게 보낸 "멈춤"이 읽기를 영영 세워 두면 안 된다.
     ended: bool,
@@ -260,13 +271,16 @@ impl PtySession {
                 {
                     let (lock, signal) = &*gate_for_reader;
                     let mut state = lock.lock().unwrap();
-                    while state.paused {
+                    while !state.ended && (state.paused || state.in_flight >= FLOW_LIMIT) {
                         state = signal.wait(state).unwrap();
                     }
                 }
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => on_output(&buf[..n]),
+                    Ok(n) => {
+                        gate_for_reader.0.lock().unwrap().in_flight += flow_cost(n);
+                        on_output(&buf[..n]);
+                    }
                 }
             }
         });
@@ -296,6 +310,14 @@ impl PtySession {
     /// 출력 읽기를 멈추거나 다시 시작한다. 멈추면 프로그램 쪽 출력이 자연히 밀린다.
     pub fn set_paused(&self, paused: bool) {
         set_gate(&self.gate, paused);
+    }
+
+    /// 화면이 출력을 이만큼(`flow_cost`의 합) 받았다. 보낸 것이 `FLOW_LIMIT`까지 쌓이면 이것이 올 때까지 읽지 않는다.
+    pub fn ack(&self, amount: usize) {
+        let mut state = self.gate.0.lock().unwrap();
+        state.in_flight = state.in_flight.saturating_sub(amount);
+        drop(state);
+        self.gate.1.notify_all();
     }
 
     pub fn write(&self, data: &[u8]) -> Result<()> {
@@ -385,6 +407,64 @@ mod tests {
         session.set_paused(true);
         assert!(!session.gate.0.lock().unwrap().paused); // 끝난 세션은 멈추지 않는다.
         session.kill();
+    }
+
+    #[test]
+    fn 화면이_받았다고_하지_않으면_더_읽지_않는다() {
+        // 60만 자를 쏟는 프로그램. 받았다는 말이 없으면 한도에서 멈추고, 받았다고 하면 끝까지 온다.
+        let (out_tx, out_rx) = mpsc::channel::<usize>();
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let script = "$s = 'x' * 99; 1..6000 | % { [Console]::Out.WriteLine($s) }; exit 7";
+        let session = PtySession::spawn(
+            options("powershell.exe", &["-NoProfile", "-Command", script]),
+            move |bytes| {
+                let _ = out_tx.send(bytes.len());
+            },
+            move |code| {
+                let _ = exit_tx.send(code);
+            },
+        )
+        .unwrap();
+        session.write(b"\x1b[1;1R").unwrap();
+        let (mut got, mut cost) = (0usize, 0usize);
+        while let Ok(n) = out_rx.recv_timeout(Duration::from_secs(4)) {
+            (got, cost) = (got + n, cost + flow_cost(n));
+        }
+        assert!((FLOW_LIMIT..FLOW_LIMIT + 128 * 1024).contains(&cost), "{cost}");
+        assert!(exit_rx.try_recv().is_err(), "출력이 막혀 있어 아직 끝나지 않는다");
+        session.ack(cost);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let code = loop {
+            assert!(std::time::Instant::now() < deadline, "끝나지 않음: {got}");
+            if let Ok(n) = out_rx.recv_timeout(Duration::from_millis(50)) {
+                got += n;
+                session.ack(flow_cost(n));
+            }
+            if let Ok(code) = exit_rx.try_recv() {
+                break code;
+            }
+        };
+        got += out_rx.try_iter().sum::<usize>();
+        assert_eq!(code, Some(7));
+        assert!(got > 500_000, "{got}");
+    }
+
+    #[test]
+    fn 막힌_세션도_닫으면_끝난다() {
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let session = PtySession::spawn(
+            options("powershell.exe", &["-NoProfile", "-Command", "$s = 'x' * 99; while ($true) { [Console]::Out.WriteLine($s) }"]),
+            |_| {},
+            move |code| {
+                let _ = exit_tx.send(code);
+            },
+        )
+        .unwrap();
+        session.write(b"\x1b[1;1R").unwrap();
+        thread::sleep(Duration::from_secs(4));
+        assert!(session.gate.0.lock().unwrap().in_flight >= FLOW_LIMIT);
+        session.kill();
+        exit_rx.recv_timeout(Duration::from_secs(10)).expect("끝남 알림");
     }
 
     #[test]

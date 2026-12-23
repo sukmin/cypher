@@ -69,6 +69,14 @@ impl Term {
         }
     }
 
+    /// 화면이 출력을 이만큼 받았다(`cypher_pty::flow_cost`의 합).
+    pub fn ack(&self, amount: usize) {
+        match &self.kind {
+            Kind::Pty(session) => session.ack(amount),
+            Kind::Ssh(session) => session.ack(amount),
+        }
+    }
+
     pub fn kill(&self) {
         match &self.kind {
             Kind::Pty(session) => session.kill(),

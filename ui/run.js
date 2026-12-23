@@ -5,6 +5,7 @@
 // 다시 시작한 뒤에는 명령만 되살리고 스스로 실행하지는 않는다(사용자가 ▶를 눌러야 돈다).
 
 import { emptyZone } from './empty.js';
+import { receipts } from './flow.js';
 import { windowsPty, matchWidths } from './widths.js';
 import { steadyComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
@@ -185,9 +186,11 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     refresh();
     onChange();
     const channel = new api.Channel();
+    const flow = receipts(invoke);
     channel.onmessage = (data) => {
-      if (run !== runSeq || disposed) return;
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+      flow.got(bytes.length);
+      if (run !== runSeq || disposed) return;
       queued += bytes.length;
       term.write(bytes, () => {
         if (run !== runSeq) return; // 앞 실행의 것: 새 실행의 계수를 건드리지 않는다
@@ -199,6 +202,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     let id;
     try {
       id = await invoke('run_start', { cwd: item.cwd, command: line, cols: term.cols, rows: term.rows, onOutput: channel });
+      flow.start(id);
     } catch (err) {
       if (run !== runSeq || disposed) return;
       phase = 'fail';

@@ -17,10 +17,17 @@ use std::io::{self, Read};
 pub struct Element {
     pub name: String,
     pub text: String,
+    /// 속성(이름공간 앞붙이를 뗀 이름, 엔티티를 푼 값).
+    pub attrs: Vec<(String, String)>,
     pub children: Vec<Element>,
 }
 
 impl Element {
+    /// 속성의 값.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
     /// 이름이 같은 첫 자식.
     pub fn child(&self, name: &str) -> Option<&Element> {
         self.children.iter().find(|c| c.name == name)
@@ -90,6 +97,27 @@ fn unescape(text: &str, out: &mut String) {
 /// 이름공간 앞붙이(`x:`)를 뗀 이름.
 fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+/// 태그 안(이름 뒤)의 속성들: `a="1" b='2'`. 따옴표가 없는 값은 건너뛴다.
+fn attributes(mut rest: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    while let Some(eq) = rest.find('=') {
+        let name = local(rest[..eq].trim().rsplit(char::is_whitespace).next().unwrap_or("")).to_string();
+        let value = rest[eq + 1..].trim_start();
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            rest = value;
+            continue;
+        };
+        let Some(end) = value[1..].find(quote) else { break };
+        let mut text = String::new();
+        unescape(&value[1..1 + end], &mut text);
+        if !name.is_empty() {
+            out.push((name, text));
+        }
+        rest = &value[end + 2..];
+    }
+    out
 }
 
 /// XML 글을 요소 나무로 읽는다. 맨 위 요소를 돌려준다. 짝이 맞지 않는 닫는 태그는 가장 가까운 같은 이름까지 닫는다(관대하게).
@@ -182,7 +210,7 @@ pub fn parse_xml(text: &str) -> Result<Element, String> {
             continue;
         }
         let closed = inner.ends_with('/');
-        let inner = inner.trim_end_matches('/');
+        let inner = inner.strip_suffix('/').unwrap_or(inner);
         let name = inner.split(|c: char| c.is_whitespace()).next().unwrap_or("");
         if name.is_empty() {
             continue;
@@ -191,7 +219,7 @@ pub fn parse_xml(text: &str) -> Result<Element, String> {
         if count > MAX_ELEMENTS {
             return Err("XML 요소가 너무 많습니다".into());
         }
-        let element = Element { name: local(name).to_string(), ..Default::default() };
+        let element = Element { name: local(name).to_string(), attrs: attributes(&inner[name.len()..]), ..Default::default() };
         if closed {
             if let Some(parent) = stack.last_mut() {
                 parent.children.push(element);
@@ -220,6 +248,7 @@ pub fn parse_xml(text: &str) -> Result<Element, String> {
 pub struct PomParent {
     pub group_id: Option<String>,
     pub artifact_id: Option<String>,
+    pub version: Option<String>,
     /// 부모 pom의 상대 경로. 적지 않았으면 `../pom.xml`(Maven의 기본), 빈 요소(`<relativePath/>`)면 None(저장소에서 받는 부모).
     pub relative_path: Option<String>,
 }
@@ -237,12 +266,14 @@ pub struct Pom {
     pub java_version: Option<u32>,
     pub java_version_text: Option<String>,
     pub spring_boot: bool,
+    /// Spring Framework(`org.springframework`)를 쓴다.
+    pub spring: bool,
     /// 의존성에 Lombok이 있다.
     pub lombok: bool,
 }
 
 /// `${이름}`을 속성으로 푼다(몇 번 겹친 것까지). 풀 수 없는 것은 그대로 둔다.
-fn resolve(value: &str, properties: &HashMap<String, String>) -> String {
+pub(crate) fn resolve(value: &str, properties: &HashMap<String, String>) -> String {
     let mut text = value.to_string();
     for _ in 0..5 {
         let Some(start) = text.find("${") else { break };
@@ -281,6 +312,7 @@ pub fn read_pom(text: &str) -> Result<Pom, String> {
     let parent = project.child("parent").map(|parent| PomParent {
         group_id: parent.text_at("groupId"),
         artifact_id: parent.text_at("artifactId"),
+        version: parent.text_at("version"),
         relative_path: match parent.child("relativePath") {
             None => Some("../pom.xml".into()),
             Some(rel) => {
@@ -349,6 +381,7 @@ pub fn read_pom(text: &str) -> Result<Pom, String> {
         java_version,
         java_version_text,
         spring_boot,
+        spring: crate::java_layout::uses_spring(&project),
         lombok,
     })
 }
@@ -364,6 +397,144 @@ pub fn jdk_release_version(text: &str) -> Option<(String, u32)> {
         return Some((value, major));
     }
     None
+}
+
+/// Spring Boot 부모 pom이 정하는 기본 자바 판(프로젝트가 `java.version`을 적지 않았을 때): 2.x까지 8, 3.x부터 17.
+pub fn boot_default_java(version: &str) -> Option<u32> {
+    let major: u32 = version.trim().split('.').next()?.parse().ok()?;
+    Some(if major <= 2 { 8 } else { 17 })
+}
+
+/// 프로젝트 JDK로 쓰는 가장 낮은 판.
+pub const MIN_PROJECT_JDK: u32 = 8;
+/// 분석 서버(jdtls 1.64.0의 Eclipse 실행 환경 목록)가 아는 가장 높은 자바 판. jdtls를 올리면 함께 고친다.
+pub const MAX_KNOWN_JAVA: u32 = 28;
+
+/// JDK 고르기에 쓰는 사실만 추린 것. 목록의 차례가 "먼저 찾은 것"의 차례다(등록한 것을 앞에 둔다).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JdkFacts {
+    pub home: String,
+    pub major: u32,
+    /// `bin\javac.exe`가 있다(없으면 JRE: 프로젝트 JDK로 쓰지 못한다).
+    pub compiler: bool,
+}
+
+/// 같은 폴더인지(Windows 경로: 대소문자·끝의 `\`·구분자를 가리지 않는다).
+fn same_home(a: &str, b: &str) -> bool {
+    let plain = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    plain(a) == plain(b)
+}
+
+/// 그 판을 다룰 JDK: 주 판이 같은 것 → 그보다 높은 것 가운데 가장 낮은 것. 같은 판이 여럿이면 앞의 것.
+fn jdk_for(jdks: &[JdkFacts], major: u32) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for (index, jdk) in jdks.iter().enumerate() {
+        if jdk.compiler && jdk.major >= major.max(MIN_PROJECT_JDK) && best.is_none_or(|b| jdk.major < jdks[b].major) {
+            best = Some(index);
+        }
+    }
+    best
+}
+
+/// 프로젝트 JDK를 고른다(`jdks`에서의 자리). `want`는 프로젝트가 바라는 자바 판(모르면 None: pom.xml이 없는 프로젝트도 이대로 쓴다),
+/// `chosen`은 사용자가 이 프로젝트에 고른 폴더, `java_home`은 JAVA_HOME의 폴더.
+/// 차례: ① 고른 것 ② 판이 같은 것 ③ 더 높은 것 가운데 가장 낮은 것 ④ 가장 높은 것. 판을 모르면 JAVA_HOME → 가장 높은 것.
+pub fn pick_project_jdk(jdks: &[JdkFacts], want: Option<u32>, chosen: Option<&str>, java_home: Option<&str>) -> Option<usize> {
+    let usable = |jdk: &JdkFacts| jdk.compiler && jdk.major >= MIN_PROJECT_JDK;
+    let at = |home: Option<&str>| home.and_then(|home| jdks.iter().position(|jdk| usable(jdk) && same_home(&jdk.home, home)));
+    if let Some(index) = at(chosen) {
+        return Some(index);
+    }
+    let first = match want {
+        Some(major) => jdk_for(jdks, major),
+        None => at(java_home),
+    };
+    first.or_else(|| {
+        let top = jdks.iter().filter(|jdk| usable(jdk)).map(|jdk| jdk.major).max()?;
+        jdks.iter().position(|jdk| usable(jdk) && jdk.major == top)
+    })
+}
+
+/// 분석 서버를 돌릴 자바를 고른다: `min` 이상 가운데 가장 낮은 판(시험해 본 판에 가까운 것), 같은 판이면 JDK를 JRE보다 먼저, 그다음 앞의 것.
+pub fn pick_server_java(jdks: &[JdkFacts], min: u32) -> Option<usize> {
+    (0..jdks.len()).filter(|&i| jdks[i].major >= min).min_by_key(|&i| (jdks[i].major, !jdks[i].compiler, i))
+}
+
+/// 분석 서버 설정 `java.configuration.runtimes`의 한 줄.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Runtime {
+    /// Eclipse의 실행 환경 이름(`JavaSE-1.8`, `JavaSE-17` …).
+    pub name: String,
+    pub path: String,
+    #[serde(rename = "default", skip_serializing_if = "std::ops::Not::not")]
+    pub is_default: bool,
+}
+
+/// 그 판의 실행 환경 이름들. 자바 8은 넷이다: jdtls(m2e)는 자바 8 프로젝트를 `JavaSE/compact3-1.8`로 정하는데, 그 이름에 JDK를
+/// 정해 주지 않으면 아무 JDK(11·17 등)나 붙는다(직접 확인).
+fn environments(major: u32) -> Vec<String> {
+    match major {
+        5 => vec!["J2SE-1.5".into()],
+        6 | 7 => vec![format!("JavaSE-1.{major}")],
+        8 => ["JavaSE-1.8", "JavaSE/compact1-1.8", "JavaSE/compact2-1.8", "JavaSE/compact3-1.8"].map(String::from).to_vec(),
+        _ => vec![format!("JavaSE-{major}")],
+    }
+}
+
+/// 분석 서버에 알릴 실행 환경들. `project`는 프로젝트 JDK의 자리, `want`는 프로젝트가 바라는 자바 판.
+/// 서버가 아는 판마다 JDK를 하나씩 정해 준다(판이 같은 JDK → 더 높은 것 가운데 가장 낮은 것): 비워 두면 서버가 아무 JDK나 고른다.
+/// 프로젝트가 바라는 판의 환경은 늘 프로젝트 JDK다(고른 JDK로 분석되게). 판을 모르면 Maven의 기본인 8의 환경을 프로젝트 JDK로 한다.
+/// 서버가 모르는 새 판(MAX_KNOWN_JAVA 넘음)의 이름은 넣지 않는다("compatible하지 않다"며 버려진다). 그 JDK는 아는 판의 환경에 쓰인다.
+pub fn runtimes(jdks: &[JdkFacts], project: Option<usize>, want: Option<u32>) -> Vec<Runtime> {
+    let mut list = Vec::new();
+    let mut marked = false;
+    for major in 5..=MAX_KNOWN_JAVA {
+        let own = project.filter(|&p| {
+            let jdk = &jdks[p];
+            jdk.major == major || (jdk.major > major && want.unwrap_or(8) == major)
+        });
+        let Some(index) = own.or_else(|| jdk_for(jdks, major)) else { continue };
+        for name in environments(major) {
+            list.push(Runtime { name, path: jdks[index].home.clone(), is_default: false });
+        }
+    }
+    if let Some(home) = project.map(|p| jdks[p].home.as_str()) {
+        let own = jdks[project.unwrap_or(0)].major;
+        let name = environments(own).swap_remove(0);
+        for runtime in list.iter_mut() {
+            if !marked && runtime.name == name && runtime.path == home {
+                runtime.is_default = true;
+                marked = true;
+            }
+        }
+        if !marked {
+            if let Some(runtime) = list.iter_mut().find(|r| r.path == home) {
+                runtime.is_default = true;
+            }
+        }
+    }
+    list
+}
+
+// ───────────────────────── Lombok ─────────────────────────
+
+/// 분석 서버(jdtls 1.64.0)에 `-javaagent`로 붙여 쓸 수 있는 가장 낮은 Lombok. 1.18.4·1.16.22를 붙이면 서버는 뜨지만
+/// `@Data`·`@Builder`가 풀리지 않고, 1.18.20부터는 풀린다(직접 확인. 그 사이의 판은 시험하지 않아 낡은 것으로 본다).
+pub const MIN_LOMBOK: [u32; 3] = [1, 18, 20];
+
+/// Lombok 판 글(`1.18.20`)을 견줄 수로. 정식판이 아닌 꼴(`edge` 등)이면 None.
+pub fn lombok_version(text: &str) -> Option<[u32; 3]> {
+    let parts: Vec<u32> = text.trim().split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    <[u32; 3]>::try_from(parts).ok()
+}
+
+/// 프로젝트의 Lombok 판이 너무 낡았으면 같은 저장소에 있는 판들 가운데 쓸 수 있는 가장 새 것. 쓸 만하면 프로젝트의 것 그대로. 없으면 None.
+/// 판을 읽지 못한 프로젝트의 것은 그대로 쓴다.
+pub fn pick_lombok<'a>(project: &'a str, available: &'a [String]) -> Option<&'a str> {
+    if lombok_version(project).is_none_or(|v| v >= MIN_LOMBOK) {
+        return Some(project);
+    }
+    available.iter().filter_map(|text| Some((lombok_version(text)?, text.as_str()))).filter(|(v, _)| *v >= MIN_LOMBOK).max().map(|(_, text)| text)
 }
 
 // ───────────────────────── 프로젝트 열쇠 ─────────────────────────
@@ -599,6 +770,8 @@ pub enum WatchKind {
     Java,
     /// `pom.xml`
     Pom,
+    /// Maven이 아닌 프로젝트의 구성: 맨 위의 `.classpath`, `.jar`(화면이 라이브러리를 다시 읽는다)
+    Setup,
     /// 확장자가 없는 것(폴더일 수 있다: 만들어진 것은 폴더인지 앱이 다시 본다)
     Bare,
 }
@@ -608,6 +781,9 @@ pub enum WatchKind {
 pub fn watch_kind(relative: &str) -> Option<(WatchKind, Option<usize>)> {
     let parts: Vec<&str> = relative.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
     let last = parts.last()?;
+    if parts.len() == 1 && last.eq_ignore_ascii_case(".classpath") {
+        return Some((WatchKind::Setup, None));
+    }
     if parts.iter().any(|p| p.starts_with('.') || p.eq_ignore_ascii_case("node_modules")) {
         return None;
     }
@@ -617,6 +793,8 @@ pub fn watch_kind(relative: &str) -> Option<(WatchKind, Option<usize>)> {
         WatchKind::Java
     } else if lower == "pom.xml" {
         WatchKind::Pom
+    } else if lower.ends_with(".jar") {
+        WatchKind::Setup
     } else if !last.contains('.') {
         WatchKind::Bare
     } else {
@@ -738,9 +916,15 @@ fn xml_text(text: &str) -> String {
 }
 
 /// 새 Maven 프로젝트의 파일들(뿌리에서의 상대 경로 `/` 구분, 내용). 값은 미리 검사한 것이어야 한다.
+/// 자바 8은 `maven.compiler.source`·`target`(1.8)으로 적는다: JDK 8의 javac는 `--release`를 모른다. 적힌 의존성·플러그인 판은 모두 JDK 8에서 돈다.
 /// pom.xml(자바 판, UTF-8, JUnit 5, 컴파일러·surefire·exec 플러그인 판 고정), `App.java`(main), `AppTest.java`(JUnit 5), `.gitignore`.
 pub fn maven_template(group: &str, artifact: &str, package: &str, java: u32) -> Vec<(String, String)> {
     let dir = package.replace('.', "/");
+    let level = if java <= 8 {
+        format!("<maven.compiler.source>1.{java}</maven.compiler.source>\n    <maven.compiler.target>1.{java}</maven.compiler.target>")
+    } else {
+        format!("<maven.compiler.release>{java}</maven.compiler.release>")
+    };
     let pom = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -753,7 +937,7 @@ pub fn maven_template(group: &str, artifact: &str, package: &str, java: u32) -> 
   <name>{artifact}</name>
 
   <properties>
-    <maven.compiler.release>{java}</maven.compiler.release>
+    {level}
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <exec.mainClass>{package}.App</exec.mainClass>
   </properties>
@@ -1058,6 +1242,9 @@ mod tests {
         assert_eq!(pom.java_version, Some(21));
         assert!(files[1].1.starts_with("package com.example.hello;"));
         assert!(files[2].1.contains("@Test"));
+        let old = maven_template("com.example", "hello", "com.example.hello", 8).remove(0).1;
+        assert!(old.contains("<maven.compiler.target>1.8</maven.compiler.target>") && !old.contains("release>"));
+        assert_eq!(read_pom(&old).unwrap().java_version, Some(8));
         assert_eq!(query_string(&[("a", "x y"), ("b", "가&")]), "a=x+y&b=%EA%B0%80%26");
     }
 
@@ -1166,6 +1353,84 @@ mod tests {
         assert_eq!(java_major("abc"), None);
     }
 
+    fn jdks(list: &[(&str, u32)]) -> Vec<JdkFacts> {
+        list.iter().map(|(home, major)| JdkFacts { home: home.to_string(), major: *major, compiler: !home.contains("jre") }).collect()
+    }
+
+    #[test]
+    fn 프로젝트_jdk를_고른다() {
+        let all = jdks(&[("C:\\j\\25", 25), ("C:\\j\\jre8", 8), ("C:\\j\\17", 17), ("C:\\j\\11", 11), ("C:\\j\\17b", 17)]);
+        let pick = |want, chosen, home| pick_project_jdk(&all, want, chosen, home).map(|i| all[i].home.as_str());
+        assert_eq!(pick(Some(17), None, None), Some("C:\\j\\17")); // 같은 판: 앞의 것
+        assert_eq!(pick(Some(8), None, None), Some("C:\\j\\11")); // JRE 8은 못 쓴다 → 더 높은 것 가운데 가장 낮은 것
+        assert_eq!(pick(Some(6), None, None), Some("C:\\j\\11"));
+        assert_eq!(pick(Some(21), None, None), Some("C:\\j\\25"));
+        assert_eq!(pick(Some(27), None, None), Some("C:\\j\\25")); // 모자라면 가장 높은 것
+        assert_eq!(pick(Some(8), Some("c:/j/17B/"), None), Some("C:\\j\\17b")); // 고른 것이 먼저(경로 표기는 가리지 않는다)
+        assert_eq!(pick(Some(8), Some("C:\\없음"), None), Some("C:\\j\\11")); // 고른 것이 없어졌으면 자동으로
+        assert_eq!(pick(Some(8), Some("C:\\j\\jre8"), None), Some("C:\\j\\11")); // JRE는 골라도 쓰지 않는다
+        assert_eq!(pick(None, None, Some("C:\\j\\11")), Some("C:\\j\\11"));
+        assert_eq!(pick(None, None, Some("C:\\j\\jre8")), Some("C:\\j\\25"));
+        assert_eq!(pick(None, None, None), Some("C:\\j\\25"));
+        assert_eq!(pick_project_jdk(&jdks(&[("jre", 25)]), Some(8), None, None), None);
+        assert_eq!(pick_project_jdk(&[], None, None, None), None);
+    }
+
+    #[test]
+    fn 분석_서버용_자바를_고른다() {
+        let all = jdks(&[("27", 27), ("21", 21), ("jre25", 25), ("25", 25), ("25b", 25)]);
+        assert_eq!(pick_server_java(&all, 25), Some(3));
+        assert_eq!(pick_server_java(&all[..3], 25), Some(2)); // JRE라도 된다
+        assert_eq!(pick_server_java(&all[..2], 25), Some(0));
+        assert_eq!(pick_server_java(&all[1..2], 25), None);
+    }
+
+    #[test]
+    fn 실행_환경마다_jdk를_정한다() {
+        let all = jdks(&[("8", 8), ("17", 17), ("27", 27)]);
+        let find = |list: &[Runtime], name: &str| list.iter().find(|r| r.name == name).map(|r| r.path.clone());
+        let list = runtimes(&all, Some(0), Some(8));
+        for name in ["J2SE-1.5", "JavaSE-1.7", "JavaSE-1.8", "JavaSE/compact3-1.8"] {
+            assert_eq!(find(&list, name).as_deref(), Some("8"), "{name}");
+        }
+        assert_eq!(find(&list, "JavaSE-11").as_deref(), Some("17"));
+        assert_eq!(find(&list, "JavaSE-17").as_deref(), Some("17"));
+        assert_eq!(find(&list, "JavaSE-21").as_deref(), Some("27"));
+        assert_eq!(find(&list, "JavaSE-28"), None);
+        assert_eq!(list.iter().filter(|r| r.is_default).map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["JavaSE-1.8"]);
+        // 자바 8 프로젝트에 JDK 17을 골랐다: 8의 환경도 17로 분석한다.
+        let list = runtimes(&all, Some(1), Some(8));
+        assert_eq!(find(&list, "JavaSE/compact3-1.8").as_deref(), Some("17"));
+        assert_eq!(find(&list, "JavaSE-1.7").as_deref(), Some("8"));
+        assert_eq!(list.iter().find(|r| r.is_default).map(|r| r.name.as_str()), Some("JavaSE-17"));
+        // 판을 모르면 8의 환경이 프로젝트 JDK다.
+        assert_eq!(find(&runtimes(&all, Some(2), None), "JavaSE-1.8").as_deref(), Some("27"));
+        // 서버가 모르는 새 판은 이름을 만들지 않고 아는 판에 쓴다.
+        let new = jdks(&[("99", 99)]);
+        let list = runtimes(&new, Some(0), Some(99));
+        assert!(list.iter().all(|r| r.path == "99" && r.name != "JavaSE-99"));
+        assert_eq!(list.iter().filter(|r| r.is_default).count(), 1);
+        assert!(runtimes(&[], None, Some(8)).is_empty());
+    }
+
+    #[test]
+    fn 낡은_lombok은_새_것으로_바꾼다() {
+        let have: Vec<String> = ["1.18.4", "1.18.48", "1.18.30", "edge", "1.18.9"].map(String::from).to_vec();
+        assert_eq!(pick_lombok("1.18.4", &have), Some("1.18.48"));
+        assert_eq!(pick_lombok("1.16.22", &have), Some("1.18.48"));
+        assert_eq!(pick_lombok("1.18.20", &have), Some("1.18.20"));
+        assert_eq!(pick_lombok("1.18.4", &have[..1]), None);
+        assert_eq!(pick_lombok("edge", &have), Some("edge"));
+    }
+
+    #[test]
+    fn 스프링_부트의_기본_자바_판() {
+        assert_eq!(boot_default_java("2.7.18"), Some(8));
+        assert_eq!(boot_default_java("1.5.22.RELEASE"), Some(8));
+        assert_eq!(boot_default_java("3.0.0"), Some(17));
+        assert_eq!(boot_default_java("${x}"), None);
+    }
+
     #[test]
     fn 프로젝트_열쇠는_대소문자와_끝_구분자를_무시한다() {
         let a = project_key(r"C:\Work\Demo");
@@ -1262,6 +1527,10 @@ mod tests {
         assert_eq!(watch_kind(r"core\POM.XML"), Some((WatchKind::Pom, None)));
         assert_eq!(watch_kind(r"src\main\java\pkg"), Some((WatchKind::Bare, None)));
         assert_eq!(watch_kind(r"target\classes\A.java"), Some((WatchKind::Java, Some(0))));
+        assert_eq!(watch_kind(".classpath"), Some((WatchKind::Setup, None)));
+        assert_eq!(watch_kind(r"lib\gson-2.8.jar"), Some((WatchKind::Setup, None)));
+        assert_eq!(watch_kind(r"sub\.classpath"), None);
+        assert_eq!(watch_kind(r"target\app.jar"), Some((WatchKind::Setup, Some(0))));
         assert_eq!(watch_kind(r".git\HEAD"), None);
         assert_eq!(watch_kind(r"src\.hidden\A.java"), None);
         assert_eq!(watch_kind(r"README.md"), None);

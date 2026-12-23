@@ -2,7 +2,10 @@
 //!
 //! - 분석 서버는 Eclipse JDT Language Server(jdtls)다. 앱에 싣지 않고, 사용자가 [설치]를 누르면 `download.eclipse.org`에서 받아
 //!   sha256을 확인한 뒤 `%LOCALAPPDATA%\cypher\jdtls\<판>\`에 푼다(판·주소·해시는 아래에 고정).
-//! - jdtls는 사용자의 JDK(21 이상)로 띄운다. 서버 중계(작업 개체, 프레임 읽기·쓰기, 종료 알림)와 서버 수 한도는
+//! - 자바의 역할은 둘이다. ① 분석 서버를 돌릴 자바(25 이상, JRE도 됨) ② 프로젝트 JDK(8 이상, `javac`가 있는 것): 분석이 기준으로 삼는
+//!   라이브러리이자 Maven의 JAVA_HOME. 고르는 규칙은 `cypher_core::java_ide`의 순수 함수(`pick_project_jdk`·`runtimes`)에 있다.
+//! - JDK는 PC에서 찾고(`find_jdks`), 없는 판은 사용자가 버튼을 누를 때 Eclipse Temurin을 받아 `%LOCALAPPDATA%\cypher\jdks\`에 푼다(`TEMURIN` 표).
+//! - 서버 중계(작업 개체, 프레임 읽기·쓰기, 종료 알림)와 서버 수 한도는
 //!   `rust_ide.rs`의 것을 함께 쓴다(`relay`). 파일 읽기·쓰기·stamp, `rust_lsp_send/stop/reset`도 Java가 그대로 쓴다.
 //! - jdtls는 디스크의 변경을 스스로 알아채지 못한다. 서버를 띄울 때 프로젝트 폴더를 감시하는 스레드(`ReadDirectoryChangesW`)를
 //!   함께 띄워, `.java`·`pom.xml`·폴더의 변경을 0.3초쯤 묶어 같은 채널로 화면에 알린다(`{"$cypher":"files",…}`). 화면이 그것을
@@ -21,7 +24,7 @@ use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -31,8 +34,72 @@ const JDTLS_VERSION: &str = "1.64.0";
 const JDTLS_URL: &str = "https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz";
 const JDTLS_SIZE: u64 = 50_600_952;
 const JDTLS_SHA256: &str = "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd";
-/// jdtls가 도는 가장 낮은 자바 판.
-const MIN_JDK: u32 = 21;
+/// jdtls가 도는 가장 낮은 자바 판. jdtls 자신의 안내는 21이지만 1.64.0에 든 Eclipse 번들(jdt.core, core.resources 등 13개)이 25를 요구해,
+/// 21로 띄우면 "Could not resolve module"로 끝난다(직접 확인). jdtls를 올리면 번들 MANIFEST의 `osgi.ee`를 다시 볼 것.
+const MIN_JDK: u32 = 25;
+
+/// Cypher가 받아 주는 Eclipse Temurin JDK(Windows x64 zip) 하나.
+struct Temurin {
+    major: u32,
+    version: &'static str,
+    /// zip 안의 맨 위 폴더 이름이자 푼 폴더의 이름.
+    folder: &'static str,
+    url: &'static str,
+    size: u64,
+    sha256: &'static str,
+}
+
+/// 받을 수 있는 판의 고정 표: LTS(8·11·17·21·25)와 지금 나온 가장 새 판(27). 2026-12-23에 Adoptium API와 배포 주소의 `.sha256.txt`, 받은 파일로 확인했다.
+const TEMURIN: &[Temurin] = &[
+    Temurin {
+        major: 8,
+        version: "1.8.0_514",
+        folder: "jdk8u514-b01",
+        url: "https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jdk_x64_windows_hotspot_8u514b01.zip",
+        size: 106_534_452,
+        sha256: "c26f8d03fdebd096851fd1affedf1bffea065073931caa898ea4af64d06e8a47",
+    },
+    Temurin {
+        major: 11,
+        version: "11.0.33.1",
+        folder: "jdk-11.0.33.1+1",
+        url: "https://github.com/adoptium/temurin11-binaries/releases/download/jdk-11.0.33.1%2B1/OpenJDK11U-jdk_x64_windows_hotspot_11.0.33.1_1.zip",
+        size: 199_546_220,
+        sha256: "e4018284a707cbf7b76ac0daaaa8cfad256fb3282a4b0c1d8b2da2e8f3d14fcb",
+    },
+    Temurin {
+        major: 17,
+        version: "17.0.21.1",
+        folder: "jdk-17.0.21.1+2",
+        url: "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip",
+        size: 191_150_540,
+        sha256: "eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87",
+    },
+    Temurin {
+        major: 21,
+        version: "21.0.13.1",
+        folder: "jdk-21.0.13.1+2",
+        url: "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+        size: 205_447_663,
+        sha256: "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
+    },
+    Temurin {
+        major: 25,
+        version: "25.0.5.1",
+        folder: "jdk-25.0.5.1+2",
+        url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip",
+        size: 141_295_462,
+        sha256: "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b",
+    },
+    Temurin {
+        major: 27,
+        version: "27.0.1.1",
+        folder: "jdk-27.0.1.1+4",
+        url: "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_x64_windows_hotspot_27.0.1.1_4.zip",
+        size: 142_778_498,
+        sha256: "e3e9ac4d0f9213ae8b79021063bcfe3111aabf42b94b9a28e836fe75e719fd87",
+    },
+];
 /// 푼 파일 크기의 합과 항목 수의 한도(압축 폭탄 막기). jdtls 1.64.0은 약 60MB, 항목 수백 개다.
 const MAX_UNPACKED: u64 = 600 << 20;
 const MAX_ENTRIES: usize = 20_000;
@@ -45,17 +112,22 @@ const WATCH_BATCH: Duration = Duration::from_millis(300);
 /// 한 번에 보낼 변경 수의 한도. 넘으면(git checkout 등) 뿌리 폴더가 바뀐 것 하나로 알린다.
 const WATCH_MAX: usize = 2000;
 
+/// 받는 중인 Temurin의 주 판(0: 없음. 한 번에 하나)과, 그만두라는 표시.
+static JDK_INSTALLING: AtomicU32 = AtomicU32::new(0);
+static JDK_CANCEL: AtomicBool = AtomicBool::new(false);
+/// 떠 있는 분석 서버(프로젝트 열쇠)가 쓰는 폴더들(서버를 돌리는 자바, 프로젝트 JDK, API jar를 준 톰캣). 쓰는 것은 지우지 못하게.
+pub(crate) static JDKS_IN_USE: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
 /// 설치 중인지(한 번에 하나).
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 /// 분석 서버가 떠 있는(또는 띄우는 중인) 프로젝트의 열쇠.
 static BUSY: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-fn data_dir() -> Result<PathBuf, String> {
+pub(crate) fn data_dir() -> Result<PathBuf, String> {
     crate::data_dir().ok_or_else(|| "LOCALAPPDATA 폴더를 찾지 못했습니다.".to_string())
 }
 
 /// 경로를 보통 글로(`\\?\` 앞붙이를 뗀다).
-fn text_of(path: &Path) -> String {
+pub(crate) fn text_of(path: &Path) -> String {
     plain_path(&path.to_string_lossy())
 }
 
@@ -66,7 +138,9 @@ pub struct Jdk {
     home: String,
     version: String,
     major: u32,
-    /// 어디서 찾았는지: `chosen`(사용자가 고름) · `JAVA_HOME` · `PATH` · `found`(흔한 자리)
+    /// `bin\javac.exe`가 있다(없으면 JRE: 분석 서버를 돌리는 데만 쓴다).
+    compiler: bool,
+    /// 어디서 찾았는지: `listed`(사용자가 등록한 폴더) · `JAVA_HOME` · `PATH` · `found`(흔한 자리·레지스트리) · `cypher`(Cypher가 받은 Temurin)
     source: &'static str,
 }
 
@@ -90,17 +164,64 @@ fn check_jdk(home: &str, source: &'static str) -> Result<Jdk, String> {
     }
     let text = fs::read_to_string(&release).map_err(err)?;
     let (version, major) = core::jdk_release_version(&text).ok_or_else(|| format!("JDK 판을 읽지 못했습니다: {home}"))?;
-    Ok(Jdk { home: text_of(&canonical), version, major, source })
+    let compiler = canonical.join("bin").join("javac.exe").is_file();
+    Ok(Jdk { home: text_of(&canonical), version, major, compiler, source })
 }
 
-/// 이 PC에서 JDK 후보를 찾는다(찾는 차례대로, 같은 폴더는 한 번만).
-fn find_jdks() -> Vec<Jdk> {
+/// Cypher가 받은 Temurin을 두는 폴더.
+fn jdks_dir() -> Result<PathBuf, String> {
+    Ok(data_dir()?.join("jdks"))
+}
+
+/// 레지스트리(`HKLM\SOFTWARE\JavaSoft`)에 적힌 JDK 폴더들. Oracle 등의 설치 프로그램이 적는다.
+fn registry_jdks() -> Vec<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let mut homes = Vec::new();
+    for base in [r"SOFTWARE\JavaSoft\JDK", r"SOFTWARE\JavaSoft\Java Development Kit"] {
+        let base = wide(base);
+        let mut key = HKEY::default();
+        // SAFETY: 널로 끝나는 이름과 지역 변수의 자리만 넘긴다. 연 열쇠는 아래에서 닫는다.
+        if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(base.as_ptr()), None, KEY_READ, &mut key) }.is_err() {
+            continue;
+        }
+        for index in 0..64 {
+            let mut name = [0u16; 256];
+            let mut length = name.len() as u32;
+            // SAFETY: 열린 열쇠와, 길이를 함께 알려 준 버퍼다.
+            if unsafe { RegEnumKeyExW(key, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) }.is_err() {
+                break;
+            }
+            let mut data = [0u16; 1024];
+            let mut bytes = std::mem::size_of_val(&data) as u32;
+            let value = wide("JavaHome");
+            // SAFETY: name은 널로 끝나고(RegEnumKeyExW가 붙인다), data의 크기를 바이트로 알려 준다.
+            let read = unsafe { RegGetValueW(key, PCWSTR(name.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(data.as_mut_ptr().cast()), Some(&mut bytes)) };
+            if read.is_ok() {
+                let end = data.iter().position(|&c| c == 0).unwrap_or(data.len());
+                homes.push(String::from_utf16_lossy(&data[..end]));
+            }
+        }
+        // SAFETY: 위에서 연 열쇠를 한 번 닫는다.
+        let _ = unsafe { RegCloseKey(key) };
+    }
+    homes
+}
+
+/// 이 PC에서 자바를 찾는다(찾는 차례대로, 같은 폴더는 한 번만): 사용자가 등록한 폴더(`listed`) → JAVA_HOME → PATH → 흔한 자리 → 레지스트리 → Cypher가 받은 것.
+fn find_jdks(listed: &[String]) -> Vec<Jdk> {
     let mut found: Vec<Jdk> = Vec::new();
     let mut push = |jdk: Jdk| {
         if !found.iter().any(|f| f.home.eq_ignore_ascii_case(&jdk.home)) {
             found.push(jdk);
         }
     };
+    for home in listed.iter().take(100) {
+        if let Ok(jdk) = check_jdk(home.trim(), "listed") {
+            push(jdk);
+        }
+    }
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         if let Ok(jdk) = check_jdk(&home.to_string_lossy(), "JAVA_HOME") {
             push(jdk);
@@ -122,17 +243,29 @@ fn find_jdks() -> Vec<Jdk> {
         }
     }
     let mut bases: Vec<(PathBuf, Option<&str>)> = Vec::new();
-    for var in ["ProgramFiles", "ProgramW6432"] {
+    const VENDORS: &[&str] = &[
+        "Java", "Eclipse Adoptium", "Eclipse Foundation", "AdoptOpenJDK", "Amazon Corretto", "Zulu", "BellSoft", "Semeru", "OpenJDK", "RedHat", "ojdkbuild",
+    ];
+    for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
         if let Some(pf) = std::env::var_os(var).map(PathBuf::from) {
-            bases.push((pf.join("Java"), None));
-            bases.push((pf.join("Eclipse Adoptium"), None));
+            bases.extend(VENDORS.iter().map(|vendor| (pf.join(vendor), None)));
             bases.push((pf.join("Microsoft"), Some("jdk-")));
-            bases.push((pf.join("Zulu"), None));
-            bases.push((pf.join("Amazon Corretto"), None));
         }
+    }
+    // 관리자 권한 없이 사용자 자리에 설치한 것
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        bases.push((local.join("Programs").join("Eclipse Adoptium"), None));
     }
     if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         bases.push((profile.join(".jdks"), None));
+        // scoop: apps\<이름>\current(지금 판으로 이은 폴더). 자바가 아닌 앱은 bin\java.exe가 없어 걸러진다.
+        if let Ok(apps) = fs::read_dir(profile.join("scoop").join("apps")) {
+            for app in apps.flatten().take(500) {
+                if let Ok(jdk) = check_jdk(&text_of(&app.path().join("current")), "found") {
+                    push(jdk);
+                }
+            }
+        }
     }
     for (base, prefix) in bases {
         let Ok(entries) = fs::read_dir(&base) else { continue };
@@ -150,7 +283,40 @@ fn find_jdks() -> Vec<Jdk> {
             }
         }
     }
+    for home in registry_jdks() {
+        if let Ok(jdk) = check_jdk(&home, "found") {
+            push(jdk);
+        }
+    }
+    if let Some(entries) = jdks_dir().ok().and_then(|dir| fs::read_dir(dir).ok()) {
+        for entry in entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) {
+            if let Ok(jdk) = check_jdk(&text_of(&entry.path()), "cypher") {
+                push(jdk);
+            }
+        }
+    }
     found
+}
+
+/// 고르기 함수에 넘길 사실만.
+fn facts(jdks: &[Jdk]) -> Vec<core::JdkFacts> {
+    jdks.iter().map(|jdk| core::JdkFacts { home: jdk.home.clone(), major: jdk.major, compiler: jdk.compiler }).collect()
+}
+
+/// 사용자가 등록하려는 JDK 폴더를 검사한다(`bin\javac.exe`가 있고 자바 8 이상). 쓸 수 있으면 그 JDK.
+#[tauri::command]
+pub async fn java_jdk_check(path: String) -> Result<Jdk, String> {
+    blocking(move || {
+        let jdk = check_jdk(path.trim(), "listed")?;
+        if !jdk.compiler {
+            return Err(format!("컴파일러(bin\\javac.exe)가 없는 폴더입니다(JRE). JDK 폴더를 골라 주세요: {}", jdk.home));
+        }
+        if jdk.major < core::MIN_PROJECT_JDK {
+            return Err(format!("자바 {} 이상의 JDK만 쓸 수 있습니다(고른 것: 자바 {}).", core::MIN_PROJECT_JDK, jdk.version));
+        }
+        Ok(jdk)
+    })
+    .await
 }
 
 // ───────────────────────── jdtls ─────────────────────────
@@ -182,8 +348,15 @@ pub struct Maven {
     path: String,
 }
 
-/// 쓸 Maven을 찾는다(1절의 차례). 실행은 2단계가 한다.
-fn find_maven(root: Option<&Path>) -> Option<Maven> {
+impl Maven {
+    /// 띄울 배치 파일(`mvnw.cmd`·`mvn.cmd`).
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// 쓸 Maven을 찾는다: 프로젝트·위쪽의 래퍼 → PATH·MAVEN_HOME·M2_HOME → Cypher가 받은 것.
+pub(crate) fn find_maven(root: Option<&Path>) -> Option<Maven> {
     if let Some(root) = root {
         let mut up = Some(root);
         for _ in 0..16 {
@@ -220,14 +393,32 @@ fn find_maven(root: Option<&Path>) -> Option<Maven> {
 
 // ───────────────────────── 도구 상태 ─────────────────────────
 
+/// 받을 수 있는 Temurin 한 줄.
+#[derive(Serialize)]
+pub struct TemurinRow {
+    major: u32,
+    version: &'static str,
+    size: u64,
+}
+
 #[derive(Serialize)]
 pub struct Tools {
-    /// 쓸 JDK(자바 21 이상). 없으면 None.
-    jdk: Option<Jdk>,
-    /// 고른 JDK를 쓸 수 없거나 21 이상을 찾지 못한 까닭.
-    jdk_problem: Option<String>,
-    /// 찾은 JDK들(고를 때 보인다).
-    candidates: Vec<Jdk>,
+    /// 프로젝트 JDK(분석의 기준이자 Maven의 JAVA_HOME). 하나도 없으면 None.
+    project: Option<Jdk>,
+    /// 사용자가 이 프로젝트에 고른 폴더를 쓸 수 없는 까닭(그때는 자동으로 고른 것이 project다).
+    chosen_problem: Option<String>,
+    /// 분석 서버를 돌릴 자바(`server_min` 이상). 없으면 None.
+    server: Option<Jdk>,
+    server_min: u32,
+    /// 찾은 것 모두(JRE도. `compiler`로 가린다).
+    jdks: Vec<Jdk>,
+    /// 분석 서버 설정 `java.configuration.runtimes`.
+    runtimes: Vec<core::Runtime>,
+    /// 분석 서버가 아는 가장 높은 자바 판.
+    known_java: u32,
+    /// Cypher가 받아 줄 수 있는 JDK와, 받는 중인 것의 주 판.
+    temurin: Vec<TemurinRow>,
+    jdk_installing: Option<u32>,
     /// 설치된 jdtls 폴더.
     jdtls: Option<String>,
     jdtls_version: &'static str,
@@ -237,42 +428,39 @@ pub struct Tools {
     /// Cypher가 받는 Maven의 판과, 그것을 설치하는 중인지.
     maven_version: &'static str,
     maven_installing: bool,
-    min_jdk: u32,
 }
 
-/// JDK·jdtls·Maven의 상태. `jdk`는 사용자가 고른 JDK 폴더(없으면 자동으로 찾는다), `root`는 Maven 래퍼를 찾을 프로젝트 폴더.
+/// JDK·jdtls·Maven의 상태. `root`는 Maven 래퍼를 찾을 프로젝트 폴더, `want`는 프로젝트가 바라는 자바 판(모르면 None),
+/// `chosen`은 사용자가 이 프로젝트에 고른 JDK 폴더, `listed`는 등록해 둔 JDK 폴더들.
 #[tauri::command]
-pub async fn java_tools(jdk: Option<String>, root: Option<String>) -> Result<Tools, String> {
+pub async fn java_tools(root: Option<String>, want: Option<u32>, chosen: Option<String>, listed: Option<Vec<String>>) -> Result<Tools, String> {
     blocking(move || {
-        let mut problem = None;
-        let mut chosen = None;
-        if let Some(home) = jdk.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            match check_jdk(home, "chosen") {
-                Ok(found) if found.major >= MIN_JDK => chosen = Some(found),
-                Ok(found) => problem = Some(format!("고른 JDK는 자바 {}입니다. 분석 서버(jdtls)는 자바 {MIN_JDK} 이상에서 돕니다.", found.major)),
-                Err(e) => problem = Some(format!("고른 JDK 폴더를 쓸 수 없습니다: {e}")),
-            }
-        }
-        let candidates = find_jdks();
-        let jdk = chosen.or_else(|| candidates.iter().find(|j| j.major >= MIN_JDK).cloned());
-        if jdk.is_none() && problem.is_none() {
-            problem = Some(match candidates.iter().map(|j| j.major).max() {
-                Some(best) => format!("자바 {MIN_JDK} 이상의 JDK가 필요합니다(찾은 것 가운데 가장 높은 판: {best})."),
-                None => format!("JDK를 찾지 못했습니다. 자바 {MIN_JDK} 이상의 JDK를 설치하거나 폴더를 고르세요."),
-            });
-        }
+        let jdks = find_jdks(&listed.unwrap_or_default());
+        let facts = facts(&jdks);
+        let chosen = chosen.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+        let java_home = std::env::var_os("JAVA_HOME").and_then(|home| check_jdk(&home.to_string_lossy(), "JAVA_HOME").ok()).map(|jdk| jdk.home);
+        let project = core::pick_project_jdk(&facts, want, chosen.as_deref(), java_home.as_deref());
+        let chosen_problem = chosen
+            .filter(|home| project.is_none_or(|p| !same_path(Path::new(&jdks[p].home), Path::new(home))))
+            .map(|home| format!("이 프로젝트에 고른 JDK 폴더를 쓸 수 없어 자동으로 고릅니다: {home}"));
+        let server = core::pick_server_java(&facts, MIN_JDK);
         let root = root.map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir() && share_of(&p.to_string_lossy()).is_none());
         Ok(Tools {
-            jdk,
-            jdk_problem: problem,
-            candidates,
+            project: project.map(|i| jdks[i].clone()),
+            chosen_problem,
+            server: server.map(|i| jdks[i].clone()),
+            server_min: MIN_JDK,
+            runtimes: core::runtimes(&facts, project, want),
+            jdks,
+            known_java: core::MAX_KNOWN_JAVA,
+            temurin: TEMURIN.iter().map(|t| TemurinRow { major: t.major, version: t.version, size: t.size }).collect(),
+            jdk_installing: Some(JDK_INSTALLING.load(Ordering::SeqCst)).filter(|&major| major != 0),
             jdtls: installed_jdtls().map(|p| text_of(&p)),
             jdtls_version: JDTLS_VERSION,
             installing: INSTALLING.load(Ordering::SeqCst),
             maven: find_maven(root.as_deref()),
             maven_version: MAVEN_VERSION,
             maven_installing: MAVEN_INSTALLING.load(Ordering::SeqCst),
-            min_jdk: MIN_JDK,
         })
     })
     .await
@@ -303,22 +491,41 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 받을 것: 주소, 크기, 해시(sha256이나 sha512, 16진수 소문자).
-struct Download {
-    what: &'static str,
-    url: &'static str,
-    size: u64,
-    sha256: Option<&'static str>,
-    sha512: Option<&'static str>,
+/// 사용자가 그만둔 설치의 오류 글.
+const CANCELLED: &str = "설치를 취소했습니다.";
+
+/// 푼 폴더를 제자리에 놓는다(이름 바꾸기). 막 푼 실행 파일을 백신이 살펴보는 동안에는 이름을 바꿀 수 없어, 10초까지 다시 해 본다.
+pub(crate) fn place(from: &Path, to: &Path) -> std::io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(300)),
+            other => return other,
+        }
+    }
 }
 
-/// 파일을 받아 `to`에 저장하며 크기와 해시를 확인한다. 진행을 5%마다 알린다.
-fn download(spec: &Download, to: &Path, say: &dyn Fn(String)) -> Result<(), String> {
+/// 받을 것: 주소, 크기, 해시(sha256이나 sha512, 16진수 소문자).
+pub(crate) struct Download {
+    pub what: &'static str,
+    pub url: &'static str,
+    pub size: u64,
+    pub sha256: Option<&'static str>,
+    pub sha512: Option<&'static str>,
+}
+
+/// 파일을 받아 `to`에 저장하며 크기와 해시를 확인한다. 진행을 5%마다 알린다. `cancel`이 서면 그만둔다.
+pub(crate) fn download(spec: &Download, to: &Path, say: &dyn Fn(String), cancel: Option<&AtomicBool>) -> Result<(), String> {
     let what = spec.what;
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(60)).redirects(5).build();
     say(format!("내려받는 중: {}", spec.url));
     let response = agent.get(spec.url).set("User-Agent", "Cypher").call().map_err(|e| format!("{what}을(를) 내려받지 못했습니다: {e}"))?;
-    let mut reader = response.into_reader().take(spec.size + 1);
+    receive(spec, response.into_reader(), to, say, cancel)
+}
+
+/// 받은 흐름을 `to`에 저장하며 크기와 해시를 확인한다. 하나라도 다르면 오류(부른 쪽은 임시 폴더째 버린다).
+fn receive(spec: &Download, body: impl Read, to: &Path, say: &dyn Fn(String), cancel: Option<&AtomicBool>) -> Result<(), String> {
+    let mut reader = body.take(spec.size + 1);
     let mut file = fs::File::create(to).map_err(err)?;
     let mut sha256 = Sha256::new();
     let mut sha512 = Sha512::new();
@@ -326,6 +533,9 @@ fn download(spec: &Download, to: &Path, say: &dyn Fn(String)) -> Result<(), Stri
     let mut buf = vec![0u8; 64 * 1024];
     let step = |n: u64| n.saturating_mul(20) / spec.size.max(1);
     loop {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Err(CANCELLED.into());
+        }
         let read = reader.read(&mut buf).map_err(|e| format!("내려받는 중에 연결이 끊겼습니다: {e}"))?;
         if read == 0 {
             break;
@@ -359,7 +569,7 @@ fn download(spec: &Download, to: &Path, say: &dyn Fn(String)) -> Result<(), Stri
 }
 
 fn download_jdtls(to: &Path, say: &dyn Fn(String)) -> Result<(), String> {
-    download(&Download { what: "jdtls", url: JDTLS_URL, size: JDTLS_SIZE, sha256: Some(JDTLS_SHA256), sha512: None }, to, say)
+    download(&Download { what: "jdtls", url: JDTLS_URL, size: JDTLS_SIZE, sha256: Some(JDTLS_SHA256), sha512: None }, to, say, None)
 }
 
 /// tar.gz를 `to` 폴더에 푼다. 압축 안의 경로가 밖으로 나가거나 쓸 수 없는 이름이면 멈춘다. 링크·장치는 풀지 않는다.
@@ -416,9 +626,19 @@ fn clean_work(base: &Path) {
     }
 }
 
+/// 받아 풀 작업 폴더(`.work-…`)를 만든다. 부른 쪽이 끝에 지운다.
+pub(crate) fn work_dir(base: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(base).map_err(err)?;
+    clean_work(base);
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let work = base.join(format!(".work-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&work).map_err(err)?;
+    Ok(work)
+}
+
 /// zip(메모리에 읽어 둔 것)을 `to` 폴더에 푼다. 압축 안의 경로가 밖으로 나가거나 쓸 수 없는 이름이면 멈춘다.
 /// 링크는 풀지 않고, 저장·deflate가 아닌 압축 방식이나 CRC가 맞지 않는 항목이 있으면 멈춘다.
-fn unzip(data: &[u8], to: &Path, max_total: u64) -> Result<(), String> {
+pub(crate) fn unzip(data: &[u8], to: &Path, max_total: u64) -> Result<(), String> {
     let entries = core::zip_entries(data)?;
     if entries.len() > MAX_ENTRIES {
         return Err("압축 안의 항목이 너무 많습니다".into());
@@ -488,14 +708,10 @@ fn install_maven(say: &dyn Fn(String)) -> Result<String, String> {
         return Ok(text_of(&target.join("bin").join("mvn.cmd")));
     }
     let base = data_dir()?.join("maven");
-    fs::create_dir_all(&base).map_err(err)?;
-    clean_work(&base);
-    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let work = base.join(format!(".work-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&work).map_err(err)?;
+    let work = work_dir(&base)?;
     let result = (|| -> Result<(), String> {
         let archive = work.join("maven.zip");
-        download(&Download { what: "Maven", url: MAVEN_URL, size: MAVEN_SIZE, sha256: None, sha512: Some(MAVEN_SHA512) }, &archive, say)?;
+        download(&Download { what: "Maven", url: MAVEN_URL, size: MAVEN_SIZE, sha256: None, sha512: Some(MAVEN_SHA512) }, &archive, say, None)?;
         say("푸는 중…".into());
         let data = fs::read(&archive).map_err(err)?;
         let out = work.join("out");
@@ -507,7 +723,7 @@ fn install_maven(say: &dyn Fn(String)) -> Result<String, String> {
         if target.exists() {
             fs::remove_dir_all(&target).map_err(|e| format!("옛 Maven 폴더를 치우지 못했습니다: {e}"))?;
         }
-        fs::rename(&inner, &target).map_err(|e| format!("Maven을 제자리에 놓지 못했습니다: {e}"))?;
+        place(&inner, &target).map_err(|e| format!("Maven을 제자리에 놓지 못했습니다: {e}"))?;
         Ok(())
     })();
     let _ = fs::remove_dir_all(&work);
@@ -518,7 +734,99 @@ fn install_maven(say: &dyn Fn(String)) -> Result<String, String> {
     Ok(text_of(&mvn))
 }
 
-/// 도구를 설치한다(사용자가 [설치]를 눌렀을 때만 화면이 부른다). `what`: `jdtls`·`maven`. 진행은 `on_output`으로 한 줄씩 알린다.
+/// 받는 중인 Temurin 표시를 내린다.
+struct JdkInstalling;
+
+impl Drop for JdkInstalling {
+    fn drop(&mut self) {
+        JDK_INSTALLING.store(0, Ordering::SeqCst);
+    }
+}
+
+/// Temurin JDK를 받아 `%LOCALAPPDATA%\cypher\jdks\<판>`에 놓는다. 설치한 폴더.
+fn install_temurin(major: u32, say: &dyn Fn(String)) -> Result<String, String> {
+    let spec = TEMURIN.iter().find(|t| t.major == major).ok_or_else(|| format!("Cypher가 받아 줄 수 없는 JDK입니다: 자바 {major}"))?;
+    JDK_INSTALLING
+        .compare_exchange(0, major, Ordering::SeqCst, Ordering::SeqCst)
+        .map_err(|now| format!("이미 Temurin {now} 설치가 진행 중입니다."))?;
+    let _installing = JdkInstalling;
+    JDK_CANCEL.store(false, Ordering::SeqCst);
+    let base = jdks_dir()?;
+    let target = base.join(spec.folder);
+    if check_jdk(&text_of(&target), "cypher").is_ok_and(|jdk| jdk.compiler) {
+        say(format!("이미 설치되어 있습니다: {}", target.display()));
+        return Ok(text_of(&target));
+    }
+    let work = work_dir(&base)?;
+    let result = (|| -> Result<(), String> {
+        let archive = work.join("jdk.zip");
+        download(&Download { what: "Temurin JDK", url: spec.url, size: spec.size, sha256: Some(spec.sha256), sha512: None }, &archive, say, Some(&JDK_CANCEL))?;
+        say("푸는 중…".into());
+        let out = work.join("out");
+        unzip(&fs::read(&archive).map_err(err)?, &out, MAX_UNPACKED)?;
+        if JDK_CANCEL.load(Ordering::SeqCst) {
+            return Err(CANCELLED.into());
+        }
+        let inner = out.join(spec.folder);
+        let jdk = check_jdk(&text_of(&inner), "cypher")?;
+        if jdk.major != major || !jdk.compiler {
+            return Err(format!("받은 JDK가 자바 {major}의 JDK가 아닙니다(자바 {}).", jdk.version));
+        }
+        if target.exists() {
+            fs::remove_dir_all(&target).map_err(|e| format!("반쯤 남은 폴더를 치우지 못했습니다: {e}"))?;
+        }
+        place(&inner, &target).map_err(|e| format!("JDK를 제자리에 놓지 못했습니다: {e}"))
+    })();
+    let _ = fs::remove_dir_all(&work);
+    result?;
+    say(format!("설치했습니다: {}", target.display()));
+    crate::log(&format!("Temurin {} JDK를 설치했습니다: {}", spec.version, target.display()));
+    Ok(text_of(&target))
+}
+
+/// 받는 중인 Temurin을 그만둔다(받은 만큼 버린다).
+#[tauri::command]
+pub fn java_jdk_cancel() {
+    JDK_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// Cypher가 받은 JDK를 지운다. 다른 폴더의 JDK는 지우지 않고, 쓰고 있는 것(떠 있는 분석 서버, 그 폴더에서 도는 프로세스)도 지우지 않는다.
+#[tauri::command]
+pub async fn java_jdk_remove(home: String) -> Result<(), String> {
+    blocking(move || {
+        let base = fs::canonicalize(jdks_dir()?).map_err(|_| "Cypher가 받은 JDK가 없습니다.".to_string())?;
+        remove_received(&base, &home, "JDK")
+    })
+    .await
+}
+
+/// `base` 바로 아래에 받아 둔 것(`what`: JDK·톰캣) 하나를 지운다. 쓰고 있으면 지우지 않는다.
+pub(crate) fn remove_received(base: &Path, home: &str, what: &str) -> Result<(), String> {
+    let dir = fs::canonicalize(home).map_err(|_| format!("폴더가 없습니다: {home}"))?;
+    if dir.parent() != Some(base) {
+        return Err(format!("Cypher가 받은 {what}만 지울 수 있습니다: {home}"));
+    }
+    let shown = text_of(&dir);
+    if crate::java_tomcat::in_use(&shown) {
+        return Err(format!("분석 서버가 쓰고 있어 지우지 않았습니다. 이 폴더를 쓰는 프로젝트 항목에서 다른 {what} 폴더를 고르거나 항목을 닫은 뒤 다시 해 주세요."));
+    }
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always));
+    if system.processes().values().filter_map(|p| p.exe()).any(|exe| within(Path::new(&shown), exe)) {
+        return Err(format!("이 {what} 폴더의 프로그램이 돌고 있어 지우지 않았습니다. 실행을 멈춘 뒤 다시 해 주세요."));
+    }
+    // 먼저 이름을 바꾼다: 안의 파일을 누가 열고 있으면(실행 중인 톰캣의 jar 등) 여기서 막혀, 반쯤 지운 것이 남지 않는다.
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let away = base.join(format!(".work-del-{nanos}"));
+    fs::rename(&dir, &away).map_err(|e| format!("이 {what} 폴더를 쓰는 프로그램이 있어 지우지 못했습니다. 실행을 멈춘 뒤 다시 해 주세요: {e}"))?;
+    if let Err(e) = fs::remove_dir_all(&away) {
+        crate::log(&format!("지운 {what} 폴더의 남은 파일을 치우지 못했습니다({}): {e}", away.display()));
+    }
+    crate::log(&format!("받은 {what} 폴더를 지웠습니다: {shown}"));
+    Ok(())
+}
+
+/// 도구를 설치한다(사용자가 [설치]를 눌렀을 때만 화면이 부른다). `what`: `jdtls`·`maven`·`temurin-<주 판>`·`tomcat-<주 판>`. 진행은 `on_output`으로 한 줄씩 알린다.
 /// 임시 폴더에 받아 풀고, 다 되면 이름을 바꿔 놓는다(중간에 끊겨도 반쯤 깔린 것을 쓰지 않게). 설치한 폴더(Maven은 mvn.cmd)를 돌려준다.
 #[tauri::command]
 pub async fn java_install(what: String, on_output: Channel<String>) -> Result<String, String> {
@@ -528,6 +836,24 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
                 let _ = on_output.send(line);
             };
             install_maven(&say)
+        })
+        .await;
+    }
+    if let Some(major) = what.strip_prefix("temurin-").and_then(|m| m.parse::<u32>().ok()) {
+        return blocking(move || {
+            let say = |line: String| {
+                let _ = on_output.send(line);
+            };
+            install_temurin(major, &say)
+        })
+        .await;
+    }
+    if let Some(major) = what.strip_prefix("tomcat-").and_then(|m| m.parse::<u32>().ok()) {
+        return blocking(move || {
+            let say = |line: String| {
+                let _ = on_output.send(line);
+            };
+            crate::java_tomcat::install_tomcat(major, &say)
         })
         .await;
     }
@@ -544,11 +870,7 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
             return Ok(text_of(&dir));
         }
         let base = data_dir()?.join("jdtls");
-        fs::create_dir_all(&base).map_err(err)?;
-        clean_work(&base);
-        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let work = base.join(format!(".work-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&work).map_err(err)?;
+        let work = work_dir(&base)?;
         let result = (|| -> Result<PathBuf, String> {
             let archive = work.join("jdtls.tar.gz");
             download_jdtls(&archive, &say)?;
@@ -563,7 +885,7 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
                 // 반쯤 남은 폴더(옛 판의 실패 등): 설치된 것이 아니므로 치우고 놓는다.
                 fs::remove_dir_all(&target).map_err(|e| format!("옛 jdtls 폴더를 치우지 못했습니다: {e}"))?;
             }
-            fs::rename(&out, &target).map_err(|e| format!("jdtls를 제자리에 놓지 못했습니다: {e}"))?;
+            place(&out, &target).map_err(|e| format!("jdtls를 제자리에 놓지 못했습니다: {e}"))?;
             Ok(target)
         })();
         let _ = fs::remove_dir_all(&work);
@@ -575,29 +897,59 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
     .await
 }
 
+/// 설치된 분석 서버에 함께 든 JUnit 4와 hamcrest(Eclipse의 JUnit 4 컨테이너로 테스트를 돌릴 때 쓴다). 없으면 빈 목록.
+pub(crate) fn bundled_junit4() -> Vec<cypher_core::java_layout::Library> {
+    let Some(plugins) = installed_jdtls().map(|dir| dir.join("plugins")) else { return Vec::new() };
+    let mut list: Vec<String> = fs::read_dir(plugins)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            (name.starts_with("org.junit_4") || name.starts_with("org.hamcrest_")) && name.ends_with(".jar")
+        })
+        .map(|e| text_of(&e.path()))
+        .collect();
+    list.sort();
+    list.into_iter().map(|path| cypher_core::java_layout::Library { path, source: None }).collect()
+}
+
 // ───────────────────────── 프로젝트 정보 ─────────────────────────
 
 #[derive(Serialize, Default)]
 pub struct JavaProject {
+    /// 종류: `maven` | `eclipse` | `plain`(순수 자바) | `gradle`(편집만) | `none`(자바 프로젝트가 아님).
+    pub kind: String,
+    /// 도구 줄에 보일 이름표(`Maven · Spring Boot`, `Eclipse · 웹` …).
+    pub label: String,
+    pub web: bool,
+    /// 톰캣에 올릴 수 있는 것: Maven이면 war 모듈들(Spring Boot는 빼고), 아니면 웹 폴더가 있는 프로젝트 자신.
+    pub wars: Vec<crate::java_tomcat::War>,
+    /// Spring Framework를 쓴다(이 pom이나 모듈).
+    pub spring: bool,
+    /// 모듈 가운데 Spring Boot가 있다(이 폴더에서 바로 spring-boot:run을 돌릴 수 있다는 뜻은 아니다).
+    pub spring_module: bool,
+    /// Maven이 아닌 프로젝트의 구성.
+    pub layout: Option<crate::java_plain::Layout>,
     /// 그 폴더에 pom.xml이 있는지.
-    pom: bool,
+    pub pom: bool,
     /// pom.xml을 읽지 못한 까닭.
     error: Option<String>,
     group_id: Option<String>,
     artifact_id: Option<String>,
-    name: Option<String>,
-    packaging: Option<String>,
+    pub name: Option<String>,
+    pub packaging: Option<String>,
     /// 이 pom의 모듈(여러 모듈 프로젝트의 뿌리면 비어 있지 않다).
-    modules: Vec<String>,
+    pub modules: Vec<String>,
     /// 이 폴더를 모듈로 둔 위쪽 프로젝트 가운데 맨 위의 폴더(이 폴더가 여러 모듈 프로젝트의 한 모듈이면).
     aggregator: Option<String>,
-    /// 그 폴더에 pom.xml이 없을 때, 위쪽에서 가장 가까운 pom.xml의 폴더.
+    /// 그 폴더에 pom.xml이 없을 때, 위쪽에서 가장 가까운 프로젝트(pom.xml·.classpath)의 폴더.
     parent_pom: Option<String>,
-    spring_boot: bool,
+    pub spring_boot: bool,
     /// 의존성에 Lombok이 있다.
     lombok: bool,
-    /// pom에 적힌 자바 판(정수).
-    java_version: Option<u32>,
+    /// 프로젝트가 바라는 자바 판(정수. 모르면 None).
+    pub java_version: Option<u32>,
     /// 이 프로젝트(또는 여러 모듈의 뿌리)에 mvnw.cmd가 있다.
     mvnw: bool,
     /// 이 프로젝트에 함께 적용되는 Maven 설정이 있는 위쪽 폴더들(가까운 것부터): 부모 pom(`pom.xml`), `.mvn\`.
@@ -606,7 +958,7 @@ pub struct JavaProject {
 }
 
 /// pom.xml을 읽는다(크기 제한).
-fn read_pom_at(dir: &Path) -> Result<core::Pom, String> {
+pub(crate) fn read_pom_at(dir: &Path) -> Result<core::Pom, String> {
     let path = dir.join("pom.xml");
     let meta = fs::metadata(&path).map_err(err)?;
     if meta.len() > 8 << 20 {
@@ -616,8 +968,35 @@ fn read_pom_at(dir: &Path) -> Result<core::Pom, String> {
     core::read_pom(&String::from_utf8_lossy(&bytes))
 }
 
+/// 프로젝트가 바라는 자바 판: 이 pom → 디스크의 부모 pom들(relativePath) → Spring Boot 부모의 기본 → 모듈들 가운데 가장 높은 것.
+/// 저장소에만 있는 부모 pom(회사 공용 부모 등)은 읽지 않는다: 그때는 None.
+fn wanted_java(dir: &Path, pom: &core::Pom) -> Option<u32> {
+    let mut at = dir.to_path_buf();
+    let mut now = pom.clone();
+    for _ in 0..8 {
+        if now.java_version.is_some() {
+            return now.java_version;
+        }
+        let Some(parent) = now.parent.take() else { break };
+        if parent.artifact_id.as_deref() == Some("spring-boot-starter-parent") {
+            return parent.version.as_deref().and_then(core::boot_default_java);
+        }
+        let Some(relative) = parent.relative_path else { break };
+        let Some(path) = cypher_core::java_layout::join_inside(&at, &relative) else { break };
+        let up = if path.is_dir() { path } else { path.parent().map(Path::to_path_buf).unwrap_or(path) };
+        let Ok(next) = read_pom_at(&up) else { break };
+        // 부모가 맞는지 이름으로 본다(`../pom.xml`은 Maven의 기본값이라 상관없는 프로젝트일 수 있다).
+        if next.artifact_id != parent.artifact_id {
+            break;
+        }
+        at = up;
+        now = next;
+    }
+    pom.modules.iter().take(200).filter_map(|m| read_pom_at(&cypher_core::java_layout::join_inside(dir, m)?).ok()?.java_version).max()
+}
+
 /// 두 경로가 같은지(대소문자·구분자·끝의 `\` 무시. 정규화하지 않은 글로 견준다).
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| {
         let mut parts: Vec<String> = Vec::new();
         for c in p.components() {
@@ -651,7 +1030,7 @@ fn aggregator_of(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 프로젝트 폴더를 알아본다: pom.xml, 이름, 모듈, 위쪽의 여러 모듈 프로젝트, Spring Boot, 자바 판, 위쪽의 Maven 설정.
+/// 프로젝트 폴더를 알아본다: 종류와 이름표, pom.xml, 이름, 모듈, 위쪽의 여러 모듈 프로젝트, Spring Boot, 자바 판, 위쪽의 Maven 설정.
 #[tauri::command]
 pub async fn java_project_info(root: String) -> Result<JavaProject, String> {
     blocking(move || {
@@ -667,14 +1046,15 @@ pub async fn java_project_info(root: String) -> Result<JavaProject, String> {
             info.pom = true;
             match read_pom_at(&root) {
                 Ok(pom) => {
+                    info.java_version = wanted_java(&root, &pom);
                     info.group_id = pom.group_id;
                     info.artifact_id = pom.artifact_id;
                     info.name = pom.name;
                     info.packaging = pom.packaging;
                     info.modules = pom.modules;
                     info.spring_boot = pom.spring_boot;
+                    info.spring = pom.spring;
                     info.lombok = pom.lombok;
-                    info.java_version = pom.java_version;
                 }
                 Err(e) => info.error = Some(e),
             }
@@ -693,7 +1073,7 @@ pub async fn java_project_info(root: String) -> Result<JavaProject, String> {
         for _ in 0..64 {
             let Some(dir) = up else { break };
             let has_pom = dir.join("pom.xml").is_file();
-            if has_pom && !info.pom && info.parent_pom.is_none() {
+            if (has_pom || dir.join(".classpath").is_file()) && !info.pom && info.parent_pom.is_none() {
                 info.parent_pom = Some(dir.to_string_lossy().into_owned());
             }
             if has_pom || dir.join(".mvn").is_dir() {
@@ -703,6 +1083,11 @@ pub async fn java_project_info(root: String) -> Result<JavaProject, String> {
         }
         let base = info.aggregator.as_ref().map(PathBuf::from).unwrap_or_else(|| root.clone());
         info.mvnw = root.join("mvnw.cmd").is_file() || base.join("mvnw.cmd").is_file();
+        crate::java_plain::describe(&root, &mut info);
+        if info.kind != "maven" {
+            // 위쪽의 Maven 설정은 Maven이 아닌 프로젝트에 적용되지 않는다.
+            info.upper.clear();
+        }
         Ok(info)
     })
     .await
@@ -721,6 +1106,8 @@ pub struct JavaLspStarted {
     watching: bool,
     /// 이 프로젝트의 분석 자료 폴더.
     data: String,
+    /// 서버에 뿌리로 알릴 폴더(Maven이 아닌 프로젝트의 분석용 프로젝트). Maven이면 None(프로젝트 폴더가 뿌리다).
+    workspace: Option<String>,
 }
 
 /// 띄운 서버의 프로젝트 열쇠를 내놓는다(서버가 끝났거나 띄우지 못했을 때).
@@ -747,24 +1134,101 @@ impl Busy {
 
 impl Drop for Busy {
     fn drop(&mut self) {
+        lock(&JDKS_IN_USE).remove(&self.0);
         lock(&BUSY).remove(&self.0);
     }
 }
 
-/// 30일 넘게 쓰지 않은 분석 자료 폴더를 치운다(떠 있는 서버의 것은 두고).
-fn clean_data(base: &Path) {
+/// 실행 중인 것이 쓰는 작업 폴더(`java-run\<열쇠>`, `tomcat-run\<열쇠>`) → 실행 번호. 끝난 것은 다음에 볼 때 걷는다.
+static WORKS: LazyLock<Mutex<HashMap<PathBuf, u32>>> = LazyLock::new(Default::default);
+
+fn work_busy(dir: &Path) -> bool {
+    let mut works = lock(&WORKS);
+    works.retain(|_, id| rust::run_alive(*id));
+    works.contains_key(dir)
+}
+
+/// 이 작업 폴더를 쓰는 실행이 없는지 본다(정션 등으로 같은 프로젝트를 두 항목에서 연 것): 있으면 그것의 클래스를 지우게 되므로 실행하지 않는다.
+pub(crate) fn free_work(dir: &Path) -> Result<(), String> {
+    if work_busy(dir) { Err("이 프로젝트를 이미 실행하고 있습니다(같은 폴더를 연 다른 항목). 그 실행을 멈춘 뒤 다시 해 주세요.".into()) } else { Ok(()) }
+}
+
+/// 실행 `id`가 도는 동안 작업 폴더를 잡아 둔다.
+pub(crate) fn hold_work(dir: PathBuf, id: u32) {
+    lock(&WORKS).insert(dir, id);
+}
+
+/// 30일 넘게 쓰지 않은 분석·실행 자료 폴더를 치운다(떠 있는 서버·도는 실행의 것은 두고).
+pub(crate) fn clean_data(base: &Path) {
+    clean_old(base, &|dir| {
+        let _ = fs::remove_dir_all(dir);
+    });
+}
+
+pub(crate) fn clean_old(base: &Path, remove: &dyn Fn(&Path)) {
     let Ok(entries) = fs::read_dir(base) else { return };
     let busy: HashSet<String> = lock(&BUSY).clone();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if busy.contains(&name) || name.len() != 16 || !name.chars().all(|c| c.is_ascii_hexdigit()) {
+        if busy.contains(&name) || work_busy(&entry.path()) || name.len() != 16 || !name.chars().all(|c| c.is_ascii_hexdigit()) {
             continue;
         }
         let used = fs::metadata(entry.path().join("last-used")).or_else(|_| entry.metadata()).and_then(|m| m.modified()).ok();
         if used.and_then(|t| t.elapsed().ok()).is_some_and(|age| age > DATA_KEEP) {
-            let _ = fs::remove_dir_all(entry.path());
+            remove(&entry.path());
         }
     }
+}
+
+/// 분석 서버에 붙일 Lombok jar: 프로젝트의 것이 너무 낡았으면 같은 저장소에 있는 가장 새 것(`replaced`), 그것도 없으면 None.
+#[derive(Serialize)]
+pub struct LombokPick {
+    jar: Option<String>,
+    replaced: bool,
+    /// 프로젝트가 쓰는 판.
+    version: String,
+}
+
+/// `jar`는 프로젝트의 Lombok jar(`…\lombok\<판>\lombok-<판>.jar`). 저장소에 이미 받아 둔 것만 본다(내려받지 않는다).
+#[tauri::command]
+pub async fn java_lombok_pick(jar: String) -> Result<LombokPick, String> {
+    blocking(move || {
+        let path = check_lombok(&jar)?;
+        let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let version = stem.strip_prefix("lombok-").unwrap_or("").to_string();
+        // 저장소의 꼴이 아니면(그 폴더 이름이 판이 아니면) 다른 판을 찾지 않는다.
+        let versions = path.parent().filter(|dir| dir.file_name().is_some_and(|n| n.to_string_lossy() == version)).and_then(Path::parent);
+        let jar_of = |v: &str| versions.map(|base| base.join(v).join(format!("lombok-{v}.jar")));
+        let available: Vec<String> = versions
+            .and_then(|base| fs::read_dir(base).ok())
+            .map(|entries| entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|v| jar_of(v).is_some_and(|p| p.is_file())).collect())
+            .unwrap_or_default();
+        Ok(match core::pick_lombok(&version, &available) {
+            Some(picked) if picked == version => LombokPick { jar: Some(text_of(&path)), replaced: false, version },
+            Some(picked) => LombokPick { jar: jar_of(picked).map(|p| text_of(&p)), replaced: true, version },
+            None => LombokPick { jar: None, replaced: false, version },
+        })
+    })
+    .await
+}
+
+/// 분석 자료가 지난번과 다른 실행 환경(`runtimes`)으로 만든 것이면 버린다: jdtls는 저장된 프로젝트에 옛 JDK를 그대로 붙여 두고,
+/// 다시 띄우며 준 새 설정을 반영하지 않는다(직접 확인. 켜진 채 알림으로 바꾸는 것만 된다).
+fn refresh_data(dir: &Path, runtimes: &str) {
+    let mark = dir.join("runtimes.txt");
+    let now = hex(&Sha256::digest(runtimes.as_bytes()));
+    if fs::read_to_string(&mark).is_ok_and(|old| old.trim() == now) {
+        return;
+    }
+    let data = dir.join("data");
+    if data.exists() {
+        if let Err(e) = fs::remove_dir_all(&data) {
+            // 표시를 남기지 않아 다음에 띄울 때 다시 지운다.
+            crate::log(&format!("분석 자료를 새로 만들지 못했습니다({}): {e}", data.display()));
+            return;
+        }
+    }
+    let _ = fs::write(&mark, now);
 }
 
 /// Lombok jar로 받을 수 있는 경로인지: 전체 경로, 공유 폴더 아님, 이름이 `lombok*.jar`, 실제 파일.
@@ -787,11 +1251,20 @@ fn check_lombok(path: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(text_of(&canonical)))
 }
 
-/// jdtls를 `root`에서 창 없이 띄운다(SPIKE 2.2의 명령). `jdk`는 쓸 JDK 폴더(21 이상), `lombok`은 `-javaagent`로 줄 jar(없으면 생략).
+/// jdtls를 `root`에서 창 없이 띄운다(SPIKE 2.2의 명령). `java`는 서버를 돌릴 자바 폴더(25 이상), `project_jdk`는
+/// 프로젝트 JDK 폴더, `tomcat`은 서블릿 API jar를 줄 톰캣 폴더(Maven이 아닌 웹 프로젝트), `runtimes`는 설정에 넣을 실행 환경의 글(바뀌었으면 분석 자료를 새로 만든다), `lombok`은 `-javaagent`로 줄 jar(없으면 생략).
 /// 서버의 메시지·끝남은 `rust_lsp_start`와 같은 모양으로 `on_message`에 보내고, 감시한 파일 변경은
 /// `{"$cypher":"files","changes":[{"path":…,"type":1|2|3}],"overflow":…}`로 보낸다. 돌려주는 번호로 `rust_lsp_send`·`rust_lsp_stop`을 부른다.
 #[tauri::command]
-pub async fn java_lsp_start(root: String, jdk: String, lombok: Option<String>, on_message: Channel<InvokeResponseBody>) -> Result<JavaLspStarted, String> {
+pub async fn java_lsp_start(
+    root: String,
+    java: String,
+    project_jdk: Option<String>,
+    tomcat: Option<String>,
+    runtimes: String,
+    lombok: Option<String>,
+    on_message: Channel<InvokeResponseBody>,
+) -> Result<JavaLspStarted, String> {
     let generation = LSP_GENERATION.load(Ordering::SeqCst);
     blocking(move || {
         if share_of(&root).is_some() {
@@ -801,9 +1274,9 @@ pub async fn java_lsp_start(root: String, jdk: String, lombok: Option<String>, o
         if !root_path.is_absolute() || !root_path.is_dir() {
             return Err(format!("폴더가 없습니다: {root}"));
         }
-        let jdk = check_jdk(&jdk, "chosen")?;
+        let jdk = check_jdk(&java, "found")?;
         if jdk.major < MIN_JDK {
-            return Err(format!("분석 서버(jdtls)는 자바 {MIN_JDK} 이상에서 돕니다. 고른 JDK는 자바 {}입니다.", jdk.major));
+            return Err(format!("자바: 분석 서버(jdtls)는 자바 {MIN_JDK} 이상에서 돕니다(받은 것: 자바 {}).", jdk.major));
         }
         let jdtls = installed_jdtls().ok_or("jdtls가 설치되어 있지 않습니다.")?;
         let launcher = launcher(&jdtls).ok_or("jdtls가 설치되어 있지 않습니다.")?;
@@ -817,6 +1290,18 @@ pub async fn java_lsp_start(root: String, jdk: String, lombok: Option<String>, o
         let dir = base.join(&key);
         let data = dir.join("data");
         let config = dir.join("config");
+        let major = project_jdk.as_deref().and_then(|home| check_jdk(home, "found").ok()).map(|jdk| jdk.major);
+        let tomcat = crate::java_tomcat::chosen_home(tomcat.as_deref());
+        lock(&JDKS_IN_USE).insert(key.clone(), std::iter::once(jdk.home.clone()).chain(project_jdk).chain(tomcat.as_deref().map(text_of)).collect());
+        // Maven이 아니면 분석용 프로젝트를 만들어 그것을 뿌리로 준다(java_plain.rs). 구성이 바뀌었으면 분석 자료도 새로 만든다.
+        let (workspace, layout) = if root_path.join("pom.xml").is_file() {
+            (None, String::new())
+        } else {
+            let shadow = dir.join("project");
+            let layout = crate::java_plain::write_shadow(&root_path, &shadow, major, tomcat.as_deref())?;
+            (Some(text_of(&shadow)), layout)
+        };
+        refresh_data(&dir, &format!("{runtimes}{layout}"));
         fs::create_dir_all(&data).map_err(err)?;
         fs::create_dir_all(&config).map_err(err)?;
         let _ = fs::write(dir.join("project.txt"), root.as_bytes());
@@ -880,6 +1365,7 @@ pub async fn java_lsp_start(root: String, jdk: String, lombok: Option<String>, o
             version: format!("jdtls {JDTLS_VERSION}"),
             watching,
             data: text_of(&dir),
+            workspace,
         })
     })
     .await
@@ -890,12 +1376,12 @@ pub async fn java_lsp_start(root: String, jdk: String, lombok: Option<String>, o
 // [출력] 창의 Maven 실행은 cargo 실행(`rust_run_start`)과 같은 가상 터미널 세션·작업 개체를 쓴다(멈춤·되살리기는 `rust_run_stop`·
 // `rust_run_reset`). 다른 점: Maven은 배치 파일(`mvnw.cmd`·`mvn.cmd`)이라 명령 해석기(cmd.exe)를 거친다. 그래서
 // ① 프로그램은 백엔드가 찾은 Maven뿐이고(화면은 고르지 못한다) 인자에 명령 해석기가 다르게 읽는 글자를 받지 않는다(core::maven_args_problem),
-// ② Maven 앞에서 코드 페이지를 UTF-8(65001)로 바꾼다: 가상 터미널의 기본 코드 페이지(한국어 Windows는 949)로는 자바가 쓴 한글
-// (System.out, JUnit 메시지, Spring Boot 로그)이 깨진다. 시험해 본 조합은 target\java-ide\PROGRESS.md 2단계에 적었다.
+// ② Maven 앞에서 콘솔의 코드 페이지를 자바에 맞춘다(`console_code_page`): 맞지 않으면 자바가 쓴 한글(System.out, JUnit 메시지,
+// Spring Boot 로그)이 깨진다. 시험해 본 조합은 target\java-ide\PROGRESS.md 2단계에 적었다.
 
 /// 명령 해석기의 명령줄에 그대로 넣어도 되는 경로인지(따옴표로 감싸도 cmd가 다시 읽는 `%`·`^`·`!` 등이 없다).
 /// 괄호와 명령 해석기가 구분자로 읽는 `,` `;` `=`는 공백이 있어 따옴표로 감싸질 때만 받는다(`C:\Program Files (x86)\…`).
-fn cmd_safe_path(path: &str) -> bool {
+pub(crate) fn cmd_safe_path(path: &str) -> bool {
     let quoted = path.contains(' ') || path.contains('\t');
     !path.chars().any(|c| matches!(c, '%' | '^' | '&' | '|' | '<' | '>' | '!' | '"') || c.is_control())
         && (quoted || !path.contains(['(', ')', ',', ';', '=']))
@@ -925,18 +1411,61 @@ fn java_run_dir(root: &Path, cwd: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-/// Maven이 쓸 JDK: 고른 것(쓸 수 없으면 오류), 없으면 찾은 것 가운데 21 이상의 첫째, 그것도 없으면 가장 높은 판. 하나도 없으면 None
-/// (사용자 환경의 JAVA_HOME을 그대로 둔다).
-fn run_jdk(jdk: Option<&str>) -> Result<Option<Jdk>, String> {
-    if let Some(home) = jdk.map(str::trim).filter(|s| !s.is_empty()) {
-        return check_jdk(home, "chosen").map(Some).map_err(|e| format!("고른 JDK 폴더를 쓸 수 없습니다: {e}"));
+/// 그 판의 자바가 콘솔에 쓰는 글의 코드 페이지. 자바 18부터는 UTF-8이 기본이라 65001, 17까지는 시스템의 ANSI 코드 페이지(한국어 Windows는 949)다.
+/// 17까지의 자바에 65001을 주면 System.out의 한글이 깨진다(JDK 8에서 직접 확인).
+fn console_code_page(major: u32) -> u32 {
+    if major >= 18 {
+        return 65001;
     }
-    let found = find_jdks();
-    let best = found.iter().find(|j| j.major >= MIN_JDK).cloned().or_else(|| found.iter().max_by_key(|j| j.major).cloned());
-    Ok(best)
+    // SAFETY: 인자가 없고 값만 돌려준다.
+    unsafe { windows::Win32::Globalization::GetACP() }
 }
 
-/// Maven을 가상 터미널로 띄운다. `args`는 Maven에 넘길 인자들(`["test", "-Dtest=CalculatorTest#add"]`), `jdk`는 JAVA_HOME으로 줄 JDK 폴더.
+/// 실행에 쓸 JDK의 환경.
+pub(crate) struct JdkEnv {
+    pub vars: Vec<(String, String)>,
+    /// PATH 맨 앞에 둘 폴더.
+    pub bin: PathBuf,
+    pub code_page: u32,
+    pub major: u32,
+}
+
+/// 실행(Maven 등)에 쓸 JDK의 환경: JAVA_HOME, PATH 맨 앞에 둘 `bin`, 콘솔의 코드 페이지. Maven이 아닌 실행도 이대로 쓸 수 있다.
+pub(crate) fn jdk_env(home: &str) -> Result<JdkEnv, String> {
+    let jdk = check_jdk(home, "found").map_err(|e| format!("no-jdk: 프로젝트 JDK를 쓸 수 없습니다: {e}"))?;
+    if !jdk.compiler {
+        return Err(format!("no-jdk: 컴파일러가 없는 폴더(JRE)로는 실행하지 않습니다: {}", jdk.home));
+    }
+    let bin = PathBuf::from(&jdk.home).join("bin");
+    Ok(JdkEnv { vars: vec![("JAVA_HOME".into(), jdk.home)], bin, code_page: console_code_page(jdk.major), major: jdk.major })
+}
+
+/// 명령 해석기(`cmd.exe`)로 띄울 것의 꼴. `argv`는 `/d /c …`부터, `vars`는 JDK의 환경, `bin`은 PATH 맨 앞에 둘 폴더.
+/// 조각마다 따로 넘겨야 가상 터미널 라이브러리가 따옴표로 감싸지 않는다(공백이 든 조각만 감싼다:
+/// `/c` 뒤가 따옴표로 시작하지 않으므로 명령 해석기가 따옴표를 떼지 않는다).
+pub(crate) fn cmd_options(argv: Vec<String>, cwd: &Path, vars: Vec<(String, String)>, bin: PathBuf, cols: u16, rows: u16) -> Result<cypher_pty::SpawnOptions, String> {
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let shell = system.join("System32").join("cmd.exe");
+    if !shell.is_file() {
+        return Err(format!("명령 해석기를 찾지 못했습니다: {}", shell.display()));
+    }
+    let mut env: Vec<(String, String)> = vec![("TERM_PROGRAM".into(), "cypher".into()), ("COLORTERM".into(), "truecolor".into())];
+    env.extend(vars);
+    Ok(cypher_pty::SpawnOptions {
+        program: text_of(&shell),
+        args: argv,
+        cwd: cwd.to_path_buf(),
+        env,
+        env_remove: rust::RUN_ENV_REMOVE.iter().map(|name| name.to_string()).collect(),
+        path_first: Some(bin),
+        shell_fallback: false,
+        cols: cols.clamp(20, 1000),
+        rows: rows.clamp(5, 1000),
+    })
+}
+
+/// Maven을 가상 터미널로 띄운다. `args`는 Maven에 넘길 인자들(`["test", "-Dtest=CalculatorTest#add"]`), `jdk`는 JAVA_HOME으로 줄 프로젝트 JDK 폴더
+/// (화면이 `java_tools`의 `project`로 준다. 없거나 쓸 수 없으면 `no-jdk`로 시작하는 오류).
 /// Maven은 백엔드가 찾는다(프로젝트·위쪽의 mvnw.cmd → PATH·MAVEN_HOME·M2_HOME의 mvn.cmd → Cypher가 받은 것). 못 찾으면 `no-maven`으로 시작하는 오류.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -962,34 +1491,13 @@ pub async fn java_run_start(
         if !cmd_safe_path(&maven.path) {
             return Err(format!("Maven 경로에 명령 해석기가 다르게 읽는 글자가 있어 실행하지 않습니다: {}", maven.path));
         }
-        let jdk = run_jdk(jdk.as_deref())?;
-        let mut vars: Vec<(String, String)> = vec![("TERM_PROGRAM".into(), "cypher".into()), ("COLORTERM".into(), "truecolor".into())];
-        let mut path_first = None;
-        if let Some(jdk) = &jdk {
-            vars.push(("JAVA_HOME".into(), jdk.home.clone()));
-            path_first = Some(PathBuf::from(&jdk.home).join("bin")).filter(|bin| bin.is_dir());
-        }
-        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let shell = system.join("System32").join("cmd.exe");
-        if !shell.is_file() {
-            return Err(format!("명령 해석기를 찾지 못했습니다: {}", shell.display()));
-        }
-        // `cmd /d /c chcp 65001>nul & call "<Maven>" 인자…`. 조각마다 따로 넘겨야 가상 터미널 라이브러리가 따옴표로 감싸지 않는다
-        // (공백이 든 조각만 감싼다: `/c` 뒤가 따옴표로 시작하지 않으므로 명령 해석기가 따옴표를 떼지 않는다).
-        let mut argv: Vec<String> = ["/d", "/c", "chcp", "65001>nul", "&", "call"].iter().map(|s| s.to_string()).collect();
+        let home = jdk.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or("no-jdk: JDK를 찾지 못했습니다.")?;
+        let java = jdk_env(home)?;
+        // `cmd /d /c chcp <코드 페이지>>nul & call "<Maven>" 인자…`
+        let mut argv: Vec<String> = ["/d", "/c", "chcp", &format!("{}>nul", java.code_page), "&", "call"].iter().map(|s| s.to_string()).collect();
         argv.push(maven.path.clone());
         argv.extend(args);
-        let options = cypher_pty::SpawnOptions {
-            program: shell.to_string_lossy().into_owned(),
-            args: argv,
-            cwd: dir.clone(),
-            env: vars,
-            env_remove: rust::RUN_ENV_REMOVE.iter().map(|name| name.to_string()).collect(),
-            path_first,
-            shell_fallback: false,
-            cols: cols.clamp(20, 1000),
-            rows: rows.clamp(5, 1000),
-        };
+        let options = cmd_options(argv, &dir, java.vars, java.bin, cols, rows)?;
         let (id, pid) = rust::spawn_run(&app, options, generation, "Maven", on_output)?;
         Ok(rust::RunStarted::new(id, pid, maven.path, text_of(&dir)))
     })
@@ -1000,13 +1508,13 @@ pub async fn java_run_start(
 
 #[derive(Serialize)]
 pub struct NewJavaProject {
-    path: String,
+    pub path: String,
     /// 만들었지만 알릴 것(git 저장소를 만들지 못했다 등).
-    note: Option<String>,
+    pub note: Option<String>,
 }
 
 /// 만들 폴더: `parent`는 있는 전체 경로, 그 안의 `name` 폴더는 아직 없어야 한다.
-fn new_target(parent: &str, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn new_target(parent: &str, name: &str) -> Result<PathBuf, String> {
     let parent = PathBuf::from(parent.trim());
     if !parent.is_absolute() || !parent.is_dir() {
         return Err(format!("만들 곳이 없습니다: {}", parent.display()));
@@ -1021,8 +1529,20 @@ fn new_target(parent: &str, name: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// 파일들(상대 경로 `/` 구분, 글)을 `target` 아래에 쓴다.
+pub(crate) fn write_files(target: &Path, files: Vec<(String, String)>) -> Result<(), String> {
+    for (relative, text) in files {
+        let path = relative.split('/').fold(target.to_path_buf(), |path, part| path.join(part));
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(err)?;
+        }
+        fs::write(&path, text).map_err(|e| format!("{}을(를) 쓰지 못했습니다: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// `git init`(git이 없거나 실패하면 그 까닭).
-fn git_init(dir: &Path) -> Option<String> {
+pub(crate) fn git_init(dir: &Path) -> Option<String> {
     let output = Command::new("git").arg("init").arg("-q").current_dir(dir).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output();
     match output {
         Ok(output) if output.status.success() => None,
@@ -1043,17 +1563,7 @@ pub async fn java_new_project(parent: String, group: String, artifact: String, p
             return Err(format!("자바 판이 올바르지 않습니다: {java}"));
         }
         let target = new_target(&parent, &artifact)?;
-        let written = (|| -> Result<(), String> {
-            for (relative, text) in core::maven_template(&group, &artifact, &package, java) {
-                let path = relative.split('/').fold(target.clone(), |path, part| path.join(part));
-                if let Some(dir) = path.parent() {
-                    fs::create_dir_all(dir).map_err(err)?;
-                }
-                fs::write(&path, text).map_err(|e| format!("{}을(를) 쓰지 못했습니다: {e}", path.display()))?;
-            }
-            Ok(())
-        })();
-        if let Err(e) = written {
+        if let Err(e) = write_files(&target, core::maven_template(&group, &artifact, &package, java)) {
             let _ = fs::remove_dir_all(&target);
             return Err(e);
         }
@@ -1707,6 +2217,80 @@ mod tests {
     }
 
     #[test]
+    fn temurin_표가_올바르다() {
+        let majors: Vec<u32> = TEMURIN.iter().map(|t| t.major).collect();
+        assert_eq!(majors, vec![8, 11, 17, 21, 25, 27]);
+        assert!(majors.contains(&MIN_JDK), "분석 서버용 자바도 이 표에서 받는다");
+        for t in TEMURIN {
+            assert!(t.url.starts_with(&format!("https://github.com/adoptium/temurin{}-binaries/releases/download/", t.major)) && t.url.ends_with(".zip"));
+            assert!(t.url.contains(&t.folder.replace('+', "%2B")) && t.url.contains("-jdk_x64_windows_hotspot_"));
+            assert_eq!(core::java_major(t.version), Some(t.major));
+            assert!(t.sha256.len() == 64 && t.sha256.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+            assert!((50 << 20..300 << 20).contains(&t.size));
+            assert_eq!(core::safe_relative(t.folder).map(|p| p.len()), Some(1));
+        }
+    }
+
+    #[test]
+    fn 받은_파일의_크기와_해시를_확인한다() {
+        let dir = scratch("receive");
+        let to = dir.join("a.bin");
+        let body = b"hello temurin";
+        let sha: &'static str = Box::leak(hex(&Sha256::digest(body)).into_boxed_str());
+        let spec = |size: u64, sha256: &'static str| Download { what: "시험", url: "", size, sha256: Some(sha256), sha512: None };
+        let quiet = |_: String| {};
+        assert!(receive(&spec(13, sha), &body[..], &to, &quiet, None).is_ok());
+        assert!(receive(&spec(13, sha), &body[..7], &to, &quiet, None).unwrap_err().contains("크기")); // 중간에 끊김
+        assert!(receive(&spec(13, sha), &b"hello temurin!"[..], &to, &quiet, None).unwrap_err().contains("크기")); // 더 김
+        assert!(receive(&spec(13, sha), &b"hello temurim"[..], &to, &quiet, None).unwrap_err().contains("sha256")); // 내용이 다름
+        let stop = AtomicBool::new(true);
+        assert_eq!(receive(&spec(13, sha), &body[..], &to, &quiet, Some(&stop)).unwrap_err(), CANCELLED);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 실행_환경이_바뀌면_분석_자료를_버린다() {
+        let dir = scratch("refresh");
+        let file = dir.join("data").join("x");
+        let make = || {
+            fs::create_dir_all(dir.join("data")).unwrap();
+            fs::write(&file, b"x").unwrap();
+        };
+        make(); // 표시가 없는 옛 자료(0.34.0이 만든 것)
+        refresh_data(&dir, "a");
+        assert!(!file.exists());
+        make();
+        refresh_data(&dir, "a");
+        assert!(file.exists());
+        refresh_data(&dir, "b");
+        assert!(!file.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 바라는_자바_판을_부모와_모듈에서도_찾는다() {
+        let root = scratch("wanted");
+        let pom = |rel: &str, body: &str| {
+            let dir = root.join(rel);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("pom.xml"), format!("<project>{body}</project>")).unwrap();
+        };
+        let want = |rel: &str| wanted_java(&root.join(rel), &read_pom_at(&root.join(rel)).unwrap());
+        pom("p", "<artifactId>p</artifactId><properties><java.version>11</java.version></properties>");
+        pom("p/m", "<artifactId>m</artifactId><parent><artifactId>p</artifactId></parent>");
+        assert_eq!(want("p/m"), Some(11));
+        pom("p/other", "<artifactId>o</artifactId><parent><artifactId>회사-부모</artifactId></parent>");
+        assert_eq!(want("p/other"), None); // 저장소의 부모: 옆의 pom을 부모로 잘못 읽지 않는다
+        pom("b", "<artifactId>b</artifactId><parent><artifactId>spring-boot-starter-parent</artifactId><version>2.7.18</version></parent>");
+        assert_eq!(want("b"), Some(8));
+        pom("t", "<artifactId>t</artifactId><modules><module>a</module><module>c</module></modules>");
+        pom("t/a", "<artifactId>a</artifactId><properties><maven.compiler.target>1.8</maven.compiler.target></properties>");
+        pom("t/c", "<artifactId>c</artifactId><properties><maven.compiler.release>17</maven.compiler.release></properties>");
+        assert_eq!(want("t"), Some(17));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn 명령_해석기에_넣을_경로를_가린다() {
         assert!(cmd_safe_path(r"C:\work\demo\mvnw.cmd"));
         assert!(cmd_safe_path(r"C:\Program Files (x86)\maven\bin\mvn.cmd"));
@@ -1790,12 +2374,12 @@ mod tests {
     #[test]
     fn jdk_폴더를_검사한다() {
         let root = scratch("jdk");
-        assert!(check_jdk(&root.to_string_lossy(), "chosen").is_err());
+        assert!(check_jdk(&root.to_string_lossy(), "listed").is_err());
         fs::create_dir_all(root.join("bin")).unwrap();
         // java.exe라는 이름의 실행 파일을 만들지 않는다(가짜 실행 파일 금지): release만 있으면 여전히 거절해야 한다.
         fs::write(root.join("release"), "JAVA_VERSION=\"21.0.1\"\n").unwrap();
-        assert!(check_jdk(&root.to_string_lossy(), "chosen").is_err());
-        assert!(check_jdk("relative\\jdk", "chosen").is_err());
+        assert!(check_jdk(&root.to_string_lossy(), "listed").is_err());
+        assert!(check_jdk("relative\\jdk", "listed").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

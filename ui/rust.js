@@ -27,9 +27,9 @@
 // 실행(3단계)은 rust-run.js: 도구 줄의 실행 구성·▶ 실행/■ 멈춤과 [출력] 창(cargo를 가상 터미널로, 셸 없이).
 // Java는 같은 창에 Maven을 돌린다(P.run.spec: java-run.js — 실행 구성·위치 링크·▶의 꼴). 프로필에 실행(P.run)이 없으면 실행 자리와 [출력] 창을 두지 않는다.
 
-import { EditorView, Text } from './vendor/codemirror/cm.js';
+import { EditorView, Text, indentUnit } from './vendor/codemirror/cm.js';
 import { createLsp, pathToUri, uriToPath, toContentChanges, toOffset } from './rust-lsp.js';
-import { createState, showDiagnostics, replaceText, isLarge, langOf, setLanguage, setReadOnly } from './rust-editor.js';
+import { createState, showDiagnostics, replaceText, isLarge, langOf, LANG_NAME, setLanguage, setReadOnly } from './rust-editor.js';
 import { createComplete } from './rust-complete.js';
 import { createNav } from './rust-nav.js';
 import { createEdit, whenNotComposing } from './rust-edit.js';
@@ -63,7 +63,6 @@ const MAX_PROBLEM_ROWS = 1000;
 const SEVERITY = { 1: 'error', 2: 'warning', 3: 'info', 4: 'hint' };
 const SEVERITY_MARK = { error: '●', warning: '▲', info: 'ⓘ', hint: '·' };
 const SEVERITY_NAME = { error: '오류', warning: '경고', info: '정보', hint: '힌트' };
-const LANG_NAME = { rust: 'Rust', toml: 'TOML', markdown: 'Markdown', json: 'JSON', java: 'Java', xml: 'XML', yaml: 'YAML', properties: 'Properties' };
 
 export function initRust(given) {
   api = given;
@@ -199,12 +198,20 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   $auto.append($autoBox, ' 자동 저장');
   const $more = button('⋯', '메뉴', (ev) => barMenu(ev));
   /** 실행 구성·직접 입력 칸·▶ 실행/■ 멈춤(rust-run.js가 채운다). */
+  /** 프로젝트의 종류 이름표(Java: "Maven · Spring Boot", "Eclipse · 웹" …). */
+  const $kind = make('span', 'rust-kind');
+  $kind.hidden = true;
+  /** 편집만 하는 프로젝트의 까닭(Java: Gradle). 비어 있지 않으면 분석·실행을 하지 않는다. */
+  let editOnly = '';
   const runSlot = make('span', 'rust-run-slot');
   runSlot.hidden = !P.run;
-  bar.append($title, $chip, $chipAct, make('span', 'rust-flex'), runSlot, $problems, $auto, $more);
+  bar.append($title, $kind, $chip, $chipAct, make('span', 'rust-flex'), runSlot, $problems, $auto, $more);
 
   const trustBar = make('div', 'rust-trust');
   trustBar.hidden = true;
+  /** 프로필이 쓰는 알림 띠(Java: 프로젝트의 자바 판과 JDK가 다름). ph.notice로 채운다. */
+  const noticeBar = make('div', 'rust-trust rust-notice');
+  noticeBar.hidden = true;
 
   const body = make('div', 'rust-body');
   const side = make('div', 'rust-side');
@@ -236,7 +243,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   panel.append(panelGrip, panelHead, panelBody, outSlot);
   main.append(tabsEl, banner, editors, statusEl, panel);
   body.append(side, sideGrip, main);
-  rootEl.append(emptyEl, bar, trustBar, body);
+  rootEl.append(emptyEl, bar, trustBar, noticeBar, body);
   host.append(rootEl);
 
   /**
@@ -399,6 +406,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     lsp: () => ide.lsp(),
     /** 서버에 연 문서(디스크의 파일)의 URI. */
     openDocs: () => tabs.filter((tab) => !tab.virtual && !!lsp?.isOpen(tab.uri)).map((tab) => tab.uri),
+    /** 열린 파일(서버가 준 URI)이 쓰는 들여쓰기 한 단계. 열려 있지 않으면 undefined. */
+    unitOf(uri) {
+      const path = uri ? uriToPath(String(uri)) : null;
+      return path ? tabs.find((tab) => tab.key === lower(path))?.view?.state.facet(indentUnit) : undefined;
+    },
     ready: (client) => markReady(client),
     hints: () => hints,
     /** 시그니처 도움말을 연다(그 자리가 호출 안이 아니면 서버가 빈 답을 주어 아무것도 뜨지 않는다). */
@@ -406,10 +418,28 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     progressSoon: () => progressSoon(),
     paintChip: () => paintChip(),
     restartServer: () => restartServer(),
+    /** 분석 서버를 띄우지 못한 까닭(그 상태가 아니면 빈 글). */
+    startError: () => (server === 'error' ? serverNote : ''),
+    /** 프로젝트의 정보를 디스크에서 다시 읽는다. 달라졌으면 참. */
+    refreshInfo: () => refreshInfo(),
     installFromChip: () => installAnalyzer(),
     renderEmpty: (note) => renderEmpty(note),
     openProject: (path, opts) => openProject(path, opts),
+    /** 분석 서버에서 받은 읽기 전용 탭(라이브러리·JDK 소스)을 닫는다: 서버의 JDK가 바뀌면 글도 달라진다. */
+    closeVirtual: () => closeTabs(tabs.filter((tab) => tab.virtual)),
+    /** 알림 띠: 글과 버튼 [[이름, 설명, 할 일(ev)]]. 글이 비면 숨긴다. keep: 할 일이 늘 같은 버튼(글만 바뀔 때 그대로 둔다). */
+    notice(text, buttons, { keep = false } = {}) {
+      noticeBar.hidden = !text;
+      // 버튼이 같으면 글만 바꾼다(받는 동안의 퍼센트): 버튼을 누르는 순간에 새 버튼으로 바뀌면 누름이 사라진다.
+      const same = text && buttons.length && noticeBar.dataset.buttons === JSON.stringify(buttons.map(([label]) => label)) && noticeBar.dataset.keep === '1' && noticeBar.firstChild;
+      noticeBar.dataset.buttons = JSON.stringify(buttons.map(([label]) => label));
+      noticeBar.dataset.keep = keep ? '1' : '';
+      if (same && keep) { noticeBar.firstChild.textContent = text; return; }
+      noticeBar.replaceChildren(...(text ? [make('span', 'rust-trust-text', text), ...buttons.map(([label, tip, action]) => button(label, tip, (ev) => { action(ev); refocus(); }))] : []));
+    },
   };
+  // 프로필이 도구 줄에 두는 것(Java: 프로젝트 JDK 버튼).
+  if (P.barTool) $chipAct.after(P.barTool(ph));
 
   /**
    * ▶(실행 가능한 것)를 눌렀을 때. runnable은 rust-analyzer의 experimental/runnables 항목 그대로다:
@@ -472,7 +502,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         if (pos != null && (pos < sel.from || pos > sel.to)) target.dispatch({ selection: { anchor: pos } });
         const at = pos ?? sel.head;
         const ready = !!lsp && lsp.state === 'ready' && lsp.isOpen(tab.uri);
-        const items = ready ? [...nav.menu(target, at), ...edit.menu(target)] : [{ caption: analysis === 'off' ? '분석을 끈 프로젝트입니다.' : '분석 서버가 준비되지 않았습니다.' }];
+        const items = ready ? [...nav.menu(target, at), ...edit.menu(target)] : [{ caption: editOnly ? editOnly : analysis === 'off' ? '분석을 끈 프로젝트입니다.' : '분석 서버가 준비되지 않았습니다.' }];
         items.push({ label: '이 파일의 구조…  (Ctrl+F12)', action: () => nav.outline(target), disabled: !ready },
           { label: '심벌 찾기…  (Ctrl+T)', action: () => nav.symbols(target), disabled: !ide.lsp() },
           { label: '파일 찾기…  (Ctrl+P)', action: () => nav.files() });
@@ -524,8 +554,9 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
    */
   async function prepareRun() {
     if (!root) return false;
+    if (editOnly) { setStatus(editOnly); return false; }
     if (!isTrusted(root) && runAllowed !== lower(root)) {
-      const ok = confirm(P.texts.runTrust(root));
+      const ok = confirm(P.texts.runTrust(root, ph.data.info?.kind));
       if (!ok) return false;
       runAllowed = lower(root);
     }
@@ -558,7 +589,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     scrollback: api.scrollback || 5000,
     root: () => root,
     workspaceRoot: () => workspaceRoot,
-    prepare: () => prepareRun(),
+    async prepare() {
+      if (!(await prepareRun())) return false;
+      await P.run.before?.(ph);
+      return !disposed && !!root;
+    },
     showOutput: () => ide.showPane('output'),
     /** 그 자리를 연다. tabWidth를 주면 character는 탭을 그 칸으로 센 화면 열이다(javac의 열 번호). */
     async openAt(path, line, character, { tabWidth = 0 } = {}) {
@@ -660,12 +695,13 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       return false;
     }
     if (disposed) return false;
+    // 프로젝트 파일이 없거나, 위쪽 프로젝트의 일부로 보이는 폴더(Java: 처음 여는 것만)면 위쪽 프로젝트를 열지 묻는다.
+    if (!restoring && !created && info.parent && (!info.manifest || (info.part && !isTrusted(path)))
+      && confirm(P.texts.noManifestAsk(info.parent, info.manifest))) return openProject(info.parent);
+    if (disposed) return false;
     if (!info.manifest) {
-      if (!restoring && info.parent && confirm(P.texts.noManifestAsk(info.parent))) {
-        return openProject(info.parent);
-      }
       if (restoring) lostRoot = path;
-      renderEmpty(P.texts.noManifest(path));
+      renderEmpty(P.texts.noManifest(path, info));
       return false;
     }
     const memberOf = info.whole ? norm(info.whole) : '';
@@ -692,13 +728,13 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     else if (memberOf && !restoring) setStatus(P.texts.memberOnly(project, memberOf));
     emptyEl.replaceChildren();
     rootEl.classList.add('open');
-    $title.textContent = project;
-    $title.title = root;
+    showInfo(info);
     side.style.width = `${sideWidth}px`;
     paintPanel();
     renderPane();
     paintTrust();
     paintChip();
+    P.opened?.(ph);
     renderTabs();
     showEditor(null);
     await relist(true);
@@ -713,6 +749,31 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     }
     onChange();
     if (shown) maybeStart();
+    return true;
+  }
+
+  /** 프로젝트의 이름·이름표·편집만인지를 도구 줄에 보인다. */
+  function showInfo(info) {
+    $title.textContent = project;
+    $title.title = info.label ? `${root}\n${info.label}` : root;
+    $kind.textContent = info.label || '';
+    $kind.hidden = !info.label;
+    runSlot.hidden = !P.run || !!info.editOnly;
+    editOnly = info.editOnly || '';
+  }
+
+  /** 연 뒤에 바뀐 프로젝트 파일(pom.xml 등)을 다시 읽는다. 읽지 못하거나(고치는 중) 프로젝트가 아니게 됐으면 알던 것을 그대로 쓴다. 달라졌으면 참. */
+  async function refreshInfo() {
+    const at = root;
+    const info = at ? await P.projectInfo(invoke, at).catch(() => null) : null;
+    if (!info || disposed || root !== at || !info.manifest || info.error) return false;
+    if (JSON.stringify(info.raw) === JSON.stringify(ph.data.info)) return false;
+    ph.data.info = info.raw;
+    project = info.name || nameOf(root);
+    showInfo(info);
+    runner.relabel?.();
+    paintChip();
+    notifySoon(true);
     return true;
   }
 
@@ -752,11 +813,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   }
 
   function paintTrust() {
-    const need = !!root && analysis === 'on' && !isTrusted(root);
+    const need = !!root && !editOnly && analysis === 'on' && !isTrusted(root);
     trustBar.hidden = !need;
     if (!need) return;
     trustBar.replaceChildren(
-      make('span', 'rust-trust-text', P.texts.trust({ whole: workspaceRoot, upper: upperUntrusted })),
+      make('span', 'rust-trust-text', P.texts.trust({ whole: workspaceRoot, upper: upperUntrusted, kind: ph.data.info?.kind })),
       button('신뢰하고 분석 켜기', '이 폴더를 기억해 다음부터 묻지 않습니다', () => {
         trust(root);
         analysis = 'on';
@@ -797,7 +858,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
 
   /** 띄울 때가 됐으면 띄운다: 프로젝트가 있고, 보이고, 분석을 켰고, 신뢰했고, 아직 없고, 거듭 죽어 멈춘 것이 아닐 때. */
   function maybeStart() {
-    if (disposed || !root || !shown || analysis !== 'on' || !isTrusted(root) || lsp) return;
+    if (disposed || !root || editOnly || !shown || analysis !== 'on' || !isTrusted(root) || lsp) return;
     if (server === 'failed' || server === 'error' || server === 'starting') return;
     startServer();
   }
@@ -955,7 +1016,10 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   function paintChip() {
     if (!root) return;
     let text = '분석 대기', tip = '', tone = '', action = null;
-    if (analysis === 'off') {
+    if (editOnly) {
+      text = '편집만';
+      tip = editOnly;
+    } else if (analysis === 'off') {
       text = '분석 꺼짐(편집만)';
       action = ['분석 켜기', turnOn];
     } else if (!isTrusted(root)) {
@@ -1151,7 +1215,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     }
     listedProblems = rows.length;
     if (!rows.length) {
-      const why = analysis === 'off' ? '분석을 끈 프로젝트입니다.' : server === 'ready' ? (busy() ? '분석하는 중입니다…' : '문제가 없습니다.') : '분석 서버가 켜져 있지 않습니다.';
+      const why = editOnly ? editOnly : analysis === 'off' ? '분석을 끈 프로젝트입니다.' : server === 'ready' ? (busy() ? '분석하는 중입니다…' : '문제가 없습니다.') : '분석 서버가 켜져 있지 않습니다.';
       rows.push(make('div', 'rust-prob-none', why));
     }
     node.replaceChildren(...rows);
@@ -1175,7 +1239,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     const atRoot = lower(dir) === lower(root);
     if (Array.isArray(entries)) {
       const siblings = entries;
-      entries = entries.map((entry) => ({ ...entry, dim: P.dimEntry(entry, { atRoot, siblings }) }));
+      entries = entries.map((entry) => ({ ...entry, dim: P.dimEntry(entry, { atRoot, siblings, dir, root, data: ph.data }) }));
     }
     const key = lower(dir);
     const before = listed.get(key);
@@ -1473,6 +1537,8 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   async function activate(tab, { focus = false } = {}) {
     if (current && current !== tab) leaveTab(current);
     current = tab;
+    // 열지 못했던 탭은 다시 읽어 본다(그사이 파일이 생겼거나 잠금이 풀렸을 수 있다).
+    if (tab.error && !tab.view) Object.assign(tab, { error: '', loaded: false, loading: null });
     renderTabs();
     renderTree();
     if (!tab.loaded) {
@@ -1520,7 +1586,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       const draft = tab.draft;
       tab.draft = null;
       const text = typeof draft?.text === 'string' ? draft.text : file.text;
-      tab.encoding = file.encoding;
+      tab.encoding = P.encodingOf?.(ph, tab.path, file) || file.encoding;
       // 빈 파일(방금 만든 파일)은 줄 끝을 알 수 없다: 이 프로젝트의 다른 파일을 따르고, 없으면 LF(cargo new가 쓰는 것).
       tab.eol = file.text ? file.eol : tabs.find((other) => other !== tab && other.view)?.eol || 'LF';
       tab.stamp = file.stamp;
@@ -1531,16 +1597,23 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       tab.box = make('div', 'rust-editor');
       tab.box.hidden = true;
       editors.append(tab.box);
-      tab.view = new EditorView({
-        state: createState({
-          text, path: tab.path, readOnly: tab.readonly, large: tab.large,
-          keys: [{ key: 'Mod-s', run: () => { save(tab, { explicit: true }); return true; }, preventDefault: true }, ...(tab.large ? [] : edit.keys)],
-          onUpdate: (update) => updated(tab, update),
-          // 분석 기능(완성·호버·정의로 가기·힌트 …). 너무 큰 파일은 분석하지 않으므로 붙이지 않는다.
-          extra: tab.large ? [] : [...features.flatMap((feature) => feature.extensions?.(tab) || []), editorMenu(tab)],
-        }),
-        parent: tab.box,
+      const stateOf = () => createState({
+        text, path: tab.path, readOnly: tab.readonly, large: tab.large,
+        keys: [{ key: 'Mod-s', run: () => { save(tab, { explicit: true }); return true; }, preventDefault: true }, ...(tab.large ? [] : edit.keys)],
+        onUpdate: (update) => updated(tab, update),
+        // 분석 기능(완성·호버·정의로 가기·힌트 …). 너무 큰 파일은 분석하지 않으므로 붙이지 않는다.
+        extra: tab.large ? [] : [...features.flatMap((feature) => feature.extensions?.(tab) || []), editorMenu(tab)],
       });
+      let state;
+      try {
+        state = stateOf();
+      } catch (err) {
+        // 문법을 읽다가 예외가 나도 파일은 연다(강조·분석 없이).
+        console.error(err);
+        tab.large = true;
+        state = stateOf();
+      }
+      tab.view = new EditorView({ state, parent: tab.box });
       tab.dirty = !!draft && !tab.view.state.doc.eq(tab.savedDoc);
       if (missing) { tab.deleted = true; tab.dirty = true; }
       // 초안을 적어 둔 뒤에 디스크의 파일이 바뀌었으면 덮지 않고 알린다.
@@ -1850,7 +1923,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       // 읽는 사이에 사용자가 고치기 시작했으면 덮지 않고 알린다.
       if (tab.dirty && !discard) { tab.conflict = file.stamp; return; }
       tab.savedDoc = Text.of(file.text.split('\n'));
-      tab.encoding = file.encoding;
+      tab.encoding = P.encodingOf?.(ph, tab.path, file) || file.encoding;
       tab.reencoded = false;
       tab.eol = file.eol;
       tab.stamp = file.stamp;
@@ -1979,10 +2052,12 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     const rect = ev.currentTarget.getBoundingClientRect();
     api.showMenu({ clientX: rect.left, clientY: rect.bottom + 2 }, [
       { label: '프로젝트 폴더를 탐색기에서 열기', action: () => invoke('link_open', { target: root, cwd: root, openFile: false, line: null, col: null }).catch(() => {}) },
-      analysis === 'on'
-        ? { label: '분석 끄기(편집만)', action: () => turnOff() }
-        : { label: '분석 켜기', action: () => turnOn() },
-      { label: '분석 서버 다시 시작', action: () => restartServer(), disabled: analysis !== 'on' || !isTrusted(root) },
+      ...(editOnly ? [] : [
+        analysis === 'on'
+          ? { label: '분석 끄기(편집만)', action: () => turnOff() }
+          : { label: '분석 켜기', action: () => turnOn() },
+        { label: '분석 서버 다시 시작', action: () => restartServer(), disabled: analysis !== 'on' || !isTrusted(root) },
+      ]),
       { label: '모두 저장 (Ctrl+S는 지금 파일)', action: () => saveAll() },
       { caption: '분석' },
       { label: `${options.inlayHints ? '✓ ' : ''}인레이 힌트 보기`, action: () => { options.inlayHints = !options.inlayHints; hints.hintsToggled(); notifySoon(true); } },
@@ -2162,7 +2237,8 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (server === 'starting') parts.push('분석 서버 시작 중');
       else if (busy()) parts.push(P.lsp.busyText(ph, lsp));
       else if (!parts.length) {
-        if (analysis === 'off') parts.push('분석 꺼짐');
+        if (editOnly) parts.push('편집만');
+        else if (analysis === 'off') parts.push('분석 꺼짐');
         else if (!isTrusted(root)) parts.push('신뢰 확인 필요');
         else if (server === 'failed' || server === 'error') parts.push('분석 서버 멈춤');
         else if (server === 'resting') parts.push('분석 쉬는 중');
@@ -2319,7 +2395,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     runner: () => runner,
     /** MCP cypher_items에 적을 것. */
     summary: () => ({
-      root, lostRoot, workspaceRoot, analysis: analysis === 'on' ? (isTrusted(root) ? server : 'untrusted') : 'off',
+      root, lostRoot, workspaceRoot, label: $kind.textContent, analysis: editOnly ? 'off' : analysis === 'on' ? (isTrusted(root) ? server : 'untrusted') : 'off',
       errors: counts.error, warnings: counts.warning, run: runner.command(), runState: runner.stateText(),
     }),
     /** 시험·확인용: 분석 기능 모듈. */

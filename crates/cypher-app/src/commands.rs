@@ -592,6 +592,14 @@ pub fn session_pause(state: State<'_, AppState>, id: u32, paused: bool) {
     }
 }
 
+/// 화면이 세션·실행의 출력을 이만큼 받았다(ui/flow.js가 모아서 알린다). 받지 않은 것이 많이 쌓이면 더 읽지 않는다.
+#[tauri::command(async)]
+pub fn session_ack(state: State<'_, AppState>, id: u32, amount: u32) {
+    if let Ok(s) = session(&state, id) {
+        s.ack(amount as usize);
+    }
+}
+
 /// SSH 세션이 든 워크스페이스가 바뀌었다(세션을 다른 워크스페이스로 옮김, 워크스페이스 이름 바꿈).
 /// 연결은 같은 워크스페이스의 세션끼리만 같이 쓰므로, 그 세션이 쓰는 연결에 새 워크스페이스를 알린다.
 #[tauri::command]

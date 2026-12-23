@@ -21,7 +21,7 @@
 // - 서버가 시킨 명령(command)은 아는 것(시그니처 도움말 열기: rust-analyzer.triggerParameterHints,
 //   editor.action.triggerParameterHints)만 한다. 나머지는 하지 않고 알린다.
 
-import { EditorView, StateField, StateEffect, ViewPlugin, gutter, GutterMarker, RangeSet, ChangeSet, Text, undo, undoDepth } from './vendor/codemirror/cm.js';
+import { EditorView, StateField, StateEffect, ViewPlugin, gutter, GutterMarker, RangeSet, ChangeSet, Text, undo, undoDepth, indentUnit } from './vendor/codemirror/cm.js';
 import { toOffset, toPosition, uriToPath, StaleError, CODES } from './rust-lsp.js';
 import { pick, matchRank } from './rust-pick.js';
 import { createState } from './rust-editor.js';
@@ -239,8 +239,11 @@ export function createEdit(ide) {
   }
 
   /** 확인 창: 고칠 파일 목록을 보이고 [적용]/[취소]를 받는다. 떠 있는 동안 항목의 나머지와 단축키를 막는다. */
-  function confirmOps(title, ops) {
+  function confirmOps(title, ops, name = '') {
     const make = ide.make;
+    // jdtls는 가까이 있는 여러 곳을 편집 하나로 묶어 준다: 이름 바꾸기면 새 글에 든 새 이름을 센다.
+    const word = name ? new RegExp(`(?<![\\p{L}\\p{N}_$])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'gu') : null;
+    const places = (edits) => edits.reduce((sum, edit) => sum + Math.max(1, word ? (String(edit?.newText ?? '').match(word) || []).length : 1), 0);
     return new Promise((resolve) => {
       const shade = make('div', 'rust-confirm-shade');
       const box = make('div', 'rust-confirm');
@@ -250,7 +253,7 @@ export function createEdit(ide) {
         const rel = ide.relative(op.path);
         if (op.kind === 'edit') {
           const tab = ide.tabFor(op.origin || op.path);
-          row.append(ide.fileIcon(op.path), make('span', 'rust-confirm-path', rel), make('span', 'rust-dim', `${op.edits.length}곳 · ${tab?.view ? '열린 탭' : '디스크'}`));
+          row.append(ide.fileIcon(op.path), make('span', 'rust-confirm-path', rel), make('span', 'rust-dim', `${places(op.edits)}곳 · ${tab?.view ? '열린 탭' : '디스크'}`));
         } else if (op.kind === 'create') row.append(make('b', 'rust-confirm-op', '만들기'), make('span', 'rust-confirm-path', rel));
         else if (op.kind === 'rename') row.append(make('b', 'rust-confirm-op', '이름 바꾸기'), make('span', 'rust-confirm-path', `${rel} → ${ide.relative(op.to)}`));
         else {
@@ -300,9 +303,9 @@ export function createEdit(ide) {
 
   /**
    * WorkspaceEdit을 적용한다. 돌려주는 것: { applied, failureReason }(workspace/applyEdit의 답 모양).
-   *   title — 확인 창의 제목
+   *   title — 확인 창의 제목, name — 이름 바꾸기면 새 이름(확인 창에서 바뀌는 곳을 센다)
    */
-  async function applyWorkspaceEdit(edit, { title = '고치기' } = {}) {
+  async function applyWorkspaceEdit(edit, { title = '고치기', name = '' } = {}) {
     // 한 번에 하나만: 확인 창이 떠 있거나 적용하는 중에 온 것은 거절한다(같은 고침이 두 번 들어가지 않게).
     if (applying) {
       const reason = '다른 고치기를 적용하는 중입니다. 끝난 뒤에 다시 해 주세요.';
@@ -311,13 +314,13 @@ export function createEdit(ide) {
     }
     applying = true;
     try {
-      return await applyNow(edit, title);
+      return await applyNow(edit, title, name);
     } finally {
       applying = false;
     }
   }
 
-  async function applyNow(edit, title) {
+  async function applyNow(edit, title, name) {
     const root = ide.root();
     let ops, guards;
     try {
@@ -337,7 +340,7 @@ export function createEdit(ide) {
     }
     const current = ide.current();
     const onlyHere = ops.every((op) => op.kind === 'edit' && current?.view && ide.lower(op.path) === current.key);
-    if (!onlyHere && !(await confirmOps(title, ops))) { status('적용하지 않았습니다.'); return { applied: false, failureReason: '사용자가 취소함' }; }
+    if (!onlyHere && !(await confirmOps(title, ops, name))) { status('적용하지 않았습니다.'); return { applied: false, failureReason: '사용자가 취소함' }; }
     // (가) 준비: 아무것도 바꾸기 전에 모두 검사한다. 하나라도 어긋나면 아무것도 바꾸지 않고 멈춘다.
     let plan;
     try {
@@ -719,11 +722,12 @@ export function createEdit(ide) {
       status(`이름을 바꾸는 중… (${placeholder} → ${name})`);
       edit = await live.requestFor(tab.uri, 'textDocument/rename', { textDocument: { uri: tab.uri }, position, newName: name }, { timeout: 60000 });
     } catch (err) {
-      status(err instanceof StaleError ? '그사이 문서가 바뀌었습니다. 다시 해 주세요.' : `이름을 바꾸지 못했습니다: ${firstLine(err?.message || err)}`);
+      const why = firstLine(err?.message || err);
+      status(err instanceof StaleError ? '그사이 문서가 바뀌었습니다. 다시 해 주세요.' : `이름을 바꾸지 못했습니다: ${/^internal error\.?$/i.test(why) ? '분석 서버에서 오류가 났습니다. 문법 오류가 있으면 먼저 고치세요.' : why}`);
       return;
     }
     if (!edit) { status('바꿀 곳이 없습니다.'); return; }
-    const result = await applyWorkspaceEdit(edit, { title: `이름 바꾸기: ${placeholder} → ${name}` });
+    const result = await applyWorkspaceEdit(edit, { title: `이름 바꾸기: ${placeholder} → ${name}`, name });
     if (result.applied) status(`이름을 바꿨습니다: ${placeholder} → ${name}`);
   }
 
@@ -814,8 +818,10 @@ export function createEdit(ide) {
     if (!caps().documentFormattingProvider) { if (!quiet) status('분석 서버가 포맷을 지원하지 않습니다.'); return false; }
     if (!(await whenNotComposing(view))) return false;
     let edits;
+    // 그 파일이 쓰는 들여쓰기로(jdtls는 이 값을 Eclipse의 포맷 설정보다 앞세운다: 탭으로 들인 파일이 통째로 공백으로 바뀌지 않게).
+    const unit = view.state.facet(indentUnit), tabbed = unit[0] === '\t';
     try {
-      edits = await lsp.requestFor(tab.uri, 'textDocument/formatting', { textDocument: { uri: tab.uri }, options: { tabSize: 4, insertSpaces: true } }, { timeout: quiet ? 3000 : 15000 });
+      edits = await lsp.requestFor(tab.uri, 'textDocument/formatting', { textDocument: { uri: tab.uri }, options: { tabSize: tabbed ? view.state.tabSize : unit.length, insertSpaces: !tabbed } }, { timeout: quiet ? 3000 : 15000 });
     } catch (err) {
       if (!quiet) status(err instanceof StaleError ? '포맷하는 사이에 문서가 바뀌었습니다. 다시 해 주세요.' : `포맷하지 못했습니다: ${firstLine(err?.message || err)}`);
       return false;

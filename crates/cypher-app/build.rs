@@ -9,7 +9,7 @@ use std::path::Path;
 /// 본창(세션 화면)이 쓰는 명령.
 const MAIN: &[&str] = &[
     "app_close", "app_config", "open_config", "open_claude_file", "home_dir", "autostart", "notify", "pick_folder",
-    "session_create", "session_write", "session_resize", "session_pause", "session_close", "session_scope",
+    "session_create", "session_write", "session_resize", "session_pause", "session_ack", "session_close", "session_scope",
     "session_log_pick", "session_log_start", "session_log_stop",
     "hex_pick", "hex_save_pick", "hex_stat", "hex_read", "hex_analyze", "hex_find", "hex_save",
     "link_detect", "link_open",
@@ -38,8 +38,8 @@ const MAIN: &[&str] = &[
     "rust_lsp_start", "rust_lsp_send", "rust_lsp_stop", "rust_lsp_reset",
     "rust_file_read", "rust_file_write", "rust_file_create", "rust_dir_create", "rust_rename", "rust_remove", "rust_stamps",
     "rust_run_start", "rust_run_stop", "rust_run_reset",
-    "java_tools", "java_install", "java_project_info", "java_lsp_start",
-    "java_run_start", "java_new_project", "java_initializr_meta", "java_initializr_create",
+    "java_tools", "java_install", "java_jdk_check", "java_jdk_cancel", "java_jdk_remove", "java_lombok_pick", "java_project_info", "java_lsp_start",
+    "java_run_start", "java_direct_start", "java_tomcats", "java_tomcat_check", "java_tomcat_remove", "java_tomcat_port", "java_tomcat_start", "java_new_project", "java_new_plain", "java_initializr_meta", "java_initializr_create",
     "s3_conns", "s3_conn_save", "s3_conn_remove", "s3_connect", "s3_disconnect", "s3_buckets", "s3_list", "s3_head", "s3_exists",
     "s3_preview", "s3_put_text", "s3_mkdir", "s3_bucket_create", "s3_bucket_remove", "s3_upload", "s3_download", "s3_delete", "s3_copy",
     "s3_job_cancel", "s3_job_answer", "s3_pick_files", "s3_history", "s3_history_clear",

@@ -742,7 +742,8 @@ li.dormant .name, li.dormant .sub { opacity: 0.65; }
 
 /* ───────── 터미널이 아닌 항목이 내놓는 상태: 명령의 실행 중·성공·실패, 다 끝낸 할 일 ───────── */
 
-li.tone-busy .dot.kind { color: var(--busy); animation: pulse 1.2s infinite; }
+/* 끝없이 깜박이면 오래 띄워 두는 서버(톰캣 등)가 도는 내내 화면을 다시 그려 CPU를 쓴다: 시작할 때만 깜박인다. */
+li.tone-busy .dot.kind { color: var(--busy); animation: pulse 1.2s 10; }
 li.tone-busy .sub { color: var(--busy); }
 li.tone-ok .dot.kind, li.tone-ok .sub { color: var(--ok); }
 li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
@@ -997,6 +998,7 @@ li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
 .code-tree { flex: 3 1 0; min-height: 60px; overflow: auto; padding: 4px 0; outline: none; font-size: 12px; }
 .code-outline { flex: 2 1 0; min-height: 0; overflow: auto; padding: 2px 0 6px; font-size: 12px; }
 .code-side-head { flex: none; padding: 4px 10px; font-size: 11px; font-weight: bold; color: var(--dim); background: var(--group); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+:root[data-theme="win32"] .code-side-head { color: #ffffff; }
 .code-grip { flex: none; width: 5px; margin-left: -3px; cursor: col-resize; z-index: 2; }
 .code-grip:hover { background: var(--accent); }
 .code-row, .code-sym { display: flex; align-items: center; gap: 4px; height: 21px; padding-right: 8px; white-space: nowrap; cursor: pointer; }
