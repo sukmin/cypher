@@ -198,6 +198,13 @@ function findTask(tasks, ref) {
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const SAVE_MS = 500;          // 자동 저장까지 기다리는 시간
 const SAVE_RETRY_MS = 5000;   // 자동 저장에 실패했을 때 다시 해 보기까지의 시간
+// Claude의 쓰기가 한글 조합이 끝나기를 기다리는 시간. 마지막 글자를 조합한 채 손을 멈추면 끝나지 않는데, 앱은 20초 뒤 Claude에게
+// 실패로 답한다. 그보다 먼저 그만둬야 실패로 알려진 쓰기가 뒤늦게 들어가지 않는다.
+const WRITE_WAIT_MS = 10000;
+/** 텍스트 화면에서 마지막으로 친 뒤 이 시간 안이면 아직 치는 중으로 본다. */
+const TYPING_MS = 3000;
+/** 그 시간 안에 끝났는지. */
+const endsWithin = (work, ms) => Promise.race([work.then(() => true), new Promise((go) => setTimeout(go, ms, false))]);
 const DRAG_START = 4;         // 이만큼(px) 움직여야 끌기로 본다(클릭·더블클릭과 가른다)
 const DRAG_EDGE = 28;         // 끄는 동안 목록의 위·아래 끝에서 이 안쪽으로 들어오면 목록을 스크롤한다
 // 글자 단위로 자른다(UTF-16 단위로 자르면 이모지가 반으로 잘려 깨진 글자가 남는다).
@@ -215,20 +222,27 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   let unread = false;          // 시작할 때 저장소를 읽지 못했다(그동안은 자동 저장하지 않는다)
   let model = parseTodo('');
   let selected = -1;           // 고른 줄(글의 줄 번호)
-  let editing = null;          // 고치는 중인 줄 { line, input, fresh(새로 넣은 빈 줄), memo(할 일의 글이 아니라 노트를 고치는 중) }
+  let editing = null;          // 고치는 중인 줄 { line, input, fresh(새로 넣은 빈 줄), memo(할 일의 글이 아니라 노트를 고치는 중), touched(칸을 연 뒤 글을 쳤다) }
   let opened = new Set();      // 노트를 열어 둔 할 일의 줄 번호(글이 바뀌면 그 할 일을 따라간다. 다시 시작하면 모두 접힌다)
   let codeShown = saved.code === true;
   let hideDone = saved.hide === true;
   let showNum = saved.num === true; // 할 일 왼쪽에 우선순위 번호(위에서부터 1, 2, 3 …)를 보인다
   let drag = null;             // 이름을 끄는 중 { line, x, y, id, active, from, end, to, lead, mark, … }
   let saveTimer = 0;
+  let saveQueue = Promise.resolve();
   let disposed = false;
   const undo = [], redo = [];
   let undoSeq = 0;             // 되돌리기에 적은 횟수(막 넣은 새 줄이 "줄을 넣은 일"과 아직 짝인지 본다. MAX_UNDO로 잘려도 센다)
+  let codeUndo = false;        // 텍스트 화면에 들어온(또는 밖에서 바뀐) 뒤 고친 것을 되돌리기에 남겼다(한 번으로 묶는다)
   let codeComposing = false;   // 텍스트 화면에서 한글을 조합하는 중인지
   const afterCompose = [];     // 조합이 끝나기를 기다리는 일(Claude의 체크·덧붙이기, 바뀐 저장소 읽기)
   /** 텍스트 화면에서 조합 중이면 끝날 때까지 기다린다(조합 중에 값을 바꾸면 조합이 깨진다). */
+  let typedAt = -TYPING_MS; // 텍스트 화면에 마지막으로 글을 친 때
   const codeIdle = async () => { while (codeComposing && !disposed) await new Promise((go) => afterCompose.push(go)); };
+  /** Claude의 덧붙이기·체크가 기다리는 것: 조합이 오래 끝나지 않으면 그만둔다(WRITE_WAIT_MS). */
+  const codeIdleSoon = async () => {
+    if (!(await endsWithin(codeIdle(), WRITE_WAIT_MS))) throw new Error('사용자가 텍스트 화면에서 글을 치는 중이라 바꾸지 않았습니다. 잠시 뒤에 다시 시도하세요.');
+  };
 
   const button = (label, tip, action) => {
     const b = make('button', '', label);
@@ -301,12 +315,8 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
    */
   function commit(next, { remember = true, inPlace = false } = {}) {
     if (next === text) return;
-    if (remember) {
-      undoSeq += 1;
-      undo.push({ text, selected });
-      if (undo.length > MAX_UNDO) undo.shift();
-      redo.length = 0;
-    }
+    if (remember) keepUndo();
+    codeUndo = false; // 이 뒤로 텍스트 화면에서 고치는 것은 따로 되돌린다.
     if (!inPlace) followOpened(text.split('\n'), next.split('\n'));
     text = next;
     model = parseTodo(text);
@@ -320,6 +330,14 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     draw();
     scheduleSave();
     onChange();
+  }
+
+  /** 바꾸기 전의 모습을 되돌리기에 남긴다. */
+  function keepUndo() {
+    undoSeq += 1;
+    undo.push({ text, selected });
+    if (undo.length > MAX_UNDO) undo.shift();
+    redo.length = 0;
   }
 
   /**
@@ -409,7 +427,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       editing = { line: row.line, input, fresh: false, memo: true };
       select(row.line, { scroll: false });
     });
-    input.addEventListener('input', () => fitMemo(input));
+    input.addEventListener('input', () => { if (editing?.input === input) editing.touched = true; fitMemo(input); });
     input.addEventListener('keydown', (ev) => {
       ev.stopPropagation(); // 목록의 단축키(Space, Delete …)가 글자 입력을 가로채지 않게 한다.
       if (ev.isComposing || ev.keyCode === 229) return; // 한글을 조합하는 중의 키는 입력기가 쓴다.
@@ -611,6 +629,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     select(line);
     input.focus();
     input.select();
+    input.addEventListener('input', () => { if (editing?.input === input) editing.touched = true; });
     input.addEventListener('keydown', (ev) => {
       ev.stopPropagation(); // 목록의 단축키(Space, Delete …)가 글자 입력을 가로채지 않게 한다.
       if (ev.key === 'Enter') {
@@ -993,7 +1012,10 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   $code.addEventListener('compositionend', composed);
   $code.addEventListener('blur', () => { if (codeComposing) composed(); });
   $code.addEventListener('input', () => {
+    typedAt = performance.now();
     const next = $code.value.replace(/\r\n?/g, '\n');
+    // 텍스트 화면에서 고친 것은 되돌리기 한 번으로 묶는다(목록으로 돌아가 Ctrl+Z).
+    if (!codeUndo && next !== text) { keepUndo(); codeUndo = true; }
     followOpened(text.split('\n'), next.split('\n'));
     text = next;
     model = parseTodo(text);
@@ -1018,6 +1040,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   function showCode(shown) {
     finishEdit();
     codeShown = shown;
+    codeUndo = false;
     if (shown) $code.value = text;
     draw();
     focus();
@@ -1038,9 +1061,15 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   }
 
   /** 자동 저장. 저장소를 읽지 못한 채로는 적지 않는다(읽지 못한 내용을 덮어쓰지 않게). */
-  async function flush() {
+  function flush() {
     clearTimeout(saveTimer);
     saveTimer = 0;
+    // 저장은 한 번에 하나씩: 앞의 답이 오기 전에 또 보내면 옛 글을 base로 넘겨, 방금 쓴 것을 밖에서 바뀐 것으로 잘못 본다.
+    const done = saveQueue.then(flushNow);
+    saveQueue = done.catch(() => {});
+    return done;
+  }
+  async function flushNow() {
     // 닫은 항목은 적지 않는다(닫을 때 보관 폴더로 옮긴 저장 파일이 제자리에 다시 생기지 않게).
     if (unread || disposed) return;
     const now = text;
@@ -1073,7 +1102,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     stored = found;
     selected = -1;
     commit(found);
-    setStatus('TODO 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 Ctrl+Z로 되찾을 수 있습니다.');
+    setStatus(`TODO 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 ${codeShown ? '목록에서 ' : ''}Ctrl+Z로 되찾을 수 있습니다.`);
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션이 파일을 직접 고친 경우 등) 저장소의 글이 바뀌었으면 읽어 들인다. */
@@ -1206,17 +1235,23 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     flush: () => { finishEdit(); return flush(); },
     /** Markdown 체크 목록 글. */
     text: () => text,
-    /** 내용을 통째로 바꾼다. 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다(초점을 옮기지 않는다). */
+    /** 내용을 통째로 바꾼다. 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다(초점을 옮기지 않는다). 사용자가 고치는 중이라 바꾸지 못했으면 false. */
     setText: async (source) => {
-      await codeIdle();
+      if (!(await endsWithin(codeIdle(), WRITE_WAIT_MS)) || disposed) return false;
+      // 할 일의 글이나 노트를 치는 중이면 바꾸지 않는다: 그 칸이 사라져 이어서 치는 글자가 어디에도 들어가지 않는다.
+      // 칸만 열어 두고 아무것도 치지 않았으면 받는다(열어 둔 채 자리를 비워도 막히지 않게).
+      if (editing?.touched) return false;
+      if (document.activeElement === $code && performance.now() - typedAt < TYPING_MS) return false;
+      const wasEditing = !!editing;
       settle();
       selected = -1; // 줄이 통째로 바뀌므로 고른 줄 표시는 푼다(옛 줄 번호가 엉뚱한 줄을 가리키지 않게).
       commit(String(source ?? '').replace(/\r\n?/g, '\n'));
+      if (wasEditing) $list.focus({ preventScroll: true }); // 초점이 있던 칸이 사라졌다.
       return true;
     },
     /** 목록 끝에 덧붙인다. */
     append: async (source) => {
-      await codeIdle();
+      await codeIdleSoon();
       refuseUnread();
       settleKeepingEdit();
       const more = String(source ?? '').replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '');
@@ -1229,7 +1264,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
      * → { changed(바꾼 수), already(이미 그 상태이던 수), problems: [찾지 못한 것의 설명] }
      */
     check: async (refs, done) => {
-      await codeIdle();
+      await codeIdleSoon();
       refuseUnread();
       settleKeepingEdit();
       const all = lines();

@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -109,12 +109,18 @@ fn only_dir(dir: &Path) -> Option<String> {
 }
 
 /// git이 아는 파일(추적하는 것과, 무시하지 않는 새 파일)을 프로젝트 폴더 기준 경로로. git 저장소가 아니면 None.
+/// 서브모듈은 git이 폴더 이름 하나로만 내놓으므로 그 안에서 다시 물어 붙인다.
 fn git_files(root: &Path) -> Option<Vec<String>> {
-    let output = Command::new("git")
+    git_files_in(root, 0)
+}
+
+fn git_files_in(root: &Path, depth: usize) -> Option<Vec<String>> {
+    let output = crate::extras::git_command()
         .arg("-C")
         .arg(root)
-        // `-t`는 항목 앞에 종류를 붙인다(`H 경로`, `? 경로`, 작업 폴더에서 지운 것은 `R 경로`가 한 번 더).
-        .args(["-c", "core.quotepath=false", "ls-files", "-z", "-t", "--cached", "--others", "--deleted", "--exclude-standard"])
+        // `-t`는 항목 앞에 종류를 붙이고(`H`, `?`, 작업 폴더에서 지운 것은 `R`이 한 번 더), `-s`는 추적하는 것에 형식을 적는다
+        // (`H 100644 해시 0<탭>경로`. 서브모듈은 160000).
+        .args(["-c", "core.quotepath=false", "ls-files", "-z", "-t", "-s", "--cached", "--others", "--deleted", "--exclude-standard"])
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -123,29 +129,44 @@ fn git_files(root: &Path) -> Option<Vec<String>> {
     if !output.status.success() {
         return None;
     }
-    Some(tracked_files(&String::from_utf8_lossy(&output.stdout)))
+    let (mut files, modules) = tracked_files(&String::from_utf8_lossy(&output.stdout));
+    for module in modules {
+        let dir = root.join(&module);
+        // 받아 두지 않은 서브모듈은 빈 폴더다(거기서 물으면 바깥 저장소가 답한다).
+        if depth >= 4 || files.len() >= INDEX_MAX_FILES || !dir.join(".git").exists() {
+            continue;
+        }
+        files.extend(git_files_in(&dir, depth + 1).unwrap_or_default().into_iter().map(|file| format!("{module}/{file}")));
+    }
+    Some(files)
 }
 
-/// `git ls-files -z -t`의 출력에서 지금 있는 파일만 고른다.
+/// `git ls-files -z -t -s`의 출력에서 지금 있는 파일과 서브모듈의 폴더를 고른다.
 /// - 작업 폴더에서 지웠지만 아직 커밋하지 않은 파일(`R`)은 뺀다(열 수 없다).
 /// - 추적하지 않는 중첩 저장소는 `폴더/`로 나오므로 뺀다(파일이 아니다).
 /// - 충돌 난 파일은 단계마다 한 번씩(세 번까지) 나오므로 하나로 줄인다.
-fn tracked_files(text: &str) -> Vec<String> {
+fn tracked_files(text: &str) -> (Vec<String>, Vec<String>) {
     let mut gone: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut files: Vec<&str> = Vec::new();
+    let mut modules: Vec<&str> = Vec::new();
     for entry in text.split('\0') {
-        let Some((tag, path)) = entry.split_once(' ') else { continue };
+        let Some((tag, rest)) = entry.split_once(' ') else { continue };
+        let (mode, path) = if tag == "?" { ("", rest) } else { rest.split_once('\t').unwrap_or(("", rest)) };
         if path.is_empty() || path.ends_with('/') {
             continue;
         }
         if tag == "R" {
             gone.insert(path);
+        } else if mode.starts_with("160000 ") {
+            modules.push(path);
         } else {
             files.push(path);
         }
     }
     files.dedup();
-    files.into_iter().filter(|path| !gone.contains(path)).map(str::to_string).collect()
+    modules.dedup();
+    let kept = |list: Vec<&str>| list.into_iter().filter(|path| !gone.contains(path)).map(str::to_string).collect();
+    (kept(files), kept(modules))
 }
 
 /// git 없이 돌아다니며 찾은 파일(프로젝트 폴더 기준 경로, `/`로 구분). 숨김·빌드 폴더에는 들어가지 않는다.
@@ -1369,7 +1390,7 @@ fn listed_files(root: &Path, files: Vec<String>) -> Vec<String> {
     }
     let outside_plumbing = |files: Vec<String>| -> Vec<String> { files.into_iter().filter(|file| file.rsplit_once('/').is_none_or(|(dirs, _)| !dirs.split('/').any(is_plumbing))).collect() };
     let git = |args: &[&str]| {
-        let mut command = Command::new("git");
+        let mut command = crate::extras::git_command();
         command.arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
         command
     };
@@ -1732,9 +1753,57 @@ mod tests {
     #[test]
     fn git이_아는_파일에서_지금_있는_파일만_고른다() {
         // 추적하지 않는 중첩 저장소(폴더), 새 파일, 충돌 난 파일(단계마다 한 번), 작업 폴더에서 지운 파일.
-        let raw = "? nested/\0? new file.txt\0M a.rs\0M a.rs\0M a.rs\0H b.rs\0H gone.rs\0R gone.rs\0H 한글 파일.txt\0";
-        assert_eq!(tracked_files(raw), ["new file.txt", "a.rs", "b.rs", "한글 파일.txt"]);
-        assert!(tracked_files("").is_empty());
+        let raw = "? nested/\0? new file.txt\0M 100644 aa 1\ta.rs\0M 100644 bb 2\ta.rs\0M 100644 cc 3\ta.rs\0H 100644 dd 0\tb.rs\0H 100644 ee 0\tgone.rs\0R 100644 ee 0\tgone.rs\0H 160000 ff 0\tvendor/lib\0H 100755 aa 0\t한글 파일.txt\0";
+        let (files, modules) = tracked_files(raw);
+        assert_eq!(files, ["new file.txt", "a.rs", "b.rs", "한글 파일.txt"]);
+        assert_eq!(modules, ["vendor/lib"]);
+        assert_eq!(tracked_files(""), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn 서브모듈_안의_파일도_목록에_든다() {
+        let dir = std::env::temp_dir().join(format!("cypher-submodule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = dir.join("vendor").join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let git = |at: &Path, args: &[&str]| std::process::Command::new("git").arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().is_ok_and(|output| output.status.success());
+        if !git(&dir, &["init", "-q"]) {
+            return; // git이 없는 PC
+        }
+        std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(lib.join("a.rs"), "fn sub_helper() {}").unwrap();
+        std::fs::write(lib.join(".gitignore"), "*.log").unwrap();
+        std::fs::write(lib.join("x.log"), "").unwrap();
+        // 저장소 안의 저장소를 더하면 서브모듈과 같은 모양(160000)으로 적힌다.
+        assert!(git(&lib, &["init", "-q"]) && git(&lib, &["add", "."]) && git(&lib, &["commit", "-qm", "a"]) && git(&dir, &["add", "."]));
+        std::fs::write(lib.join("새 파일.rs"), "").unwrap();
+        let mut files = git_files(&dir).unwrap();
+        files.sort();
+        assert_eq!(files, ["main.rs", "vendor/lib/.gitignore", "vendor/lib/a.rs", "vendor/lib/새 파일.rs"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 파일_목록을_읽어도_저장소가_정한_프로그램은_돌지_않는다() {
+        let dir = std::env::temp_dir().join(format!("cypher-fsmonitor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().is_ok_and(|output| output.status.success());
+        if !git(&["init", "-q"]) {
+            return; // git이 없는 PC
+        }
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("hook.sh"), "#!/bin/sh\ntouch ran.txt\n").unwrap();
+        assert!(git(&["config", "core.fsmonitor", "sh ./hook.sh"]));
+        // 막지 않으면 도는 설정인지 먼저 본다(아무것도 재지 못하는 시험이 되지 않게).
+        assert!(git(&["ls-files", "--others", "--exclude-standard"]));
+        assert!(dir.join("ran.txt").exists());
+        std::fs::remove_file(dir.join("ran.txt")).unwrap();
+        let mut files = git_files(&dir).unwrap();
+        files.sort();
+        assert_eq!(files, ["a.txt", "hook.sh"]);
+        assert!(!dir.join("ran.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

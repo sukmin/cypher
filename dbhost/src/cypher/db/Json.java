@@ -203,11 +203,14 @@ final class Json {
                 case '\r': out.append("\\r"); break;
                 case '\t': out.append("\\t"); break;
                 default:
-                    // 짝 없는 대리 문자는 UTF-8로 쓸 수 없어 풀어 쓴다(데이터에 깨진 글자가 들어 있을 수 있다).
+                    // 짝 없는 대리 문자(데이터에 깨진 글자가 들어 있을 수 있다)는 UTF-8로 쓸 수 없고, 16진수로 풀어 쓰면
+                    // 앱이 그 답을 통째로 읽지 못한다: 깨진 글자를 뜻하는 U+FFFD로 바꾼다.
                     boolean lone = Character.isSurrogate(c) && !(
                         (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1)))
                         || (Character.isLowSurrogate(c) && i > 0 && Character.isHighSurrogate(s.charAt(i - 1))));
-                    if (c < 0x20 || c == 0x7f || c == 0x2028 || c == 0x2029 || lone) {
+                    if (lone) {
+                        out.append('\ufffd');
+                    } else if (c < 0x20 || c == 0x7f || c == 0x2028 || c == 0x2029) {
                         out.append(String.format("\\u%04x", (int) c));
                     } else {
                         out.append(c);

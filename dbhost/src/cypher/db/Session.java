@@ -45,6 +45,9 @@ import java.util.regex.Pattern;
  * 취소와 강제 끊기만 요청을 읽는 스레드에서 바로 한다.
  *
  * 자동 커밋은 늘 끈다. 닫을 때는 먼저 롤백한다: Oracle 드라이버는 그냥 닫으면 하던 일을 커밋한다.
+ *
+ * SQLite는 드라이버의 자동 커밋을 켠 채로 두고 트랜잭션을 여기서 연다: 앱이 begin이라고 한 문장(바꾸는 문장) 앞에만 BEGIN을
+ * 보낸다. 드라이버에 맡기면 늘 BEGIN 안에 있어, 조회만 해도 파일의 잠금을 쥐고 PRAGMA·VACUUM은 돌지 않는다.
  */
 final class Session {
     /** 열어 둔 채 이어 읽을 수 있는 결과의 수. 넘치면 가장 오래된 것을 닫는다. */
@@ -64,11 +67,18 @@ final class Session {
     private final Connection conn;
     private final boolean oracle;
     private final boolean mysql;
+    private final boolean sqlite;
     /** 세션 시간대: TIMESTAMP WITH LOCAL TIME ZONE을 이 시간대의 시각으로 보여 준다. */
     private volatile ZoneId zone;
     private final ClassLoader loader;
     private volatile Statement running;
-    private volatile boolean cancelled;
+    /**
+     * 돌리는 일(exec·fetch·export)에 받은 차례대로 붙이는 번호: 마지막으로 붙인 것, 여기까지는 취소된 것, 지금 도는 것.
+     * 취소는 그보다 먼저 받은 일에만 듣는다. 일이 시작되기 전에 온 취소를 놓치지 않고, 늦게 온 취소가 다음 일을 멈추지도 않는다.
+     */
+    private volatile long issued;
+    private volatile long stopped;
+    private volatile long current;
     private final LinkedHashMap<Long, Cursor> cursors = new LinkedHashMap<>();
     private long nextCursor = 1;
 
@@ -89,13 +99,14 @@ final class Session {
 
     private record Page(List<Object> rows, boolean more) {}
 
-    private Session(String id, ExecutorService worker, Connection conn, ClassLoader loader, boolean oracle, boolean mysql, ZoneId zone) {
+    private Session(String id, ExecutorService worker, Connection conn, ClassLoader loader, boolean oracle, boolean mysql, boolean sqlite, ZoneId zone) {
         this.id = id;
         this.worker = worker;
         this.conn = conn;
         this.loader = loader;
         this.oracle = oracle;
         this.mysql = mysql;
+        this.sqlite = sqlite;
         this.zone = zone;
     }
 
@@ -121,6 +132,8 @@ final class Session {
 
         boolean oracle = driverClass.startsWith("oracle.");
         boolean mysql = driverClass.contains("mysql");
+        boolean sqlite = driverClass.startsWith("org.sqlite.");
+        if (sqlite) sqliteLibrary(request.get("jars"));
         // 시간대는 접속하기 전에 읽어 본다: 잘못 적었으면 접속하지 않고 알린다.
         ZoneId zone = null;
         String wanted = Json.text(request, "zone");
@@ -142,9 +155,17 @@ final class Session {
         // 주소는 적지 않는다(주소에 계정을 적어 둔 경우가 있다).
         if (conn == null) throw new IllegalStateException("드라이버가 이 접속 주소를 받지 않았습니다. 주소의 형식을 확인하세요.");
         try {
-            conn.setAutoCommit(false);
+            if (sqlite) {
+                // SQLite는 파일을 열 때 내용을 보지 않는다: 여기서 한 번 읽어 DB 파일이 아니거나 열 수 없으면 알린다.
+                try (Statement statement = conn.createStatement(); ResultSet set = statement.executeQuery("PRAGMA schema_version")) {
+                    set.next();
+                }
+            } else {
+                conn.setAutoCommit(false);
+            }
             if (zone != null) answer.put("zone", applyZone(conn, loader, zone, oracle, mysql, answer));
-            if (Json.flag(request, "readOnly")) {
+            // SQLite의 읽기 전용은 파일을 여는 방식(open_mode)으로 정했다.
+            if (Json.flag(request, "readOnly") && !sqlite) {
                 try {
                     conn.setReadOnly(true);
                 } catch (SQLException | LinkageError ignored) {
@@ -170,7 +191,56 @@ final class Session {
             }
             throw err;
         }
-        return new Session(id, worker, conn, loader, oracle, mysql, zone == null ? ZoneOffset.UTC : zone);
+        return new Session(id, worker, conn, loader, oracle, mysql, sqlite, zone == null ? ZoneOffset.UTC : zone);
+    }
+
+    /**
+     * SQLite의 네이티브 라이브러리를 드라이버 옆의 native 폴더에서 읽게 한다(빌드할 때 드라이버의 묶음에서 꺼내 둔 것).
+     * 그대로 두면 드라이버가 켤 때마다 DLL을 임시 폴더에 풀어 쓴다.
+     */
+    private static void sqliteLibrary(Object jars) {
+        if (!(jars instanceof List<?> list) || list.isEmpty()) return;
+        File folder = new File(new File(list.get(0).toString()).getParentFile(), "native");
+        if (new File(folder, "sqlitejdbc.dll").isFile()) {
+            System.setProperty("org.sqlite.lib.path", folder.getPath());
+            System.setProperty("org.sqlite.lib.name", "sqlitejdbc.dll");
+        }
+    }
+
+    private static final Pattern SQLITE_MESSAGE = Pattern.compile("\\[(SQLITE_\\w+)\\]\\s+.*?\\s\\((.*)\\)", Pattern.DOTALL);
+
+    /** SQLite 드라이버의 오류 글에서 되풀이되는 앞말을 뗀다: `[SQLITE_ERROR] SQL error or missing database (no such table: t)` → `no such table: t`. */
+    static String plainSqlite(String message) {
+        Matcher found = SQLITE_MESSAGE.matcher(message);
+        if (!found.matches() || found.group(2).isBlank()) return message;
+        return found.group(1).equals("SQLITE_ERROR") ? found.group(2) : found.group(2) + " (" + found.group(1) + ")";
+    }
+
+    /** SQLite: 트랜잭션을 연다. 이미 열려 있으면 그대로 두고 거짓을 돌려준다. */
+    private boolean begin() throws SQLException {
+        try (Statement statement = conn.createStatement()) {
+            statement.execute("BEGIN");
+            return true;
+        } catch (SQLException err) {
+            if (String.valueOf(err.getMessage()).contains("within a transaction")) return false;
+            throw err;
+        }
+    }
+
+    /** SQLite: 지금까지 바뀐 줄 수(되돌린 문장의 것은 세지 않는다). */
+    private long changed() throws SQLException {
+        try (Statement statement = conn.createStatement(); ResultSet set = statement.executeQuery("SELECT total_changes()")) {
+            return set.next() ? set.getLong(1) : 0;
+        }
+    }
+
+    /** SQLite: COMMIT·ROLLBACK을 보낸다. 열린 트랜잭션이 없으면 할 일이 없다. */
+    private void end(String sql) throws SQLException {
+        try (Statement statement = conn.createStatement()) {
+            statement.execute(sql);
+        } catch (SQLException err) {
+            if (!String.valueOf(err.getMessage()).contains("no transaction is active")) throw err;
+        }
     }
 
     /**
@@ -202,8 +272,20 @@ final class Session {
      * MySQL: 서버가 마지막 답에 실어 보낸 "트랜잭션이 열려 있다" 표시(드라이버가 기억해 둔 것, 서버에 다시 묻지 않는다).
      * 닫혀 있으면 커밋하지 않은 변경이 없다: 실패한 DDL도 하던 일을 커밋하고, 교착 상태는 통째로 되돌린다.
      * 드라이버에서 읽어 내지 못하면 null.
+     *
+     * SQLite: 드라이버가 알려 주지 않아 BEGIN을 보내 본다. 되면 열린 트랜잭션이 없던 것이라 바로 되돌린다(BEGIN만으로는 파일을
+     * 잠그지 않는다). 오류로 끝난 문장이 트랜잭션을 통째로 되돌렸는지(디스크가 가득 찼을 때 등)도 이것으로 안다.
      */
     Boolean inTransaction() {
+        if (sqlite) {
+            try {
+                if (!begin()) return true;
+                end("ROLLBACK");
+                return false;
+            } catch (SQLException | RuntimeException err) {
+                return null;
+            }
+        }
         if (!mysql) return null;
         // 오류로 끝난 문장의 답에는 이 표시가 실려 오지 않는다(드라이버는 그 앞의 값을 기억하고 있다).
         // 테이블을 건드리지 않는 빈 문장을 보내 지금 값을 받는다(이 문장은 트랜잭션을 열지 않는다).
@@ -310,11 +392,33 @@ final class Session {
 
     // ───────────────────────── 취소·닫기 ─────────────────────────
 
-    /** 돌고 있는 문장을 멈춘다. 요청을 읽는 스레드에서 부른다. */
+    /** 돌릴 일을 받았다: 번호를 붙인다. 요청을 읽는 스레드에서만 부른다. */
+    long issue() {
+        long turn = issued + 1;
+        issued = turn;
+        return turn;
+    }
+
+    /** 지금까지 받은 일을 취소한 것으로 적고 그 마지막 번호를 돌려준다. 도는 문장은 `cancel(번호)`가 멈춘다. */
+    long stop() {
+        long upto = issued;
+        stopped = upto;
+        return upto;
+    }
+
+    private boolean cancelled() {
+        return stopped >= current;
+    }
+
+    /** 돌고 있는 문장을 멈춘다. */
     void cancel() {
-        cancelled = true;
+        cancel(stop());
+    }
+
+    /** 그 번호까지의 일이 돌고 있으면 멈춘다(서버를 기다릴 수 있어 요청을 읽는 스레드에서는 부르지 않는다). */
+    void cancel(long upto) {
         Statement now = running;
-        if (now != null) {
+        if (now != null && current <= upto) {
             try {
                 now.cancel();
             } catch (SQLException | RuntimeException | LinkageError ignored) {
@@ -323,9 +427,47 @@ final class Session {
         }
     }
 
+    /**
+     * 문장이 막 떠나려는 때에 보낸 취소는 멈출 것이 아직 없어 헛돈다: 조금 뒤에도 그 일이 돌고 있으면 다시 보낸다.
+     * Oracle은 하지 않는다: 거듭 보낸 중지 신호가 남아 다음 문장에 걸릴 수 있다.
+     */
+    void cancelAgain(long upto) {
+        if (oracle) return;
+        for (long wait : new long[] {200, 800}) {
+            try {
+                Thread.sleep(wait);
+            } catch (InterruptedException stop) {
+                return;
+            }
+            if (running == null || current > upto) return;
+            cancel(upto);
+        }
+    }
+
     /** 답을 기다리지 않고 접속을 버린다(서버가 하던 일을 되돌린다). 요청을 읽는 스레드에서 부른다. */
     void abort() {
         cancel();
+        if (sqlite) {
+            // 이 드라이버의 abort는 아무 일도 하지 않는다. 문장을 멈췄으니 일꾼 스레드가 곧 되돌리고 파일을 닫는다.
+            try {
+                worker.execute(() -> {
+                    try {
+                        end("ROLLBACK");
+                    } catch (SQLException | RuntimeException ignored) {
+                        // 닫으면 되돌아간다.
+                    }
+                    try {
+                        conn.close();
+                    } catch (SQLException | RuntimeException ignored) {
+                        // 버리는 접속이다.
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // 이미 버린 접속이다.
+            }
+            worker.shutdown();
+            return;
+        }
         try {
             conn.abort(Runnable::run);
         } catch (SQLException | RuntimeException | LinkageError err) {
@@ -346,7 +488,7 @@ final class Session {
         cursors.clear();
         boolean rolled = false;
         try {
-            if (!conn.isClosed()) conn.rollback();
+            if (!conn.isClosed()) rollback();
             rolled = true;
         } catch (Throwable ignored) {
             // 끊긴 접속이면 서버가 이미 되돌렸다.
@@ -377,6 +519,8 @@ final class Session {
     void commit() throws SQLException {
         if (mysql) {
             try (Statement statement = conn.createStatement()) { statement.execute("COMMIT"); }
+        } else if (sqlite) {
+            end("COMMIT");
         } else {
             conn.commit();
         }
@@ -385,6 +529,8 @@ final class Session {
     void rollback() throws SQLException {
         if (mysql) {
             try (Statement statement = conn.createStatement()) { statement.execute("ROLLBACK"); }
+        } else if (sqlite) {
+            end("ROLLBACK");
         } else {
             conn.rollback();
         }
@@ -399,9 +545,10 @@ final class Session {
      * keep이 아니면 서버에 page+1줄까지만 달라고 하고(MySQL은 서버가 거기서 멈춘다) 결과를 닫는다.
      * params: 있으면 `?` 자리에 글자로 묶는다(앱이 만드는 목록 조회에만 쓴다).
      * output: Oracle의 DBMS_OUTPUT에 쌓인 글을 함께 돌려준다.
+     * begin: SQLite에서 트랜잭션이 열려 있지 않으면 먼저 연다.
      */
     @SuppressWarnings("unchecked")
-    Map<String, Object> exec(Map<String, Object> request) throws SQLException {
+    Map<String, Object> exec(Map<String, Object> request, long turn) throws SQLException {
         String sql = Json.need(request, "sql");
         int page = (int) Json.number(request, "page", 500);
         boolean keep = Json.flag(request, "keep");
@@ -414,14 +561,24 @@ final class Session {
         // cell: 칸 하나에서 보낼 글자 수(만드는 글처럼 통째로 봐야 하는 값을 읽을 때 앱이 늘린다).
         int cap = (int) Math.max(1, Json.number(request, "cell", CELL_CHARS));
 
-        cancelled = false;
+        current = turn;
         long began = System.nanoTime();
         List<Object> results = new ArrayList<>();
         List<Object> warnings = new ArrayList<>();
         Statement statement = null;
         boolean kept = false;
         boolean finished = false;
+        // 이 문장 때문에 연 트랜잭션이다. 문장이 실패하고 바뀐 줄도 없으면 바로 닫는다.
+        boolean opened = false;
+        long before = 0;
+        // 드라이버는 `backup to 파일`·`restore from 파일`을 제 명령으로 알아듣는다(묻지도 않고 DB를 통째로 덮어쓴다).
+        // 앞에 빈칸을 두면 알아보지 못하고 SQLite가 문법 오류를 낸다.
+        if (sqlite) sql = " " + sql;
         try {
+            if (sqlite && Json.flag(request, "begin")) {
+                opened = begin();
+                if (opened) before = changed();
+            }
             boolean rows;
             if (params != null) {
                 PreparedStatement prepared = conn.prepareStatement(sql);
@@ -434,7 +591,7 @@ final class Session {
                 // 다 읽되 쌓아 두지는 않는다(MySQL): 화면에 보낼 줄만 남기고 나머지는 닫을 때 흘려보낸다.
                 if (whole && mysql && !keep) statement.setFetchSize(Integer.MIN_VALUE);
                 running = statement;
-                if (cancelled) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
+                if (cancelled()) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
                 rows = prepared.execute();
             } else {
                 statement = conn.createStatement();
@@ -444,7 +601,7 @@ final class Session {
                 // 다 읽되 쌓아 두지는 않는다(MySQL): 화면에 보낼 줄만 남기고 나머지는 닫을 때 흘려보낸다.
                 if (whole && mysql && !keep) statement.setFetchSize(Integer.MIN_VALUE);
                 running = statement;
-                if (cancelled) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
+                if (cancelled()) throw new SQLException("실행을 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
                 rows = statement.execute(sql);
             }
             while (results.size() < MAX_RESULTS) {
@@ -480,6 +637,7 @@ final class Session {
             running = null;
             if (statement != null && !kept) quiet(statement);
             if (!finished && whole && mysql && !keep) dropIfStuck();
+            if (!finished && opened) undoOpened(before);
         }
         try {
             collect(warnings, conn.getWarnings());
@@ -516,6 +674,18 @@ final class Session {
         }
     }
 
+    /**
+     * SQLite: 실패한 문장 때문에 연 트랜잭션을 닫는다(남겨 두면 바뀐 것도 없이 파일을 잠그고 있게 된다).
+     * `INSERT OR FAIL`처럼 실패하기 전까지 바꾼 줄을 남기는 문장이면 그대로 둔다: 커밋할지는 사용자가 정한다.
+     */
+    private void undoOpened(long before) {
+        try {
+            if (changed() == before) end("ROLLBACK");
+        } catch (SQLException | RuntimeException ignored) {
+            // 트랜잭션이 남아 있으면 앱이 상태를 물을 때 드러난다.
+        }
+    }
+
     /** Oracle: 쌓여 있는 DBMS_OUTPUT 줄(오류로 끝난 블록, 트리거나 함수가 남긴 것). 없으면 null. */
     String pendingOutput() {
         return oracle ? output() : null;
@@ -530,12 +700,12 @@ final class Session {
     }
 
     /** 열어 둔 결과에서 다음 줄들을 읽는다. */
-    Map<String, Object> fetch(Map<String, Object> request) throws SQLException {
+    Map<String, Object> fetch(Map<String, Object> request, long turn) throws SQLException {
         long key = Json.number(request, "cursor", 0);
         int page = (int) Json.number(request, "page", 500);
         Cursor cursor = cursors.get(key);
         if (cursor == null) throw new IllegalStateException("이 결과는 이미 닫혔습니다. 문장을 다시 실행하세요.");
-        cancelled = false;
+        current = turn;
         Page next;
         try {
             running = cursor.statement;
@@ -611,7 +781,7 @@ final class Session {
             Clob text = call.getClob(1);
             if (text == null) return null;
             long length = text.length();
-            return length == 0 ? null : text.getSubString(1, (int) Math.min(length, OUTPUT_CHARS));
+            return length == 0 ? null : head(text, length, OUTPUT_CHARS);
         } catch (SQLException | RuntimeException | LinkageError err) {
             return null;
         }
@@ -633,6 +803,8 @@ final class Session {
     private static final int ORACLE_LOCAL = 4;
     /** 그 밖의 시간 값: 드라이버가 준 글을 쓴다. */
     private static final int OTHER_TIME = 5;
+    /** SQLite의 모든 열: 적어 둔 자료형은 권고일 뿐이고 값마다 종류가 다를 수 있어, 저장된 값의 종류대로 읽는다. */
+    private static final int SQLITE = 6;
 
     private static final int ORACLE_TSTZ = -101;
     private static final int ORACLE_TSLTZ = -102;
@@ -642,6 +814,10 @@ final class Session {
         Col[] cols = new Col[meta.getColumnCount()];
         for (int i = 0; i < cols.length; i++) {
             int at = i + 1;
+            if (sqlite) {
+                cols[i] = new Col(Types.OTHER, SQLITE, -1);
+                continue;
+            }
             int type = meta.getColumnType(at);
             int how = PLAIN;
             int digits = -1;
@@ -770,7 +946,7 @@ final class Session {
         return out.append(found.group(3)).toString();
     }
 
-    private static List<Object> columns(ResultSet set) throws SQLException {
+    private List<Object> columns(ResultSet set) throws SQLException {
         ResultSetMetaData meta = set.getMetaData();
         List<Object> columns = new ArrayList<>();
         for (int i = 1; i <= meta.getColumnCount(); i++) {
@@ -783,10 +959,22 @@ final class Session {
                 typeName = null;
             }
             column.put("type", typeName);
-            column.put("kind", kind(meta.getColumnType(i)));
+            column.put("kind", sqlite ? sqliteKind(typeName) : kind(meta.getColumnType(i)));
             columns.add(column);
         }
         return columns;
+    }
+
+    /** SQLite: 적어 둔 자료형의 이름으로 갈래를 정한다(SQLite가 자료형을 읽는 규칙과 같은 낱말을 본다). */
+    private static String sqliteKind(String typeName) {
+        String name = typeName == null ? "" : typeName.toUpperCase(java.util.Locale.ROOT);
+        if (name.contains("CHAR") || name.contains("CLOB") || name.contains("TEXT")) return "s";
+        if (name.contains("BLOB")) return "b";
+        if (name.contains("DATE") || name.contains("TIME")) return "t";
+        for (String part : new String[] {"INT", "REAL", "FLOA", "DOUB", "NUM", "DEC"}) {
+            if (name.contains(part)) return "n";
+        }
+        return "s";
     }
 
     /** 화면이 칸을 맞추는 데 쓰는 갈래: n 숫자, t 날짜·시각, b 바이트, s 그 밖. */
@@ -816,7 +1004,7 @@ final class Session {
                 more = true; // set은 아직 보내지 않은 줄에 서 있다.
                 break;
             }
-            if (cancelled) throw new SQLException("실행을 취소했습니다.", "57014");
+            if (cancelled()) throw new SQLException("실행을 취소했습니다.", "57014");
             List<Object> row = new ArrayList<>(cols.length);
             for (int i = 0; i < cols.length; i++) {
                 Object value = cell(set, i + 1, cols[i], budget > 0 || cap > CELL_CHARS ? cap : CELL_CHARS_TIGHT);
@@ -845,6 +1033,12 @@ final class Session {
      */
     private Object cell(ResultSet set, int index, Col col, int cap) {
         try {
+            if (col.how() == SQLITE) {
+                // 바이트로 저장된 값만 byte[]로 온다. 나머지는 SQLite가 적는 글 그대로 읽는다(드라이버의 날짜·숫자 변환을 거치지 않는다).
+                if (set.getObject(index) instanceof byte[] bytes) return binary(bytes, bytes.length);
+                String text = set.getString(index);
+                return text == null ? null : clip(text, cap);
+            }
             if (col.how() != PLAIN) return temporal(set, index, col);
             switch (col.type()) {
                 case Types.BLOB: {
@@ -868,7 +1062,7 @@ final class Session {
                     Clob clob = set.getClob(index);
                     if (clob == null) return null;
                     long length = clob.length();
-                    String head = length == 0 ? "" : clob.getSubString(1, (int) Math.min(length, cap));
+                    String head = length == 0 ? "" : head(clob, length, cap);
                     free(clob);
                     return length > head.length() ? clipped(head, length) : head;
                 }
@@ -901,7 +1095,19 @@ final class Session {
     }
 
     private static Object clip(String text, int cap) {
-        return text.length() > cap ? clipped(text.substring(0, cap), text.length()) : text;
+        return text.length() > cap ? clipped(even(text.substring(0, cap)), text.length()) : text;
+    }
+
+    /** CLOB의 앞 cap글자. */
+    private static String head(Clob clob, long length, int cap) throws SQLException {
+        String head = clob.getSubString(1, (int) Math.min(length, cap));
+        return length > cap ? even(head) : head;
+    }
+
+    /** 잘라 낸 글의 끝에 남은 반쪽 글자를 뗀다(이모지처럼 두 자로 적는 글자의 가운데서 잘렸을 때). */
+    private static String even(String head) {
+        int last = head.length() - 1;
+        return last >= 0 && Character.isHighSurrogate(head.charAt(last)) ? head.substring(0, last) : head;
     }
 
     private static Object clipped(String head, long total) {
@@ -936,12 +1142,12 @@ final class Session {
      * stream: MySQL에서 서버가 줄을 흘려보내게 한다(그렇지 않으면 드라이버가 결과를 통째로 메모리에 올린다).
      * 실패하거나 취소하면 쓰던 파일을 지운다.
      */
-    Map<String, Object> export(Map<String, Object> request) throws SQLException, IOException {
+    Map<String, Object> export(Map<String, Object> request, long turn) throws SQLException, IOException {
         String sql = Json.need(request, "sql");
         File target = new File(Json.need(request, "path"));
         // 옆의 임시 파일에 다 쓴 뒤 제 이름으로 옮긴다: 조회가 실패하거나 취소해도 이미 있던 파일을 잃지 않는다.
         File file = new File(target.getPath() + ".part");
-        cancelled = false;
+        current = turn;
         long began = System.nanoTime();
         long count = 0;
         boolean done = false;
@@ -950,7 +1156,7 @@ final class Session {
             statement.setEscapeProcessing(false);
             statement.setFetchSize(Json.flag(request, "stream") ? Integer.MIN_VALUE : 1000);
             running = statement;
-            if (cancelled) throw new SQLException("내보내기를 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
+            if (cancelled()) throw new SQLException("내보내기를 취소했습니다.", "57014"); // 문장이 생기기 전에 온 [중지]
             try (ResultSet set = statement.executeQuery(sql);
                  Writer out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8), 1 << 16)) {
                 ResultSetMetaData meta = set.getMetaData();
@@ -962,7 +1168,7 @@ final class Session {
                 }
                 out.write("\r\n");
                 while (set.next()) {
-                    if (cancelled) {
+                    if (cancelled()) {
                         // 흘려 받는 결과는 닫을 때 남은 줄을 다 읽는다: 먼저 서버의 문장을 멈춘다.
                         try {
                             statement.cancel();
@@ -1002,6 +1208,7 @@ final class Session {
 
     /** 내보낼 칸의 글 전체. NULL은 빈 칸, 바이트는 0x로 시작하는 16진수. */
     private String whole(ResultSet set, int index, Col col) throws SQLException {
+        if (col.how() == SQLITE) return set.getObject(index) instanceof byte[] bytes ? "0x" + hex(bytes, bytes.length) : set.getString(index);
         if (col.how() != PLAIN) return temporal(set, index, col);
         switch (col.type()) {
             case Types.BLOB: case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY: {

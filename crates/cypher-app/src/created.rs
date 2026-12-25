@@ -198,7 +198,7 @@ pub fn final_files(paths: &[PathBuf]) -> Vec<bool> {
 fn git_ignored(paths: &[&Path]) -> Vec<bool> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     /// 한 번에 묻는 이름 수(입력과 출력이 한꺼번에 차서 서로 기다리는 일이 없게 작게 나눈다).
     const AT_ONCE: usize = 100;
@@ -219,7 +219,7 @@ fn git_ignored(paths: &[&Path]) -> Vec<bool> {
     }
     for (dir, list) in by_dir {
         for chunk in list.chunks(AT_ONCE) {
-            let spawned = Command::new("git")
+            let spawned = crate::extras::git_command()
                 .arg("-C")
                 .arg(dir)
                 .args(["check-ignore", "-z", "--stdin"])
@@ -299,9 +299,9 @@ fn in_source_tree(path: &Path, base: Option<&Path>) -> bool {
 /// 그 폴더가 속한 git 저장소의 뿌리(작업 폴더의 맨 위). 저장소가 아니거나 git을 실행할 수 없으면 None.
 fn git_top(dir: &Path) -> Option<PathBuf> {
     use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = Command::new("git")
+    let output = crate::extras::git_command()
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--show-toplevel"])

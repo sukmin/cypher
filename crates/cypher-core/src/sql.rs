@@ -9,16 +9,17 @@
 pub enum Dialect {
     Oracle,
     MySql,
+    Sqlite,
 }
 
 /// 문장의 종류.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// 조회(SELECT, WITH … SELECT, MySQL의 SHOW·DESCRIBE·EXPLAIN).
+    /// 조회(SELECT, WITH … SELECT, MySQL의 SHOW·DESCRIBE·EXPLAIN, SQLite의 EXPLAIN과 읽기만 하는 PRAGMA).
     Query,
     /// 줄을 바꾸는 문장(INSERT, UPDATE, DELETE, MERGE, REPLACE).
     Dml,
-    /// 객체를 만들거나 바꾸는 문장(CREATE, ALTER, DROP, TRUNCATE, GRANT …). 하던 일을 커밋한다.
+    /// 객체를 만들거나 바꾸는 문장(CREATE, ALTER, DROP, TRUNCATE, GRANT …). 하던 일을 커밋한다(SQLite는 커밋하지 않는다).
     Ddl,
     Commit,
     Rollback,
@@ -26,7 +27,7 @@ pub enum Kind {
     Block,
     /// 프로시저 부르기(CALL, Oracle의 EXEC).
     Call,
-    /// 접속의 설정을 바꾸는 문장(ALTER SESSION, SET, USE).
+    /// 접속의 설정을 바꾸는 문장(ALTER SESSION, SET, USE, SQLite의 PRAGMA·ATTACH·DETACH).
     Session,
     Other,
 }
@@ -57,7 +58,7 @@ enum Tok {
     Comment,
     /// 문자열(`'…'`, MySQL의 `"…"`, Oracle의 `q'[…]'`).
     Text,
-    /// 따옴표로 감싼 이름(Oracle의 `"…"`, MySQL의 `` `…` ``).
+    /// 따옴표로 감싼 이름(Oracle의 `"…"`, MySQL의 `` `…` ``, SQLite는 둘 다와 `[…]`).
     Name,
     /// 낱말: 예약어, 이름, 바인드 변수(`:id`), MySQL 변수(`@x`).
     Word,
@@ -73,7 +74,7 @@ struct Token {
 }
 
 /// 두 글자 이상인 연산자(긴 것부터 견준다).
-const OPERATORS: [&str; 15] = ["<=>", "->>", ":=", "<=", ">=", "<>", "!=", "^=", "||", "&&", "=>", "->", "<<", ">>", ".."];
+const OPERATORS: [&str; 16] = ["<=>", "->>", "==", ":=", "<=", ">=", "<>", "!=", "^=", "||", "&&", "=>", "->", "<<", ">>", ".."];
 
 fn is_word_byte(b: u8, dialect: Dialect) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80 || (b == b'#' && dialect == Dialect::Oracle)
@@ -146,6 +147,7 @@ fn number_end(bytes: &[u8], from: usize) -> usize {
 fn lex(source: &str, dialect: Dialect) -> Vec<Token> {
     let bytes = source.as_bytes();
     let mysql = dialect == Dialect::MySql;
+    let sqlite = dialect == Dialect::Sqlite;
     let mut tokens: Vec<Token> = Vec::new();
     // MySQL의 실행 주석(`/*! … */`, `/*!80000 … */`) 안이다: 서버가 속을 실행하므로 속은 코드로 자른다.
     let mut exec = false;
@@ -185,8 +187,12 @@ fn lex(source: &str, dialect: Dialect) -> Vec<Token> {
         } else if c == b'\'' || (mysql && c == b'"') {
             i = quoted_end(bytes, i, c, mysql);
             kind = Tok::Text;
-        } else if c == b'"' || (mysql && c == b'`') {
+        } else if c == b'"' || ((mysql || sqlite) && c == b'`') {
             i = quoted_end(bytes, i, c, false);
+            kind = Tok::Name;
+        } else if sqlite && c == b'[' {
+            // `[이름]`: 첫 `]`에서 끝난다(이름에 `]`를 넣을 수 없다).
+            i = bytes[i..].iter().position(|&b| b == b']').map_or(bytes.len(), |at| i + at + 1);
             kind = Tok::Name;
         } else if c.is_ascii_digit() {
             i = number_end(bytes, i);
@@ -205,10 +211,10 @@ fn lex(source: &str, dialect: Dialect) -> Vec<Token> {
             kind = if bytes.get(i) == Some(&b'\'') {
                 // 문자열 앞에 붙는 글자: Oracle의 q'[…]', 국가 문자 N'…', MySQL의 X'…'·B'…'.
                 let word = &source[start..i];
-                if !mysql && (word.eq_ignore_ascii_case("q") || word.eq_ignore_ascii_case("nq")) {
+                if dialect == Dialect::Oracle && (word.eq_ignore_ascii_case("q") || word.eq_ignore_ascii_case("nq")) {
                     i = q_quoted_end(source, i);
                     Tok::Text
-                } else if word.len() == 1 && matches!(c | 0x20, b'n' | b'x' | b'b') {
+                } else if word.len() == 1 && (c | 0x20 == b'x' || (!sqlite && matches!(c | 0x20, b'n' | b'b'))) {
                     i = quoted_end(bytes, i, b'\'', mysql);
                     Tok::Text
                 } else {
@@ -279,6 +285,8 @@ enum Shape {
     Line,
     /// MySQL의 CREATE PROCEDURE·FUNCTION·TRIGGER·EVENT: 본문의 BEGIN … END 안에 있는 `;`에서는 끝나지 않는다.
     Routine,
+    /// SQLite의 CREATE TRIGGER: `; END ;`에서 끝난다(sqlite3 명령줄이 쓰는 규칙과 같다).
+    Trigger,
 }
 
 /// MySQL의 실행 주석을 여는 표시인지(`/*!`, `/*!80000`). 닫는 표시는 `*/`다.
@@ -321,6 +329,58 @@ fn is_routine(source: &str, tokens: &[Token], first: usize) -> bool {
         return matches!(word.as_str(), "PROCEDURE" | "FUNCTION" | "TRIGGER" | "EVENT");
     }
     false
+}
+
+/// SQLite: 본문에 `;`이 드는 문장(CREATE TRIGGER, 앞에 EXPLAIN이 붙은 것도)인지. 드라이버는 첫 문장만 돌리고 나머지를
+/// 말없이 버리므로, 트리거가 중간에서 잘리거나 두 문장이 하나로 붙으면 안 된다.
+fn is_trigger(source: &str, tokens: &[Token], first: usize) -> bool {
+    let mut words = tokens[first..].iter().filter(|t| !matches!(t.kind, Tok::Space | Tok::Comment)).take(6).map(|t| source[t.start..t.end].to_ascii_uppercase());
+    let mut word = words.next();
+    if word.as_deref() == Some("EXPLAIN") {
+        word = words.next();
+        if word.as_deref() == Some("QUERY") {
+            words.next();
+            word = words.next();
+        }
+    }
+    if word.as_deref() != Some("CREATE") {
+        return false;
+    }
+    match words.next().as_deref() {
+        Some("TEMP" | "TEMPORARY") => words.next().as_deref() == Some("TRIGGER"),
+        word => word == Some("TRIGGER"),
+    }
+}
+
+/// MySQL 프로시저 본문의 IF·LOOP·WHILE·REPEAT 문장을 여는 낱말인지. 같은 낱말의 함수(`IF(a, b, c)`, `REPEAT('x', 3)`)와
+/// `DROP TABLE IF EXISTS t`의 IF는 아니다.
+fn opens_compound(source: &str, tokens: &[Token], at: usize, word: &str) -> bool {
+    let solid: Vec<&Token> = tokens[at + 1..].iter().filter(|t| !matches!(t.kind, Tok::Space | Tok::Comment)).take(3).collect();
+    let after = |n: usize| solid.get(n).map_or("", |t| &source[t.start..t.end]);
+    match word {
+        "LOOP" | "WHILE" => true,
+        "REPEAT" => after(0) != "(",
+        "IF" if after(0) == "(" => {
+            // 함수에는 인자가 셋이다: 괄호 바로 안의 쉼표를 센다.
+            let (mut depth, mut commas) = (0usize, 0usize);
+            for t in &tokens[at + 1..] {
+                match &source[t.start..t.end] {
+                    "(" => depth += 1,
+                    ")" if depth <= 1 => break,
+                    ")" => depth -= 1,
+                    "," if depth == 1 => commas += 1,
+                    ";" => break,
+                    _ => {}
+                }
+            }
+            commas < 2
+        }
+        "IF" => {
+            let named = usize::from(after(0).eq_ignore_ascii_case("NOT"));
+            !(after(named).eq_ignore_ascii_case("EXISTS") && after(named + 1) != "(")
+        }
+        _ => false,
+    }
 }
 
 fn shape_of(source: &str, tokens: &[Token], first: usize) -> Shape {
@@ -374,9 +434,11 @@ fn is_client_command(source: &str, tokens: &[Token], first: usize) -> bool {
 ///   그 `;`도 글에 든다. 패키지·타입은 줄에 혼자 있는 `/`까지다. `/`만 있는 줄은 어느 문장이든 끝낸다.
 ///   `SET SERVEROUTPUT ON` 같은 SQL*Plus 명령 줄은 건너뛴다.
 /// - MySQL: `DELIMITER //` 줄로 끝 표시를 바꿀 수 있다(프로시저를 만들 때).
+/// - SQLite: CREATE TRIGGER는 본문을 닫는 `; END;`까지가 한 문장이다.
 pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
     let mut tokens = lex(source, dialect);
     let oracle = dialect == Dialect::Oracle;
+    let mysql = dialect == Dialect::MySql;
     let text = |t: &Token| &source[t.start..t.end];
     let mut statements = Vec::new();
     let mut delimiter: Option<String> = None;
@@ -404,7 +466,7 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
             i += 1;
             continue;
         }
-        if !oracle && token.kind == Tok::Word && text(&token).eq_ignore_ascii_case("DELIMITER") && starts_line(source, token.start) {
+        if mysql && token.kind == Tok::Word && text(&token).eq_ignore_ascii_case("DELIMITER") && starts_line(source, token.start) {
             let end = line_end(source.as_bytes(), token.end);
             if let Some(given) = source[token.end..end].split_whitespace().next() {
                 delimiter = (given != ";").then(|| given.to_string());
@@ -428,8 +490,10 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
         let first = i;
         let shape = if oracle {
             shape_of(source, &tokens, first)
-        } else if is_routine(source, &tokens, first) {
+        } else if mysql && is_routine(source, &tokens, first) {
             Shape::Routine
+        } else if dialect == Dialect::Sqlite && is_trigger(source, &tokens, first) {
+            Shape::Trigger
         } else {
             Shape::Plain
         };
@@ -444,6 +508,8 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
         let mut depth = 0usize;
         // 선언부의 PROCEDURE·FUNCTION 머리를 지났고 아직 IS·AS를 만나지 않았다.
         let mut head = false;
+        // MySQL: BEGIN 없이 적은 본문(`… FOR EACH ROW IF … END IF`)에서 아직 닫히지 않은 IF·LOOP·WHILE·REPEAT의 수.
+        let mut compounds = 0usize;
         let mut j = first;
         while j < tokens.len() {
             let t = tokens[j];
@@ -494,9 +560,16 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
                         next = j + 1;
                         break;
                     }
-                    Shape::Routine if stack.is_empty() => {
+                    Shape::Routine if stack.is_empty() && compounds == 0 => {
                         next = j + 1;
                         break;
+                    }
+                    Shape::Trigger => {
+                        let mut back = tokens[first..j].iter().rev().filter(|t| !matches!(t.kind, Tok::Space | Tok::Comment)).map(&text);
+                        if back.next().is_some_and(|word| word.eq_ignore_ascii_case("END")) && back.next() == Some(";") {
+                            next = j + 1;
+                            break;
+                        }
                     }
                     // 본문 없는 선언(미리 선언한 것, 자바·C를 부르는 선언)은 끝나기를 기다릴 본문이 없다.
                     Shape::Block { .. } if stack.is_empty() && head && needed != usize::MAX => {
@@ -556,14 +629,16 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
             }
             if shape == Shape::Routine && t.kind == Tok::Word {
                 let solid = |t: &&Token| !matches!(t.kind, Tok::Space | Tok::Comment);
-                let before = tokens[..j].iter().rev().find(solid).map_or("", &text);
+                // 라벨에 붙여 쓴 낱말(`main:BEGIN`)은 바인드 변수처럼 잘려 온다. 프로시저 본문에는 바인드 변수가 없다.
+                let before = tokens[..j].iter().rev().find(solid).map_or("", text).trim_start_matches(':');
                 let after = tokens[j + 1..].iter().position(|t| solid(&t)).map(|at| j + 1 + at);
                 // 점으로 이은 이름(`ev.end`, `t.case`)은 낱말이 아니다.
                 let dotted = before == "." || after.is_some_and(|k| text(&tokens[k]) == ".");
-                match part.to_ascii_uppercase().as_str() {
+                match part.trim_start_matches(':').to_ascii_uppercase().as_str() {
                     _ if dotted => {}
                     "BEGIN" => stack.push(b'B'),
                     "CASE" => stack.push(b'C'),
+                    word @ ("IF" | "LOOP" | "WHILE" | "REPEAT") if stack.is_empty() && opens_compound(source, &tokens, j, word) => compounds += 1,
                     "END" => {
                         let follower = after.filter(|k| tokens[*k].kind == Tok::Word).map(|k| (k, text(&tokens[k]).to_ascii_uppercase()));
                         let in_case = stack.last() == Some(&b'C');
@@ -571,6 +646,11 @@ pub fn split(source: &str, dialect: Dialect) -> Vec<Statement> {
                         // (`SELECT end FROM t`). CASE 안에서는 어느 자리에서든 CASE를 닫는다.
                         let leads = before == ";" || before.eq_ignore_ascii_case("BEGIN");
                         match follower {
+                            // BEGIN 밖에서 연 것을 닫는다(`UNTIL … END REPEAT`의 END는 문장의 처음이 아니다).
+                            Some((k, word)) if stack.is_empty() && compounds > 0 && matches!(word.as_str(), "IF" | "LOOP" | "WHILE" | "REPEAT") => {
+                                j = k;
+                                compounds -= 1;
+                            }
                             // END IF · END LOOP · END WHILE · END REPEAT는 세지 않은 것을 닫는다.
                             Some((k, word)) if leads && matches!(word.as_str(), "IF" | "LOOP" | "WHILE" | "REPEAT") => j = k,
                             Some((k, word)) if leads && in_case && word == "CASE" => {
@@ -613,6 +693,9 @@ fn classify(text: &str, dialect: Dialect) -> Kind {
         return Kind::Block;
     }
     let words = outline(text, dialect);
+    if dialect == Dialect::Sqlite {
+        return classify_sqlite(text, &words);
+    }
     let word = |at: usize| words.get(at).map_or("", |(word, _)| word.as_str());
     match word(0) {
         "SELECT" | "VALUES" => Kind::Query,
@@ -644,6 +727,55 @@ fn classify(text: &str, dialect: Dialect) -> Kind {
         "EXEC" | "EXECUTE" if oracle => Kind::Call,
         "SET" => Kind::Session,
         "USE" if !oracle => Kind::Session,
+        _ => Kind::Other,
+    }
+}
+
+/// 값을 바꾸지 않고 읽기만 하는 PRAGMA(괄호 안의 것은 대상의 이름이다).
+const SQLITE_READING_PRAGMAS: &[&str] = &[
+    "COLLATION_LIST", "COMPILE_OPTIONS", "DATABASE_LIST", "DATA_VERSION", "FOREIGN_KEY_CHECK", "FOREIGN_KEY_LIST", "FREELIST_COUNT", "FUNCTION_LIST", "INDEX_INFO", "INDEX_LIST", "INDEX_XINFO",
+    "INTEGRITY_CHECK", "MODULE_LIST", "PAGE_COUNT", "PRAGMA_LIST", "QUICK_CHECK", "TABLE_INFO", "TABLE_LIST", "TABLE_XINFO",
+];
+
+/// 값을 주지 않아도 일을 하는 PRAGMA.
+const SQLITE_ACTING_PRAGMAS: &[&str] = &["INCREMENTAL_VACUUM", "OPTIMIZE", "SHRINK_MEMORY", "WAL_CHECKPOINT"];
+
+/// 값이 DB 파일에 적히고 트랜잭션을 따르는 PRAGMA(커밋하기 전이면 롤백된다).
+const SQLITE_STORED_PRAGMAS: &[&str] = &["APPLICATION_ID", "USER_VERSION"];
+
+/// PRAGMA의 이름(대문자)과, 뒤에 값이나 대상을 적었는지. `PRAGMA main.table_info(t)`에서 점 앞은 스키마다.
+fn sqlite_pragma(text: &str) -> (String, bool) {
+    let solid: Vec<Token> = lex(text, Dialect::Sqlite).into_iter().filter(|t| !matches!(t.kind, Tok::Space | Tok::Comment)).collect();
+    let part = |at: usize| solid.get(at).map_or("", |t| &text[t.start..t.end]);
+    let at = if part(2) == "." { 3 } else { 1 };
+    (part(at).to_ascii_uppercase(), !part(at + 1).is_empty())
+}
+
+fn classify_sqlite(text: &str, words: &[(String, usize)]) -> Kind {
+    let word = |at: usize| words.get(at).map_or("", |(word, _)| word.as_str());
+    match word(0) {
+        // SQLite의 EXPLAIN은 문장을 돌리지 않고 계획만 보인다.
+        "SELECT" | "VALUES" | "EXPLAIN" => Kind::Query,
+        "WITH" => match main_verb(words) {
+            Some("SELECT") | None => Kind::Query,
+            Some(_) => Kind::Dml,
+        },
+        "INSERT" | "UPDATE" | "DELETE" | "REPLACE" => Kind::Dml,
+        "CREATE" | "ALTER" | "DROP" | "REINDEX" | "ANALYZE" => Kind::Ddl,
+        "PRAGMA" => {
+            // 값을 주지 않으면(`PRAGMA user_version`) 지금 값을 읽는다.
+            let (name, given) = sqlite_pragma(text);
+            let reads = SQLITE_READING_PRAGMAS.contains(&name.as_str()) || (!given && !SQLITE_ACTING_PRAGMAS.contains(&name.as_str()));
+            if reads {
+                Kind::Query
+            } else {
+                Kind::Session
+            }
+        }
+        "ATTACH" | "DETACH" => Kind::Session,
+        "COMMIT" | "END" => Kind::Commit,
+        "ROLLBACK" if words.iter().any(|(word, _)| word == "TO") => Kind::Other,
+        "ROLLBACK" => Kind::Rollback,
         _ => Kind::Other,
     }
 }
@@ -702,7 +834,7 @@ impl Statement {
 
     /// 줄을 잠그는 조회인지(SELECT … FOR UPDATE). 커밋이나 롤백을 할 때까지 잠금이 남는다.
     pub fn locks(&self, dialect: Dialect) -> bool {
-        if self.kind != Kind::Query {
+        if self.kind != Kind::Query || dialect == Dialect::Sqlite {
             return false;
         }
         // 괄호 안도 본다: MySQL은 부속 조회에도 FOR UPDATE를 쓸 수 있다.
@@ -718,6 +850,10 @@ impl Statement {
         let second = words.get(1).map_or("", |(word, _)| word.as_str());
         let has = |name: &str| words.iter().any(|(word, _)| word == name);
         let lower = self.text.to_ascii_lowercase();
+        if dialect == Dialect::Sqlite {
+            // 파일을 읽기 전용으로 열어 두므로(ATTACH로 붙이는 파일도) 쓰는 것은 SQLite가 막는다. 여기서는 종류만 본다.
+            return matches!(self.kind, Kind::Query | Kind::Session | Kind::Commit | Kind::Rollback) || matches!(first, "BEGIN" | "SAVEPOINT" | "RELEASE" | "ROLLBACK");
+        }
         // 읽기 전용 접속은 서버에도 "읽기 전용 트랜잭션"을 걸어 둔다. 그것을 푸는 문장은 막는다
         // (SET TRANSACTION READ WRITE, START TRANSACTION READ WRITE, SET transaction_read_only = 0).
         let unlocks = (has("READ") && has("WRITE")) || lower.contains("read_only");
@@ -729,6 +865,7 @@ impl Statement {
             Kind::Session => match dialect {
                 Dialect::Oracle => true,
                 // 서버 전체의 설정과 비밀번호, 계정에 남는 설정(SET DEFAULT ROLE)은 바꾸지 못하게 한다.
+                Dialect::Sqlite => true,
                 Dialect::MySql => first == "USE" || !(has("GLOBAL") || has("PERSIST") || has("PERSIST_ONLY") || has("PASSWORD") || (has("DEFAULT") && has("ROLE")) || lower.contains("@@global") || lower.contains("@@persist")),
             },
             Kind::Other => matches!(first, "SAVEPOINT" | "RELEASE" | "ROLLBACK") || (dialect == Dialect::MySql && !unlocks && (first == "BEGIN" || (first == "START" && second == "TRANSACTION"))),
@@ -739,7 +876,9 @@ impl Statement {
     /// 성공하면 하던 트랜잭션이 끝나는 문장인지(커밋·롤백, 그리고 스스로 커밋하는 DDL 등).
     pub fn ends_transaction(&self, dialect: Dialect) -> bool {
         match self.kind {
-            Kind::Commit | Kind::Rollback | Kind::Ddl => true,
+            // SQLite는 DDL도 트랜잭션 안에서 돈다(롤백하면 되돌아간다).
+            Kind::Ddl => dialect != Dialect::Sqlite,
+            Kind::Commit | Kind::Rollback => true,
             Kind::Other if dialect == Dialect::MySql => {
                 let words = self.words(dialect);
                 let word = |at: usize| words.get(at).map_or("", |(word, _)| word.as_str());
@@ -780,6 +919,9 @@ impl Statement {
     /// MySQL에서 사용자 함수를 부르는 조회·SET(`SELECT add_order(1)`, `SET @x = f()`)은 함수 안에서 데이터를 바꿀 수 있다:
     /// 변경이 없는 줄 알고 넘어가면 다음에 접속을 돌려줄 때 롤백되어 사라진다.
     pub fn opens_transaction(&self, dialect: Dialect) -> bool {
+        if dialect == Dialect::Sqlite {
+            return self.needs_begin();
+        }
         match self.kind {
             Kind::Dml | Kind::Block | Kind::Call => true,
             Kind::Query => self.locks(dialect) || (dialect == Dialect::MySql && self.calls_unknown_function(dialect)),
@@ -790,10 +932,41 @@ impl Statement {
                 match dialect {
                     Dialect::Oracle => matches!(first, "LOCK" | "EXPLAIN"),
                     Dialect::MySql => matches!(first, "EXECUTE" | "DO" | "HANDLER" | "XA"),
+                    Dialect::Sqlite => false,
                 }
             }
             _ => false,
         }
+    }
+
+    /// SQLite: 트랜잭션 안에서 돌려야 하는 문장인지(자동 커밋을 끈 것처럼 앱이 먼저 BEGIN을 보낸다). 조회는 트랜잭션 없이
+    /// 돌려 파일의 잠금을 바로 놓고, VACUUM·DETACH와 접속에만 적용되는 PRAGMA는 트랜잭션 안에서 돌지 않거나 아무 일도 하지
+    /// 않으므로 뺀다. 파일에 적히는 PRAGMA(`user_version = 5`)는 다른 변경과 같이 커밋을 기다린다.
+    pub fn needs_begin(&self) -> bool {
+        match self.kind {
+            Kind::Dml | Kind::Ddl => true,
+            Kind::Other => self.first_word(Dialect::Sqlite) == "SAVEPOINT",
+            Kind::Session if self.first_word(Dialect::Sqlite) == "PRAGMA" => SQLITE_STORED_PRAGMAS.contains(&sqlite_pragma(&self.text).0.as_str()),
+            _ => false,
+        }
+    }
+
+    /// 값을 주지 않은 자리(`?`, `:id`, `@id`, `$id`)가 있으면 그 글. SQLite는 비어 있는 자리를 오류 없이 NULL로 본다:
+    /// `WHERE id = :id`가 말없이 0줄이 되므로 앱이 돌리기 전에 막는다. 다른 DB는 서버나 드라이버가 알려 준다.
+    pub fn unbound(&self, dialect: Dialect) -> Option<String> {
+        if dialect != Dialect::Sqlite {
+            return None;
+        }
+        let tokens = lex(&self.text, dialect);
+        let text = |t: &Token| &self.text[t.start..t.end];
+        let at = tokens.iter().position(|t| match t.kind {
+            Tok::Word => text(t).starts_with([':', '@', '$']),
+            Tok::Punct => text(t) == "?",
+            _ => false,
+        })?;
+        // `?1`은 물음표와 숫자로 잘려 있다.
+        let number = tokens.get(at + 1).filter(|t| t.kind == Tok::Number && text(&tokens[at]) == "?").map_or("", text);
+        Some(format!("{}{number}", text(&tokens[at])))
     }
 }
 
@@ -818,6 +991,37 @@ pub fn byte_to_utf16(source: &str, byte: usize) -> usize {
         byte -= 1;
     }
     source[..byte].encode_utf16().count()
+}
+
+/// 앞에서부터 차례로 나오는 바이트 자리들을 화면의 글자 자리(UTF-16)와 줄 번호로 바꾼다. 문장이 많은 글에서 자리마다
+/// `byte_to_utf16`로 글의 처음부터 다시 세면 걸리는 시간이 문장 수의 제곱으로 는다: 앞 자리에서 이어서 센다.
+pub struct Places<'a> {
+    source: &'a str,
+    byte: usize,
+    units: usize,
+    line: usize,
+}
+
+impl<'a> Places<'a> {
+    pub fn new(source: &'a str) -> Places<'a> {
+        Places { source, byte: 0, units: 0, line: 1 }
+    }
+
+    /// 그 자리의 글자 자리와 줄 번호(1부터). 앞 자리보다 앞이면 처음부터 다시 센다.
+    pub fn at(&mut self, byte: usize) -> (usize, usize) {
+        let mut byte = byte.min(self.source.len());
+        while !self.source.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        if byte < self.byte {
+            *self = Places::new(self.source);
+        }
+        let passed = &self.source[self.byte..byte];
+        self.units += passed.encode_utf16().count();
+        self.line += passed.bytes().filter(|b| *b == b'\n').count();
+        self.byte = byte;
+        (self.units, self.line)
+    }
 }
 
 // ───────────────────────── 예약어와 이름 ─────────────────────────
@@ -866,20 +1070,47 @@ const MYSQL_NOT_RESERVED: &[&str] = &["ANY", "BEGIN", "CASCADE", "COMMIT", "CURR
 /// MySQL 8.0에서야 예약어가 된 낱말. 옛 서버에서는 테이블 이름이나 별칭일 수 있어, 포맷은 예약어로 쓴 자리에서만 대문자로 바꾼다.
 const MYSQL_SOFT: &[&str] = &["EXCEPT", "FUNCTION", "GROUPS", "INTERSECT", "LATERAL", "OF", "OVER", "RECURSIVE", "ROW", "ROWS", "WINDOW"];
 
+/// SQLite에서 따옴표 없이는 이름으로 쓸 수 없는 낱말과, 이름으로 쓰는 일이 없다시피 한 낱말: 포맷이 늘 대문자로 쓴다.
+const SQLITE_RESERVED: &[&str] = &[
+    "ADD", "ALL", "ALTER", "AND", "AS", "AUTOINCREMENT", "BETWEEN", "CASE", "CHECK", "COLLATE", "COMMIT", "CONSTRAINT", "CREATE", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "DEFAULT",
+    "DEFERRABLE", "DELETE", "DISTINCT", "DROP", "ELSE", "ESCAPE", "EXCEPT", "EXISTS", "FALSE", "FOREIGN", "FROM", "GLOB", "GROUP", "HAVING", "IN", "INDEX", "INSERT", "INTERSECT", "INTO", "IS", "ISNULL",
+    "JOIN", "LIKE", "LIMIT", "NOT", "NOTHING", "NOTNULL", "NULL", "ON", "OR", "ORDER", "PRIMARY", "REFERENCES", "RETURNING", "SELECT", "SET", "TABLE", "THEN", "TRANSACTION", "TRUE", "UNION", "UNIQUE",
+    "UPDATE", "USING", "VALUES", "WHEN", "WHERE", "WITH",
+];
+
+/// SQLite에서 이름으로도 쓸 수 있는 낱말(`desc`, `key`, `end`라는 열이 흔하다): 강조해 보이되, 포맷은 예약어로 쓴 자리에서만
+/// 대문자로 바꾼다(`sqlite_word`).
+const SQLITE_SOFT: &[&str] = &[
+    "ABORT", "ACTION", "AFTER", "ALWAYS", "ANALYZE", "ASC", "ATTACH", "BEFORE", "BEGIN", "BY", "CASCADE", "CAST", "COLUMN", "CONFLICT", "CROSS", "CURRENT", "DATABASE", "DEFERRED", "DESC", "DETACH", "DO",
+    "EACH", "END", "EXCLUSIVE", "EXPLAIN", "FAIL", "FILTER", "FIRST", "FOLLOWING", "FOR", "FULL", "GENERATED", "GROUPS", "IF", "IGNORE", "IMMEDIATE", "INDEXED", "INITIALLY", "INNER", "INSTEAD", "KEY",
+    "LAST", "LEFT", "MATCH", "MATERIALIZED", "NATURAL", "NO", "NULLS", "OF", "OFFSET", "OUTER", "OVER", "PARTITION", "PLAN", "PRAGMA", "PRECEDING", "QUERY", "RAISE", "RANGE", "RECURSIVE", "REGEXP",
+    "REINDEX", "RELEASE", "RENAME", "REPLACE", "RESTRICT", "RIGHT", "ROLLBACK", "ROW", "ROWID", "ROWS", "SAVEPOINT", "STORED", "STRICT", "TEMP", "TEMPORARY", "TO", "TRIGGER", "UNBOUNDED", "VACUUM", "VIEW",
+    "VIRTUAL", "WINDOW", "WITHOUT",
+];
+
+/// SQLite에서 테이블을 만들거나 바꾸는 문장의 자료형.
+const SQLITE_TYPES: &[&str] = &[
+    "BIGINT", "BLOB", "BOOLEAN", "CHAR", "CLOB", "DATE", "DATETIME", "DECIMAL", "DOUBLE", "FLOAT", "INT", "INTEGER", "JSON", "NCHAR", "NUMERIC", "NVARCHAR", "REAL", "SMALLINT", "TEXT", "TIME",
+    "TIMESTAMP", "TINYINT", "VARCHAR",
+];
+
 /// 편집기가 강조해 보일 낱말(대문자).
 pub fn keywords(dialect: Dialect) -> Vec<&'static str> {
     let extra: &[&[&str]] = match dialect {
         Dialect::Oracle => &[ORACLE_ONLY],
         Dialect::MySql => &[MYSQL_RESERVED, MYSQL_EXTRA],
+        Dialect::Sqlite => &[SQLITE_RESERVED, SQLITE_SOFT, SQLITE_TYPES],
     };
-    let mut all: Vec<&'static str> = COMMON.iter().chain(extra.iter().flat_map(|list| list.iter())).copied().collect();
+    // SQLite에는 프로시저도 권한도 없어 공통 낱말 가운데 쓰지 않는 것이 많다.
+    let common = if dialect == Dialect::Sqlite { &[][..] } else { COMMON };
+    let mut all: Vec<&'static str> = common.iter().chain(extra.iter().flat_map(|list| list.iter())).copied().collect();
     all.sort_unstable();
     all.dedup();
     all
 }
 
 /// 포맷이 대문자로 바꿔도 되는 낱말인지. Oracle은 따옴표 없는 이름의 대소문자를 가리지 않으므로 강조하는 낱말 모두이고,
-/// MySQL은 예약어만이다.
+/// MySQL과 SQLite는 예약어만이다.
 fn upper_ok(word: &str, dialect: Dialect) -> bool {
     // DUAL은 테이블 이름이라 쓴 대로 둔다.
     if word == "DUAL" {
@@ -888,6 +1119,7 @@ fn upper_ok(word: &str, dialect: Dialect) -> bool {
     match dialect {
         Dialect::Oracle => COMMON.contains(&word) || ORACLE_ONLY.contains(&word),
         Dialect::MySql => (COMMON.contains(&word) && !MYSQL_NOT_RESERVED.contains(&word)) || MYSQL_RESERVED.contains(&word),
+        Dialect::Sqlite => SQLITE_RESERVED.contains(&word),
     }
 }
 
@@ -926,12 +1158,23 @@ const MYSQL_FUNCTIONS: &[&str] = &[
     "UNCOMPRESS", "UNHEX", "UNIX_TIMESTAMP", "USER", "UUID", "UUID_SHORT", "UUID_TO_BIN", "VERSION", "WEEK", "WEEKDAY", "WEEKOFYEAR", "YEAR", "YEARWEEK",
 ];
 
+/// SQLite의 함수(다른 DB와 겹치는 것도 여기에 모두 적는다: `FUNCTIONS`에는 SQLite에 없는 것이 많다).
+const SQLITE_FUNCTIONS: &[&str] = &[
+    "ABS", "ACOS", "ACOSH", "ASIN", "ASINH", "ATAN", "ATAN2", "ATANH", "AVG", "BM25", "CAST", "CEIL", "CEILING", "CHANGES", "CHAR", "COALESCE", "CONCAT", "CONCAT_WS", "COS", "COSH", "COUNT",
+    "CUME_DIST", "DATE", "DATETIME", "DEGREES", "DENSE_RANK", "EXP", "FIRST_VALUE", "FLOOR", "FORMAT", "GLOB", "GROUP_CONCAT", "HEX", "HIGHLIGHT", "IFNULL", "IIF", "INSTR", "JSON", "JSONB", "JSON_ARRAY",
+    "JSON_ARRAY_LENGTH", "JSON_EACH", "JSON_ERROR_POSITION", "JSON_EXTRACT", "JSON_GROUP_ARRAY", "JSON_GROUP_OBJECT", "JSON_INSERT", "JSON_OBJECT", "JSON_PATCH", "JSON_PRETTY", "JSON_QUOTE",
+    "JSON_REMOVE", "JSON_REPLACE", "JSON_SET", "JSON_TREE", "JSON_TYPE", "JSON_VALID", "JULIANDAY", "LAG", "LAST_INSERT_ROWID", "LAST_VALUE", "LEAD", "LENGTH", "LIKE", "LIKELIHOOD", "LIKELY", "LN",
+    "LOG", "LOG10", "LOG2", "LOWER", "LTRIM", "MAX", "MIN", "MOD", "NTH_VALUE", "NTILE", "NULLIF", "OCTET_LENGTH", "PERCENT_RANK", "PI", "POW", "POWER", "PRINTF", "QUOTE", "RADIANS", "RAISE", "RANDOM",
+    "RANDOMBLOB", "RANK", "REPLACE", "ROUND", "ROW_NUMBER", "RTRIM", "SIGN", "SIN", "SINH", "SNIPPET", "SOUNDEX", "SQLITE_VERSION", "SQRT", "STRFTIME", "STRING_AGG", "SUBSTR", "SUBSTRING", "SUM", "TAN",
+    "TANH", "TIME", "TIMEDIFF", "TOTAL", "TOTAL_CHANGES", "TRIM", "TRUNC", "TYPEOF", "UNHEX", "UNICODE", "UNISTR", "UNIXEPOCH", "UNLIKELY", "UPPER", "ZEROBLOB",
+];
+
 fn is_function(word: &str, dialect: Dialect) -> bool {
-    FUNCTIONS.contains(&word)
-        || match dialect {
-            Dialect::Oracle => ORACLE_FUNCTIONS.contains(&word),
-            Dialect::MySql => MYSQL_FUNCTIONS.contains(&word),
-        }
+    match dialect {
+        Dialect::Oracle => FUNCTIONS.contains(&word) || ORACLE_FUNCTIONS.contains(&word),
+        Dialect::MySql => FUNCTIONS.contains(&word) || MYSQL_FUNCTIONS.contains(&word),
+        Dialect::Sqlite => SQLITE_FUNCTIONS.contains(&word),
+    }
 }
 
 /// 시간 단위(`INTERVAL 1 DAY`, `EXTRACT(YEAR FROM …)`). 열 이름일 수도 있어 단위로 쓴 자리에서만 대문자로 바꾼다.
@@ -985,11 +1228,12 @@ const SHOW_WORDS: &[&str] = &[
 /// MySQL에서 낱말의 대소문자만 바꿔 쓰는 문장의 첫 낱말(이 밖의 문장은 예약어가 아닌 낱말이 많아 섞여 보이므로 그대로 둔다).
 const MYSQL_RECASE: &[&str] = &["ALTER", "ANALYZE", "CALL", "CREATE", "DESC", "DESCRIBE", "DROP", "EXPLAIN", "OPTIMIZE", "RENAME", "SET", "SHOW", "TRUNCATE", "USE"];
 
-/// 이름을 따옴표로 감싼다(Oracle은 `"…"`, MySQL은 `` `…` ``).
+/// 이름을 따옴표로 감싼다(Oracle과 SQLite는 `"…"`, MySQL은 `` `…` ``).
 pub fn quote_name(name: &str, dialect: Dialect) -> String {
     match dialect {
         Dialect::Oracle => format!("\"{}\"", name.replace('"', "")),
         Dialect::MySql => format!("`{}`", name.replace('`', "``")),
+        Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
     }
 }
 
@@ -1088,7 +1332,8 @@ fn format_statement(statement: &Statement, dialect: Dialect) -> String {
         return pretty(&statement.text, dialect).unwrap_or_else(|| statement.text.clone());
     }
     // MySQL의 프로시저·함수·트리거·이벤트는 본문의 낱말(BEGIN, END, HANDLER …)이 예약어가 아니어서 섞여 보인다: 그대로 둔다.
-    if dialect == Dialect::MySql && matches!(made, Some("PROCEDURE" | "FUNCTION" | "TRIGGER" | "EVENT")) {
+    // SQLite의 트리거도 같다.
+    if dialect != Dialect::Oracle && matches!(made, Some("PROCEDURE" | "FUNCTION" | "TRIGGER" | "EVENT")) {
         return statement.text.clone();
     }
     recase(&statement.text, dialect)
@@ -1317,7 +1562,69 @@ impl<'a> Casing<'a> {
         }
         let word = piece.upper.as_str();
         let soft = self.dialect == Dialect::MySql && MYSQL_SOFT.contains(&word) && !self.soft_keyword(i);
-        (upper_ok(word, self.dialect) && !soft) || (is_function(word, self.dialect) && self.calls(i)) || self.placed(i, word)
+        (upper_ok(word, self.dialect) && !soft) || (is_function(word, self.dialect) && self.calls(i)) || (self.dialect == Dialect::Sqlite && self.sqlite_word(i, word)) || self.placed(i, word)
+    }
+
+    /// SQLite: 이름으로도 쓸 수 있는 낱말(`SQLITE_SOFT`)을 예약어로 쓴 자리인지.
+    fn sqlite_word(&self, i: usize, word: &str) -> bool {
+        let (prev, next) = (self.at(i, -1), self.at(i, 1));
+        let before = prev.map_or("", |piece| piece.upper.as_str());
+        let after = next.map_or("", |piece| piece.upper.as_str());
+        let is = |piece: Option<&Piece>, text: &str| piece.is_some_and(|piece| piece.kind == Tok::Punct && piece.text == text);
+        let leads = i == self.first;
+        // 앞에 값(열, 숫자, 닫는 괄호)이 있다.
+        let operand = is(prev, ")") || prev.is_some_and(|piece| matches!(piece.kind, Tok::Name | Tok::Number | Tok::Text) || (piece.kind == Tok::Word && !SQLITE_RESERVED.contains(&before) && before != "BY"));
+        let ends = next.is_none() || is(next, ",") || is(next, ")");
+        let ddl = matches!(self.verb, "CREATE" | "ALTER");
+        match word {
+            "ANALYZE" | "ATTACH" | "BEGIN" | "DETACH" | "EXPLAIN" | "PRAGMA" | "REINDEX" | "RELEASE" | "SAVEPOINT" | "VACUUM" => leads,
+            "ASC" | "DESC" => operand && (ends || matches!(after, "NULLS" | "LIMIT" | "ROWS" | "RANGE" | "GROUPS" | "UNION" | "EXCEPT" | "INTERSECT")),
+            "BY" => matches!(before, "GROUP" | "ORDER" | "PARTITION" | "INDEXED"),
+            "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS" | "NATURAL" | "OUTER" => matches!(after, "JOIN" | "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS" | "OUTER"),
+            "MATCH" | "REGEXP" => operand && !ends && !matches!(after, "FROM" | "WHERE" | "AS"),
+            "KEY" => matches!(before, "PRIMARY" | "FOREIGN"),
+            "IF" => matches!(after, "EXISTS" | "NOT"),
+            "REPLACE" => leads || before == "OR",
+            "TEMP" | "TEMPORARY" => before == "CREATE",
+            "VIEW" | "TRIGGER" => matches!(before, "CREATE" | "TEMP" | "TEMPORARY" | "DROP"),
+            "VIRTUAL" => before == "CREATE" || (ddl && is(prev, ")")),
+            "STORED" => ddl && is(prev, ")"),
+            "GENERATED" => after == "ALWAYS",
+            "ALWAYS" => before == "GENERATED",
+            "COLUMN" => self.verb == "ALTER" && matches!(before, "ADD" | "RENAME" | "DROP"),
+            "RENAME" => self.verb == "ALTER" && operand,
+            "TO" => (self.verb == "ALTER" && operand) || self.verb == "ROLLBACK",
+            "WITHOUT" => after == "ROWID",
+            "ROWID" => before == "WITHOUT",
+            "STRICT" => self.verb == "CREATE" && self.depth[i] == 0 && (is(prev, ")") || is(prev, ",")),
+            "CONFLICT" => before == "ON",
+            "DO" => matches!(after, "NOTHING" | "UPDATE"),
+            "ABORT" | "FAIL" | "IGNORE" | "ROLLBACK" => leads || before == "CONFLICT" || before == "OR",
+            "CASCADE" | "RESTRICT" => matches!(before, "DELETE" | "UPDATE"),
+            "NO" => after == "ACTION",
+            "ACTION" => before == "NO",
+            "INITIALLY" => matches!(after, "DEFERRED" | "IMMEDIATE"),
+            "DEFERRED" | "IMMEDIATE" | "EXCLUSIVE" => matches!(before, "INITIALLY" | "BEGIN"),
+            "RECURSIVE" => before == "WITH",
+            "MATERIALIZED" => matches!(before, "AS" | "NOT"),
+            "QUERY" => before == "EXPLAIN",
+            "PLAN" => before == "QUERY",
+            "DATABASE" => matches!(before, "ATTACH" | "DETACH"),
+            "INDEXED" => after == "BY" || before == "NOT",
+            "OFFSET" => prev.is_some_and(|piece| piece.kind == Tok::Number) && self.word(i, -2) == "LIMIT",
+            "OVER" => is(prev, ")"),
+            "FILTER" => is(prev, ")") && is(next, "("),
+            "PARTITION" => after == "BY",
+            "WINDOW" => self.at(i, 2).is_some_and(|piece| piece.upper == "AS"),
+            "ROWS" | "RANGE" | "GROUPS" => matches!(after, "BETWEEN" | "UNBOUNDED" | "CURRENT") || next.is_some_and(|piece| piece.kind == Tok::Number),
+            "CURRENT" => after == "ROW",
+            "ROW" => matches!(before, "CURRENT" | "EACH"),
+            "UNBOUNDED" => matches!(after, "PRECEDING" | "FOLLOWING"),
+            "PRECEDING" | "FOLLOWING" => before == "UNBOUNDED" || prev.is_some_and(|piece| piece.kind == Tok::Number),
+            "NULLS" => matches!(after, "FIRST" | "LAST"),
+            "FIRST" | "LAST" => before == "NULLS",
+            _ => before == "AS" && SQLITE_TYPES.contains(&word) && self.caller(i) == "CAST",
+        }
     }
 
     /// 예약어는 아니지만 앞뒤로 보아 이름일 수 없는 자리에 쓴 낱말이다.
@@ -1395,6 +1702,7 @@ impl<'a> Casing<'a> {
             Dialect::Oracle => ORACLE_DDL_WORDS.contains(&word),
             // 계정·역할을 만들고 바꾸는 문장은 뺀다: 그 이름은 대소문자를 가리고 따옴표 없이도 적는다(date@localhost처럼 자료형과 같은 이름일 수 있다).
             Dialect::MySql => MYSQL_DDL_WORDS.contains(&word) && matches!(self.verb, "CREATE" | "ALTER") && !matches!(self.word(self.first, 1), "USER" | "ROLE"),
+            Dialect::Sqlite => SQLITE_TYPES.contains(&word) && matches!(self.verb, "CREATE" | "ALTER"),
         };
         if !listed || i >= self.head || self.depth[i] > 1 {
             return false;
@@ -1422,6 +1730,7 @@ pub fn joiner(before: &str, statement: &str, dialect: Dialect) -> Option<&'stati
     let glues: &[&str] = match dialect {
         Dialect::Oracle => &["\n\n", ";\n\n", "\n;\n\n", "\n/\n\n", ";\n/\n\n", "\n;\n/\n\n"],
         Dialect::MySql => &["\n\n", ";\n\n", "\n;\n\n", "\nDELIMITER ;\n\n"],
+        Dialect::Sqlite => &["\n\n", ";\n\n", "\n;\n\n"],
     };
     glues.iter().copied().find(|glue| {
         let whole = format!("{body}{glue}{statement}");
@@ -1773,7 +2082,10 @@ impl<'a> Printer<'a> {
                 "OFFSET" if oracle && matches!(self.word_after(i, 2), "ROW" | "ROWS") => Some((Clause::Other, false, false)),
                 "FETCH" if matches!(next, "FIRST" | "NEXT") => Some((Clause::Other, false, false)),
                 "UNION" | "INTERSECT" | "EXCEPT" => Some((Clause::Other, false, false)),
-                "MINUS" | "RETURNING" if oracle => Some((Clause::Other, false, false)),
+                "MINUS" if oracle => Some((Clause::Other, false, false)),
+                "RETURNING" if self.dialect != Dialect::MySql => Some((Clause::Other, false, false)),
+                // SQLite의 INSERT … ON CONFLICT(…) DO UPDATE SET …
+                "ON" if next == "CONFLICT" => Some((Clause::Dup, false, false)),
                 "VALUES" if clause != Clause::Dup && !self.merge && !(called && clause == Clause::Select) => Some((Clause::Other, true, false)),
                 "SET" if !matches!(prev, "UPDATE" | "CHARACTER" | "CHAR") => Some((Clause::Other, true, false)),
                 "INTO" if clause == Clause::Select => Some((Clause::Other, false, false)),
@@ -1785,8 +2097,8 @@ impl<'a> Printer<'a> {
                 "USING" if self.merge && clause != Clause::From => Some((Clause::From, false, false)),
                 "WHEN" if self.merge => Some((Clause::Other, false, false)),
                 "WITH" if at_start || prev == "AS" => Some((Clause::With, true, false)),
-                "UPDATE" if !matches!(prev, "FOR" | "THEN" | "KEY") => Some((Clause::Update, false, false)),
-                "DELETE" | "INSERT" | "MERGE" | "REPLACE" if prev != "THEN" && !called => Some((Clause::Other, false, false)),
+                "UPDATE" if !matches!(prev, "FOR" | "THEN" | "KEY" | "DO") => Some((Clause::Update, false, false)),
+                "DELETE" | "INSERT" | "MERGE" | "REPLACE" if !matches!(prev, "THEN" | "OR") && !called => Some((Clause::Other, false, false)),
                 _ => None,
             };
             if let Some((clause, list, cond)) = starter {
@@ -2148,6 +2460,30 @@ mod tests {
     }
 
     #[test]
+    fn 자리를_이어서_세도_처음부터_센_것과_같다() {
+        let source = "가😀a\r\n\r\nselect '한글😀';\n\t-- 끝 👨‍👩‍👧\r\n;x\n";
+        let mut places = Places::new(source);
+        let ahead: Vec<usize> = (0..=source.len() + 2).collect();
+        // 차례대로, 건너뛰며, 되돌아가며(글자의 가운데와 글 밖의 자리도 든다).
+        for at in ahead.iter().copied().chain(ahead.iter().copied().step_by(7)).chain(ahead.iter().rev().copied()) {
+            let whole = byte_to_utf16(source, at);
+            let line = source[..utf16_to_byte(source, whole)].matches('\n').count() + 1;
+            assert_eq!(places.at(at), (whole, line), "{at}");
+        }
+        // 문장마다의 자리도 예전 계산과 같다.
+        let many = "select '가😀' from dual;\r\n-- 주석 🙂\r\nupdate t set a = 1\n where b = '\n';\n".repeat(40);
+        for dialect in [Dialect::Oracle, Dialect::MySql, Dialect::Sqlite] {
+            let mut places = Places::new(&many);
+            let statements = split(&many, dialect);
+            assert_eq!(statements.len(), 80);
+            for one in &statements {
+                assert_eq!(places.at(one.start), (byte_to_utf16(&many, one.start), many[..one.start].matches('\n').count() + 1));
+                assert_eq!(places.at(one.end).0, byte_to_utf16(&many, one.end));
+            }
+        }
+    }
+
+    #[test]
     fn 예약어_목록과_이름_따옴표() {
         for dialect in [Dialect::Oracle, Dialect::MySql] {
             let words = keywords(dialect);
@@ -2362,7 +2698,39 @@ mod tests {
         assert_eq!(texts("CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO BEGIN UPDATE ev SET ev.end = NOW(), x = t.case WHERE start < end; DELETE FROM t; END; SELECT 9", my).len(), 2);
         assert_eq!(texts("CREATE PROCEDURE p() BEGIN lp: LOOP IF a THEN LEAVE lp; END IF; BEGIN END; END LOOP lp; END; SELECT 9", my).len(), 2);
         assert_eq!(texts("BEGIN; update t set a = 1; COMMIT", my).len(), 3);
+        // 라벨에 붙여 쓴 BEGIN·LOOP. 라벨 앞뒤를 띄운 것과 똑같이 나뉜다.
+        for label in ["main:BEGIN", "main: BEGIN", "main :BEGIN", "main : BEGIN"] {
+            let source = format!("CREATE PROCEDURE p()\n{label}\n DECLARE n INT;\n lp:LOOP LEAVE lp; END LOOP lp;\n DELETE FROM log WHERE id = 1;\n BEGIN END;\nEND main;\nselect 9;");
+            let all = split(&source, my);
+            assert_eq!(all.len(), 2, "{label}: {all:?}");
+            assert!(all[0].text.ends_with("END main") && all[1].text == "select 9");
+        }
+        assert_eq!(texts("CREATE PROCEDURE p() a:BEGIN END; select 9", my).len(), 2);
+        // BEGIN 없이 IF·LOOP·WHILE·REPEAT·CASE 하나로 된 본문.
+        for body in [
+            "IF NEW.a IS NULL THEN SET NEW.a = 1; END IF",
+            "IF (NEW.a > 1) THEN SET NEW.a = IF(NEW.b, 1, 2); ELSEIF NEW.a = 0 THEN SET NEW.a = 5; ELSE IF NEW.c THEN SET NEW.c = 0; END IF; END IF",
+            "IF NOT EXISTS (SELECT 1 FROM s WHERE id = NEW.id) THEN DELETE FROM u WHERE id = 1; DELETE FROM v WHERE id = 2; END IF",
+            "IF a THEN BEGIN IF b THEN SELECT 1; END IF; DROP TABLE IF EXISTS x; END; END IF",
+            "IF a THEN CASE b WHEN 1 THEN IF c THEN SELECT 1; END IF; ELSE SELECT 2; END CASE; END IF",
+            "lp:LOOP SET n = n + 1; IF n > 3 THEN LEAVE lp; END IF; END LOOP lp",
+            "WHILE n < 3 DO SET n = n + 1; END WHILE",
+            "REPEAT SET n = n + 1; SET s = REPEAT('x', 3); UNTIL n > 3 END REPEAT",
+            "CASE a WHEN 1 THEN DELETE FROM u WHERE id = 1; ELSE DELETE FROM v WHERE id = 2; END CASE",
+        ] {
+            for head in ["CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW", "CREATE PROCEDURE IF NOT EXISTS p(a INT)", "CREATE EVENT IF NOT EXISTS e ON SCHEDULE EVERY 1 DAY DO"] {
+                let source = format!("{head} {body};\nselect 9;");
+                assert_eq!(texts(&source, my), [format!("{head} {body}"), "select 9".to_string()]);
+            }
+        }
+        // 문장이 아닌 IF·REPEAT(함수, IF EXISTS)에서는 첫 `;`에서 끝난다.
+        for body in ["SELECT IF(a, (b), c), REPEAT('x', 3)", "UPDATE t SET a = IF(b, 1, 2) WHERE id = 1", "DROP TABLE IF EXISTS x", "CREATE TABLE IF NOT EXISTS x (a INT)", "DO IF(a, SLEEP(1), 0)"] {
+            assert_eq!(texts(&format!("CREATE PROCEDURE p() {body}; select 9"), my), [format!("CREATE PROCEDURE p() {body}"), "select 9".to_string()]);
+        }
         // DELIMITER를 쓴 글은 전과 같다.
+        assert_eq!(texts("DELIMITER $$\ncreate trigger tr before insert on t for each row if new.a then set new.a = 1; end if$$\nDELIMITER ;\nselect 1;", my), ["create trigger tr before insert on t for each row if new.a then set new.a = 1; end if", "select 1"]);
+        // 프로시저 밖의 바인드 변수는 한 낱말 그대로다.
+        assert_eq!(format("select a from t where b between :begin and :end", my), "SELECT a\nFROM t\nWHERE b BETWEEN :begin AND :end");
         assert_eq!(texts("DELIMITER //\ncreate procedure p() begin select 1; end//\nDELIMITER ;\nselect 1;", my), ["create procedure p() begin select 1; end", "select 1"]);
     }
 
@@ -2606,5 +2974,120 @@ mod tests {
         let began = std::time::Instant::now();
         assert_eq!(split(&source, Dialect::Oracle).len(), 60_000);
         assert!(began.elapsed().as_secs() < 3);
+    }
+
+    // ── SQLite ──
+
+    fn lite(source: &str) -> Vec<String> {
+        split(source, Dialect::Sqlite).into_iter().map(|s| s.text).collect()
+    }
+
+    fn lite_one(source: &str) -> Statement {
+        let mut all = split(source, Dialect::Sqlite);
+        assert_eq!(all.len(), 1, "{source}");
+        all.remove(0)
+    }
+
+    #[test]
+    fn sqlite의_따옴표와_주석을_가린다() {
+        assert_eq!(lite("SELECT 'a\\'; SELECT 2"), vec!["SELECT 'a\\'", "SELECT 2"]);
+        assert_eq!(lite("SELECT [a;b], `c;d`, \"e;f\" FROM t; SELECT 1 --x; y\n;"), vec!["SELECT [a;b], `c;d`, \"e;f\" FROM t", "SELECT 1"]);
+        assert_eq!(lite("SELECT x'00'; /* a; */ SELECT 1"), vec!["SELECT x'00'", "SELECT 1"]);
+        // DELIMITER는 MySQL 클라이언트의 명령이다.
+        assert_eq!(lite("DELIMITER //\nSELECT 1//").len(), 1);
+    }
+
+    #[test]
+    fn sqlite의_트리거는_한_문장이다() {
+        let trigger = "CREATE TEMP TRIGGER IF NOT EXISTS g AFTER UPDATE ON t WHEN new.a > 1 BEGIN\n  UPDATE t SET b = CASE WHEN new.a > 2 THEN 1 ELSE 2 END;\n  DELETE FROM u; -- 끝;\nEND";
+        assert_eq!(lite(&format!("SELECT 1; {trigger};\nSELECT 2;")), vec!["SELECT 1", trigger, "SELECT 2"]);
+        assert_eq!(lite(trigger), vec![trigger]);
+        assert_eq!(lite(&format!("EXPLAIN {trigger} ; SELECT 2")).len(), 2);
+        // 이름이 trigger인 테이블은 보통 문장이다.
+        assert_eq!(lite("CREATE TABLE trigger_log (a); SELECT 1").len(), 2);
+        assert_eq!(lite("BEGIN; INSERT INTO t VALUES (1); END;"), vec!["BEGIN", "INSERT INTO t VALUES (1)", "END"]);
+    }
+
+    #[test]
+    fn sqlite_문장의_종류를_가린다() {
+        let kind = |text: &str| lite_one(text).kind;
+        for text in ["SELECT 1", "VALUES (1)", "WITH a AS (SELECT 1) SELECT * FROM a", "EXPLAIN DELETE FROM t", "EXPLAIN QUERY PLAN SELECT 1", "PRAGMA table_info(t)", "PRAGMA main.table_info('t')", "PRAGMA user_version", "PRAGMA main.journal_mode"] {
+            assert_eq!(kind(text), Kind::Query, "{text}");
+        }
+        for text in ["PRAGMA user_version = 3", "PRAGMA journal_mode(WAL)", "PRAGMA main.foreign_keys = ON", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)", "ATTACH 'a.db' AS b", "DETACH b"] {
+            assert_eq!(kind(text), Kind::Session, "{text}");
+        }
+        for text in ["INSERT INTO t VALUES (1)", "REPLACE INTO t VALUES (1)", "WITH a AS (SELECT 1) DELETE FROM t WHERE x IN a", "UPDATE t SET a = 1 RETURNING *"] {
+            assert_eq!(kind(text), Kind::Dml, "{text}");
+        }
+        for text in ["CREATE TABLE t (a)", "DROP TABLE t", "ALTER TABLE t ADD b", "REINDEX", "ANALYZE t"] {
+            assert_eq!(kind(text), Kind::Ddl, "{text}");
+        }
+        assert_eq!((kind("COMMIT"), kind("END TRANSACTION"), kind("ROLLBACK"), kind("ROLLBACK TO s")), (Kind::Commit, Kind::Commit, Kind::Rollback, Kind::Other));
+        assert_eq!((kind("BEGIN IMMEDIATE"), kind("VACUUM"), kind("SAVEPOINT s")), (Kind::Other, Kind::Other, Kind::Other));
+    }
+
+    #[test]
+    fn sqlite는_트랜잭션에서_돌릴_문장을_가린다() {
+        let begins = |text: &str| lite_one(text).needs_begin();
+        for text in ["INSERT INTO t VALUES (1)", "CREATE TABLE t (a)", "DROP TABLE t", "SAVEPOINT s", "PRAGMA user_version = 5", "PRAGMA main.application_id(7)"] {
+            assert!(begins(text), "{text}");
+        }
+        for text in ["SELECT 1", "PRAGMA foreign_keys = ON", "PRAGMA user_version", "PRAGMA journal_mode = WAL", "VACUUM", "ATTACH 'a' AS b", "DETACH b", "BEGIN", "COMMIT", "RELEASE s", "ROLLBACK TO s"] {
+            assert!(!begins(text), "{text}");
+        }
+        // DDL은 하던 일을 커밋하지 않는다.
+        assert!(!lite_one("CREATE TABLE t (a)").ends_transaction(Dialect::Sqlite));
+        assert!(lite_one("CREATE TABLE t (a)").opens_transaction(Dialect::Sqlite));
+        assert!(lite_one("END").ends_transaction(Dialect::Sqlite));
+    }
+
+    #[test]
+    fn sqlite의_읽기_전용과_위험한_문장() {
+        let ok = |text: &str| lite_one(text).read_only_ok(Dialect::Sqlite);
+        for text in ["SELECT 1", "PRAGMA table_info(t)", "ATTACH 'a' AS b", "BEGIN", "COMMIT", "EXPLAIN DELETE FROM t"] {
+            assert!(ok(text), "{text}");
+        }
+        for text in ["INSERT INTO t VALUES (1)", "CREATE TEMP TABLE t (a)", "VACUUM", "REINDEX", "모르는 문장"] {
+            assert!(!ok(text), "{text}");
+        }
+        let risk = |text: &str| lite_one(text).risk(Dialect::Sqlite);
+        assert_eq!(risk("DELETE FROM t"), Some(Risk::NoWhere));
+        assert_eq!(risk("DELETE FROM t WHERE a = 1"), None);
+        assert_eq!(risk("DROP VIEW v"), Some(Risk::Drop));
+        assert_eq!(risk("ALTER TABLE t DROP COLUMN a"), Some(Risk::Drop));
+    }
+
+    #[test]
+    fn sqlite의_빈_바인드_변수를_찾는다() {
+        let unbound = |text: &str| lite_one(text).unbound(Dialect::Sqlite);
+        assert_eq!(unbound("SELECT * FROM t WHERE a = :id").as_deref(), Some(":id"));
+        assert_eq!(unbound("SELECT ?1").as_deref(), Some("?1"));
+        assert_eq!(unbound("SELECT ? + 1").as_deref(), Some("?"));
+        assert_eq!(unbound("SELECT @a").as_deref(), Some("@a"));
+        assert_eq!(unbound("SELECT $a").as_deref(), Some("$a"));
+        assert_eq!(unbound("SELECT ':id ?', a$b, json->>'$.a' FROM t -- :x"), None);
+        assert_eq!(Statement { start: 0, end: 0, text: "SELECT :a".into(), kind: Kind::Query }.unbound(Dialect::Oracle), None);
+    }
+
+    #[test]
+    fn sqlite를_포맷한다() {
+        let f = |text: &str| format(text, Dialect::Sqlite);
+        assert_eq!(f("select desc, key, end from t order by desc desc, key asc limit 10 offset 5;"), "SELECT\n    desc,\n    key,\n    end\nFROM t\nORDER BY desc DESC, key ASC\nLIMIT 10 OFFSET 5;");
+        assert_eq!(f("select a==b, count(*), date from t left join u using(id)"), "SELECT\n    a == b,\n    COUNT(*),\n    date\nFROM t\nLEFT JOIN u USING (id)");
+        assert_eq!(f("insert or replace into t(a, b) values (1, 2) on conflict(a) do update set b = 2 returning *"), "INSERT OR REPLACE INTO t(a, b)\nVALUES (1, 2)\nON CONFLICT(a) DO UPDATE SET b = 2\nRETURNING *");
+        assert_eq!(f("pragma table_info(t)"), "PRAGMA table_info(t)");
+        // 트리거는 그대로 둔다.
+        let trigger = "create trigger g after insert on t begin select 1; end;";
+        assert_eq!(f(trigger), trigger);
+        // 이름은 바꾸지 않는다.
+        assert!(f("create table t (key text, first integer primary key, `where` int) without rowid").contains("first INTEGER PRIMARY KEY"));
+    }
+
+    #[test]
+    fn sqlite의_이름을_따옴표로_감싼다() {
+        assert_eq!(quote_name("a\"b", Dialect::Sqlite), "\"a\"\"b\"");
+        assert!(keywords(Dialect::Sqlite).contains(&"PRAGMA") && !keywords(Dialect::Sqlite).contains(&"PROCEDURE"));
+        assert_eq!(joiner("SELECT 1", "SELECT 2;", Dialect::Sqlite), Some(";\n\n"));
     }
 }

@@ -3,6 +3,8 @@
 // 상태 표시줄(줄/열·글자 수·원고지 매수·줄 끝·인코딩), JSON 정리, 보이지 않는 문자 찾기·정리,
 // 파일 열기·저장(인코딩과 줄 끝 유지), 쓰던 내용 임시 저장.
 
+import { saveLocal } from './closed.js';
+
 let api = null; // { invoke, make, ask, setStatus, baseName, showMenu, openMemo }
 
 export function initMemo(given) {
@@ -19,6 +21,10 @@ const ENCODINGS = ['UTF-8', 'UTF-8 BOM', 'UTF-16 LE', 'UTF-16 BE', 'ANSI (CP949)
 const CHANGED_ON_DISK = 'changed-on-disk';
 /** 찾기 칸에서 한글 조합이 끝난 뒤 이만큼 지나도 다시 조합하지 않으면 찾은 곳을 보여 준다(큰 글에서만 쓴다). */
 const REVEAL_AFTER_COMPOSE_MS = 300;
+// Claude의 쓰기가 한글 조합이 끝나기를 기다리는 시간. 앱은 20초 뒤 Claude에게 실패로 답하므로 그보다 먼저 그만둔다.
+const WRITE_WAIT_MS = 10000;
+/** 마지막으로 친 뒤 이 시간 안이면 아직 치는 중으로 본다. */
+const TYPING_MS = 3000;
 const EOLS = [['CRLF', 'Windows (CRLF)'], ['LF', 'Unix (LF)'], ['CR', 'Macintosh (CR)']];
 
 // 눈에 안 보이거나 일반 공백과 헷갈리는 문자. 한국어 글에 흔한 전각 공백(U+3000)은 뺀다.
@@ -164,6 +170,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   let lastStored = null;        // 임시 저장 파일에 마지막으로 쓰거나 읽은 글(모르면 null)
   let textComposing = false;    // 본문에서 한글을 조합하는 중인지
   const afterCompose = [];      // 조합이 끝나기를 기다리는 일(Claude가 넣는 글)
+  let typedAt = -TYPING_MS;     // 본문에 마지막으로 글을 친 때
   let invisible = [];           // 보이지 않는 문자 위치
   const find = { open: false, replace: false, matchCase: false, word: false, regex: false, matches: [], at: -1, error: '' };
 
@@ -609,7 +616,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
 
   function setWrap(on) {
     wrap = on;
-    localStorage.setItem(WRAP_KEY, on ? 'on' : 'off');
+    saveLocal(WRAP_KEY, on ? 'on' : 'off');
     root.classList.toggle('nowrap', !on);
     $text.wrap = on ? 'soft' : 'off';
     $wrap.classList.toggle('on', on);
@@ -618,7 +625,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
 
   function setSize(next) {
     size = Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(next)));
-    localStorage.setItem(ZOOM_KEY, String(size));
+    saveLocal(ZOOM_KEY, String(size));
     root.style.setProperty('--memo-size', `${size}px`);
     setStatus(`메모 글자 크기 ${Math.round((size / DEFAULT_SIZE) * 100)}%`);
     requestAnimationFrame(paint);
@@ -825,7 +832,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
   }, { passive: false });
 
   $query.addEventListener('input', () => search(true));
-  $text.addEventListener('input', touch);
+  $text.addEventListener('input', () => { typedAt = performance.now(); touch(); });
   // 본문에서 한글을 조합하는 동안은 Claude가 넣는 글(write)을 미룬다: 조합 중에 값을 고치면 조합이 깨진다.
   const composed = () => { textComposing = false; setTimeout(() => afterCompose.splice(0).forEach((go) => go())); };
   $text.addEventListener('compositionstart', () => { textComposing = true; });
@@ -954,19 +961,26 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
      * 같은 워크스페이스의 Claude 세션이 글을 넣는다: 끝에 덧붙이거나(`replace`가 거짓) 통째로 바꾼다.
      * 사용자가 다른 곳에 입력하는 중일 수 있으므로 초점은 옮기지 않는다. 통째로 바꿀 때는 바꾸기 전 글을
      * 닫은 메모 보관 폴더에 30일 동안 남기고 그 경로를 돌려준다(남길 글이 없었으면 null).
+     * 사용자가 글을 치는 중이면 통째로 바꾸지 않고 오류를 낸다(친 글이 사라진다).
      */
     write: async (given, replace) => {
       await ready;
       const added = normalizeEol(String(given));
+      const refuse = () => { throw new Error('사용자가 이 메모에 글을 치는 중이라 바꾸지 않았습니다. 잠시 뒤에 다시 시도하세요.'); };
+      // 한글을 조합하는 중이면 끝날 때까지 기다린다. 마지막 글자를 조합한 채 손을 멈추면 끝나지 않으므로 한도를 둔다.
+      const idle = (async () => { while (textComposing && !disposed) await new Promise((go) => afterCompose.push(go)); })();
+      const waited = await Promise.race([idle.then(() => true), new Promise((go) => setTimeout(go, WRITE_WAIT_MS, false))]);
+      if (!waited || disposed) refuse();
+      if (replace && document.activeElement === $text && performance.now() - typedAt < TYPING_MS) refuse();
+      const before = $text.value;
       let kept = null;
-      if (replace && $text.value.trim()) {
-        await invoke('memo_write', { id, text: $text.value });
+      if (replace && before.trim()) {
+        await invoke('memo_write', { id, text: before });
         // 닫은 메모와 다른 이름으로 보관한다("닫은 항목 다시 열기"가 이 보관본을 되찾아 가 버리지 않게).
         kept = await invoke('memo_remove', { id, keep: true, before: true });
+        // 보관하는 사이에 치기 시작했으면 바꾸지 않는다(그 글은 보관본에 없다). 임시 저장 파일은 보관할 때 옮겨졌으므로 다시 적는다.
+        if (textComposing || $text.value !== before) { lastStored = null; touch(); refuse(); }
       }
-      // 한글을 조합하는 중이면 끝날 때까지 기다린다(그 뒤로 값을 바꿀 때까지 기다리는 곳이 없어 다시 겹치지 않는다).
-      while (textComposing && !disposed) await new Promise((go) => afterCompose.push(go));
-      const before = $text.value;
       // 사용자가 이 메모를 고치는 중일 수 있다: 커서·선택과 보던 자리를 지킨다(값을 통째로 넣으면 커서가 글 끝으로 간다).
       const scroll = $text.scrollTop, from = $text.selectionStart, to = $text.selectionEnd, direction = $text.selectionDirection;
       if (replace) {

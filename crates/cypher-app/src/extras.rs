@@ -24,6 +24,8 @@ pub struct Change {
     untracked: bool,
     /// 이름 변경·복사일 때의 원래 경로.
     from: Option<String>,
+    /// 작업 폴더에서 폴더인 것(서브모듈, 저장소 안의 저장소).
+    folder: bool,
     /// git이 알려 준 상태 두 글자(색인 쪽, 작업 폴더 쪽). 화면에는 내보내지 않는다.
     #[serde(skip)]
     code: String,
@@ -36,9 +38,17 @@ pub struct Changes {
     files: Vec<Change>,
 }
 
+/// 앱이 스스로 부르는 git. 저장소의 설정(`.git\config`)에 적힌 fsmonitor 프로그램은 돌리지 않는다:
+/// 받아 온 폴더를 열어 파일 목록만 보아도 그 폴더가 정한 프로그램이 실행되지 않게 한다.
+pub(crate) fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
 /// git을 실행한다. `readonly`이면(보기만 하는 명령) 색인 잠금을 잡지 않는다.
 fn run_git(dir: &Path, args: &[&str], readonly: bool) -> Result<std::process::Output, String> {
-    let mut command = Command::new("git");
+    let mut command = git_command();
     // 경로 인자는 글자 그대로 받는다(--literal-pathspecs). 그러지 않으면 git이 `[ ]`·`*`·`?`를 글롭으로 풀어서,
     // `app/[id]/page.tsx`를 되돌리거나 커밋할 때 `app/i/page.tsx`까지 함께 처리된다.
     command.arg("--literal-pathspecs").arg("-C").arg(dir).args(["-c", "core.quotepath=false"]).args(args);
@@ -65,7 +75,7 @@ fn git(dir: &Path, args: &[&str], ok_codes: &[i32]) -> Result<String, String> {
 /// (차이가 수백 MB인 저장소에서 git이 끝까지 만든 것을 통째로 받았다가 버리지 않게). 넘었으면 마지막 온전한 줄까지만 준다.
 fn git_capped(dir: &Path, args: &[&str], ok_codes: &[i32], max: usize) -> Result<(String, bool), String> {
     use std::io::Read;
-    let mut child = Command::new("git")
+    let mut child = git_command()
         .arg("--literal-pathspecs")
         .arg("-C")
         .arg(dir)
@@ -143,7 +153,7 @@ fn parse_status(raw: &str) -> Vec<Change> {
         };
         // 이름 변경·복사는 원래 경로가 바로 뒤에 따라온다.
         let from = if code.contains('R') || code.contains('C') { entries.next().map(str::to_string) } else { None };
-        files.push(Change { status, path: path.to_string(), untracked: code == "??", from, code: code.to_string() });
+        files.push(Change { status, path: path.to_string(), untracked: code == "??", from, code: code.to_string(), folder: false });
     }
     files
 }
@@ -200,7 +210,10 @@ fn changes(cwd: &Path) -> Result<Changes, String> {
         _ => top.trim().to_string(),
     };
     let branch = git(cwd, &["branch", "--show-current"], &[0]).unwrap_or_default().trim().to_string();
-    let files = status_of(Path::new(&root))?;
+    let mut files = status_of(Path::new(&root))?;
+    for file in &mut files {
+        file.folder = Path::new(&root).join(&file.path).is_dir();
+    }
     Ok(Changes { root, branch, files })
 }
 
@@ -661,6 +674,28 @@ mod tests {
                 ("추가", "added.rs", false, None, "A "),
             ]
         );
+    }
+
+    #[test]
+    fn 바뀐_것이_서브모듈이면_폴더라고_알린다() {
+        let dir = std::env::temp_dir().join(format!("cypher-changes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = dir.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let git = |at: &Path, args: &[&str]| Command::new("git").arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().is_ok_and(|output| output.status.success());
+        if !git(&dir, &["init", "-q"]) {
+            return; // git이 없는 PC
+        }
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(lib.join("b.txt"), "b").unwrap();
+        assert!(git(&lib, &["init", "-q"]) && git(&lib, &["add", "."]) && git(&lib, &["commit", "-qm", "b"]));
+        assert!(git(&dir, &["add", "."]) && git(&dir, &["commit", "-qm", "a"]));
+        std::fs::write(dir.join("a.txt"), "고침").unwrap();
+        std::fs::write(lib.join("b.txt"), "고침").unwrap();
+        let found = changes(&dir).unwrap();
+        let got: Vec<_> = found.files.iter().map(|c| (c.path.as_str(), c.status, c.folder)).collect();
+        assert_eq!(got, [("a.txt", "수정", false), ("lib", "수정", true)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

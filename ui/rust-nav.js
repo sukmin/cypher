@@ -201,7 +201,7 @@ export function createNav(ide) {
       return;
     }
     const found = locationsOf(result, toPath);
-    if (!found.length) { status(`${spec.name}를 찾지 못했습니다.`); return; }
+    if (!found.length) { status(ide.analyzing() ? `아직 분석하는 중이라 ${spec.name}를 찾지 못했습니다. 끝난 뒤에 다시 해 보세요.` : `${spec.name}를 찾지 못했습니다.`); return; }
     if (found.length === 1) { await jump(found[0]); return; }
     // 여럿이면 고른다(트레이트의 구현 등).
     const word = view.state.wordAt(pos);
@@ -302,18 +302,19 @@ export function createNav(ide) {
       node.replaceChildren(...rows);
       return;
     }
-    const files = new Set(refs.hits.map((hit) => ide.lower(hit.path))).size;
+    const keys = refs.hits.map((hit) => ide.lower(hit.path));
+    const counts = new Map(); // 파일 → 그 파일의 사용처 수(파일마다 전체를 다시 세지 않게 한 번에 센다)
+    for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
     const head = make('div', 'rust-ref-head');
-    head.append(make('b', '', refs.title), make('span', 'rust-dim', refs.hits.length ? `${refs.hits.length}곳 · 파일 ${files}개${refs.cut ? ' (많아서 앞의 것만 보입니다)' : ''}` : refs.note));
+    head.append(make('b', '', refs.title), make('span', 'rust-dim', refs.hits.length ? `${refs.hits.length}곳 · 파일 ${counts.size}개${refs.cut ? ' (많아서 앞의 것만 보입니다)' : ''}` : refs.note));
     rows.push(head);
     let last = '';
-    for (const hit of refs.hits) {
-      const key = ide.lower(hit.path);
+    for (const [index, hit] of refs.hits.entries()) {
+      const key = keys[index];
       if (key !== last) {
         last = key;
-        const count = refs.hits.filter((other) => ide.lower(other.path) === key).length;
         const fileRow = make('div', 'rust-prob-file');
-        fileRow.append(ide.fileIcon(hit.path), make('span', 'rust-prob-name', ide.nameOf(hit.path)), make('span', 'rust-dim', ide.relative(ide.dirOf(hit.path))), make('span', 'rust-prob-count', String(count)));
+        fileRow.append(ide.fileIcon(hit.path), make('span', 'rust-prob-name', ide.nameOf(hit.path)), make('span', 'rust-dim', ide.relative(ide.dirOf(hit.path))), make('span', 'rust-prob-count', String(counts.get(key))));
         rows.push(fileRow);
       }
       const row = make('div', 'code-hit rust-ref');

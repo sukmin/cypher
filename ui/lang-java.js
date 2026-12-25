@@ -639,12 +639,14 @@ export const javaProfile = {
         ? `이 프로젝트는 자바 ${need}을(를) 씁니다. 지금 JDK는 자바 ${have}라 분석이 맞지 않을 수 있습니다. 도구 줄의 [JDK ${have}] 버튼에서 자바 ${need} 이상의 JDK를 고르거나 설치하세요.`
         : '';
       if (host.data.jdkWarn) { host.setStatus(host.data.jdkWarn); host.paintChip(); }
-      if (!host.trusted() || host.data.lombok || host.data.lombokRefused) return;
+      if (!host.trusted() || host.data.lombokRefused) return;
       const found = await findLombok(lsp, host.root()).catch(() => null);
       if (!found || host.client() !== lsp || host.disposed()) return;
       // 낡은 Lombok(1.18.20 미만)은 분석 서버에 붙여도 풀리지 않는다: 저장소(~\.m2)에 있는 가장 새 것을 대신 쓴다(실행에는 프로젝트의 것 그대로).
       const pick = await host.invoke('java_lombok_pick', { jar: found }).catch(() => ({ jar: found }));
       if (host.client() !== lsp || host.disposed()) return;
+      // 이미 붙어 있으면 프로젝트의 것이 바뀌었을 때(pom에서 판을 올림)만 갈아 끼운다.
+      if (host.data.lombok && (!pick.jar || lowerPath(pick.jar) === lowerPath(host.data.lombok) || host.data.lombokTries >= 3)) return;
       if (!pick.jar) {
         host.data.lombokRefused = true;
         host.data.lombokNote = `Lombok ${pick.version}은(는) 너무 낮은 판이라 분석 서버에 붙일 수 없습니다. Lombok 없이 분석하므로 @Data·@Builder 등이 만드는 메서드가 오류로 보일 수 있습니다(실행에는 영향 없음). Lombok을 1.18.20 이상으로 올리면 됩니다.`;

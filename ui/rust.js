@@ -40,7 +40,7 @@ import { emptyZone, cleanPath } from './empty.js';
 import { rustProfile } from './lang-rust.js';
 import { javaProfile } from './lang-java.js';
 import { fileBadge } from './code-lex.js';
-import { watchCodeFont } from './code.js';
+import { watchCodeFont, tabNames } from './code.js';
 
 let api = null;
 
@@ -57,6 +57,10 @@ const CRASH_KEEP = 30 * 60 * 1000;
 const RESTART_DELAYS = [3000, 10000, 30000, 60000];
 /** 저장하지 않은 글을 상태에 담아 두는 한도(앱을 다시 켜도 남게. 자동 저장을 끈 경우 등). */
 const DRAFT_BUDGET = 256 * 1024;
+/** 치는 동안 초안을 상태에 적는 간격. */
+const DRAFT_MS = 10 * 1000;
+/** 디스크의 파일이 다시 읽어도 열 수 없는 것이 됐다는 오류(rust_file_read): 너무 큼, 이진 파일. */
+const UNREADABLE = /^(?:파일이 너무 큽니다|텍스트 파일이 아닙니다)/;
 /** [문제] 창에 보이는 진단 줄의 한도. */
 const MAX_PROBLEM_ROWS = 1000;
 
@@ -323,6 +327,8 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     root: () => root,
     // 서버가 준비된 뒤에만 준다(Java는 initialize 답 뒤에도 프로젝트를 가져오는 동안은 준비되지 않았다).
     lsp: () => (lsp && lsp.state === 'ready' && server === 'ready' ? lsp : null),
+    /** 분석이 아직 끝나지 않았는지(이때의 빈 답은 "없다"가 아니다). */
+    analyzing: () => busy(),
     /** 호버·완성 문서의 이름 없는 코드를 강조할 언어, 서버 확장 기능, 심벌의 "담은 것 + 이름" 사이, 화면 글. */
     language: P.language,
     features: P.features,
@@ -357,6 +363,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     closeInside: (path) => closeInside(path),
     autosave: () => autosave,
     autosaveTab: (tab) => autosaveTab(tab),
+    newEol: () => newEol(),
     /** 열지 않은 파일을 디스크에서 바로 고쳤다(나무를 다시 읽게). */
     fileWritten: (path) => { changedDirs.add(lower(dirOf(path))); P.lsp.touched?.(ph, [{ path: norm(path), type: 2 }]); },
     /** 그 탭에서 startLine~endLine(0부터)에 걸친 LSP 진단(코드 액션에 함께 보낸다). */
@@ -540,6 +547,19 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       lastSignature = signature();
       onChange();
     }, 1000);
+  }
+
+  let draftTimer = 0;
+  /**
+   * 치는 동안에도 가끔 초안을 적는다: 자동 저장은 초점을 잃을 때 하므로, 그 전에 앱이 갑자기 끝나면 처음 친 글만 남는다.
+   * 초안에 담지 않는 큰 글(DRAFT_BUDGET)은 적어도 남지 않으므로 하지 않는다.
+   */
+  function draftSoon(doc) {
+    if (draftTimer || doc.length > DRAFT_BUDGET) return;
+    draftTimer = setTimeout(() => {
+      draftTimer = 0;
+      if (tabs.some((tab) => tab.view && tab.dirty)) notifySoon(true);
+    }, DRAFT_MS);
   }
 
   // ───────── cargo 실행([출력] 창) ─────────
@@ -1005,7 +1025,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (disposed) return;
       paintChip();
       // 진단이 없을 때 [문제] 창의 안내("분석하는 중", "문제가 없습니다")도 분석 상태를 따라간다.
-      if (!listedProblems) renderPane();
+      if (!listedProblems) renderProblemPane();
       notifySoon();
     }, 300);
   }
@@ -1107,7 +1127,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       }
       counts = next;
       paintPanel();
-      renderPane();
+      renderProblemPane();
       renderTree();
       notifySoon();
     }, 250);
@@ -1172,6 +1192,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     outSlot.hidden = !pane?.slot;
     if (pane?.slot) { if (wasHidden) runner.shown(); return; }
     pane?.render(panelBody);
+  }
+
+  /** 진단·분석 상태가 바뀌었을 때: [문제] 창을 보고 있을 때만 다시 그린다(다른 창의 내용은 그것과 상관없다). */
+  function renderProblemPane() {
+    if (paneOn === 'problems') renderPane();
   }
 
   function renderProblems(node) {
@@ -1558,6 +1583,9 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     autosaveTab(tab);
   }
 
+  /** 새 파일의 줄 끝: 이 프로젝트의 열린 파일을 따르고, 없으면 LF. 읽기 전용(라이브러리 소스)은 이 프로젝트의 것이 아니라 뺀다. */
+  const newEol = () => tabs.find((tab) => tab.view && !tab.readonly)?.eol || 'LF';
+
   function load(tab) {
     tab.loading ??= (async () => {
       let file, missing = false;
@@ -1580,7 +1608,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
           return;
         }
         missing = true;
-        file = { text: '', encoding: 'UTF-8', eol: tabs.find((other) => other !== tab && other.view)?.eol || 'LF', stamp: null, lossy: false, readonly: false };
+        file = { text: '', encoding: 'UTF-8', eol: newEol(), stamp: null, lossy: false, readonly: false };
       }
       if (disposed || !tabs.includes(tab)) return;
       const draft = tab.draft;
@@ -1588,7 +1616,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       const text = typeof draft?.text === 'string' ? draft.text : file.text;
       tab.encoding = P.encodingOf?.(ph, tab.path, file) || file.encoding;
       // 빈 파일(방금 만든 파일)은 줄 끝을 알 수 없다: 이 프로젝트의 다른 파일을 따르고, 없으면 LF(cargo new가 쓰는 것).
-      tab.eol = file.text ? file.eol : tabs.find((other) => other !== tab && other.view)?.eol || 'LF';
+      tab.eol = file.text ? file.eol : newEol();
       tab.stamp = file.stamp;
       tab.lossy = file.lossy;
       tab.readonly = file.readonly || file.lossy;
@@ -1655,6 +1683,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         renderTabs();
         notifySoon();
       }
+      if (dirty) draftSoon(update.state.doc);
     }
     if (tab === current && (update.docChanged || update.selectionSet)) statusSoon();
     // 되돌리기·다시 하기는 여러 줄을 한꺼번에 바꿔 그 자리의 진단 표시가 지워진다. 서버가 같은 진단을 다시 보내지 않으면
@@ -1705,13 +1734,10 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   }
 
   function renderTabs() {
-    const names = new Map();
-    for (const tab of tabs) names.set(nameOf(tab.path).toLowerCase(), (names.get(nameOf(tab.path).toLowerCase()) || 0) + 1);
-    tabsEl.replaceChildren(...tabs.map((tab) => {
+    const names = tabNames(tabs.map((tab) => tab.path));
+    tabsEl.replaceChildren(...tabs.map((tab, at) => {
       const el = make('div', `code-tab rust-tab${tab === current ? ' on' : ''}${tab.dirty ? ' dirty' : ''}${tab.deleted ? ' gone' : ''}${tab.readonly ? ' readonly' : ''}${tab.preview ? ' preview' : ''}`);
-      const name = nameOf(tab.path);
-      const twin = names.get(name.toLowerCase()) > 1;
-      el.append(fileIcon(tab.path), make('span', '', `${twin ? `${nameOf(dirOf(tab.path))}/${name}` : name}${tab.decompiled ? ' (디컴파일)' : ''}`));
+      el.append(fileIcon(tab.path), make('span', '', `${names[at]}${tab.decompiled ? ' (디컴파일)' : ''}`));
       const close = make('span', 'close', tab.dirty ? '●' : '×');
       close.title = tab.dirty ? '저장하지 않은 변경 · 닫기' : '닫기';
       close.onclick = (ev) => { ev.stopPropagation(); closeTab(tab); };
@@ -1733,8 +1759,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       };
       return el;
     }));
-    tabsEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    showTab();
   }
+
+  /** 지금 탭이 탭 줄에 보이게 스크롤한다. 가려진 동안에는 듣지 않으므로 다시 보일 때도 부른다(onShown). */
+  const showTab = () => tabsEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
   /** 탭의 편집기와 분석 서버의 열림을 치운다(목록에서 빼는 것과 다음 탭 보이기는 부르는 쪽이 한다). */
   function dropTab(tab) {
@@ -1820,6 +1849,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         tab.stamp = stamp;
         tab.savedDoc = doc;
         tab.conflict = null;
+        tab.unreadable = null;
         // 지워진 파일을 다시 만들었으면 "지워져 저장하지 않았습니다" 상태 글이 남지 않게 알린다.
         if (tab.deleted) setStatus(`"${nameOf(tab.path)}"을(를) 다시 만들었습니다.`);
         tab.deleted = false;
@@ -1900,25 +1930,29 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     const revived = tab.deleted;
     tab.deleted = false;
     if (stamp === tab.stamp || stamp === tab.conflict) {
-      if (revived) { renderTabs(); paintBanner(); }
+      if (revived || tab.unreadable) { tab.unreadable = null; renderTabs(); paintBanner(); }
       return;
     }
-    if (!tab.dirty) reloadFromDisk(tab);
-    else {
+    if (!tab.dirty) {
+      // 읽을 수 없던 그대로면(너무 큼, 이진 파일) 다시 읽지 않는다. 파일이 또 바뀌면(표가 다름) 읽어 본다.
+      if (stamp !== tab.unreadable?.stamp) reloadFromDisk(tab, { stamp });
+      else if (revived) { renderTabs(); paintBanner(); }
+    } else {
       tab.conflict = stamp;
       renderTabs();
       paintBanner();
     }
   }
 
-  /** 디스크의 내용을 다시 읽어 편집기에 넣는다(바뀐 부분만 바꿔 커서·스크롤이 흔들리지 않게). discard: 고친 것을 버리고 읽는다. */
-  async function reloadFromDisk(tab, { discard = false } = {}) {
+  /** 디스크의 내용을 다시 읽어 편집기에 넣는다(바뀐 부분만 바꿔 커서·스크롤이 흔들리지 않게). discard: 고친 것을 버리고 읽는다. stamp: 읽기로 한 디스크의 표. */
+  async function reloadFromDisk(tab, { discard = false, stamp = null } = {}) {
     if (!tab.view || tab.reloading) return;
     if (tab.view.composing) { tab.pendingReload = true; return; }
     tab.reloading = true;
     try {
       const file = await invoke('rust_file_read', { root, path: tab.path });
       if (!tab.view || disposed) return;
+      tab.unreadable = null;
       if (tab.view.composing) { tab.pendingReload = true; return; }
       // 읽는 사이에 사용자가 고치기 시작했으면 덮지 않고 알린다.
       if (tab.dirty && !discard) { tab.conflict = file.stamp; return; }
@@ -1948,7 +1982,10 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       // (밖에서 고친 파일은 서버가 스스로 읽지만, 검사는 저장 알림이 있어야 돈다. 그대로 두면 낡은 오류가 남는다).
       if (!tab.dirty) lsp?.didSave(tab.uri);
     } catch (err) {
-      setStatus(`"${nameOf(tab.path)}"을(를) 다시 읽지 못했습니다: ${err}`);
+      // 계속 커지는 로그처럼 바뀔 때마다 실패하는 파일은 처음 한 번만 알린다(그 뒤로는 띠에 보인다).
+      const told = tab.unreadable && !discard;
+      if (stamp != null && UNREADABLE.test(String(err))) tab.unreadable = { stamp, why: String(err) };
+      if (!told) setStatus(`"${nameOf(tab.path)}"을(를) 다시 읽지 못했습니다: ${err}`);
     } finally {
       tab.reloading = false;
       if (!disposed) {
@@ -1982,6 +2019,9 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         parts.push(make('span', '', '디스크에서 지워진 파일입니다.'),
           button('저장해서 다시 만들기', '', () => { save(tab, { explicit: true }).finally(refocus); }),
           button('탭 닫기', '', () => { closeTab(tab, { discard: true }).finally(refocus); }));
+      } else if (tab.unreadable) {
+        tone = 'warn';
+        parts.push(make('span', '', `디스크의 파일이 바뀌었지만 읽을 수 없어 앞의 내용을 보입니다. ${tab.unreadable.why}`));
       } else if (tab.lossy) {
         parts.push(make('span', '', '읽지 못한 글자가 있어 읽기 전용으로 열었습니다.'));
       } else if (tab.readonly) {
@@ -2130,6 +2170,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     if (!root) return;
     checkDisk();
     relist();
+    showTab();
     if (server === 'resting') server = 'idle';
     maybeStart();
     paintChip();
@@ -2304,6 +2345,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       clearTimeout(restartTimer);
       clearTimeout(readyTimer);
       clearTimeout(notifyTimer);
+      clearTimeout(draftTimer);
       clearTimeout(progressTimer);
       clearTimeout(recountTimer);
       clearTimeout(fileTimer);

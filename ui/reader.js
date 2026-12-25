@@ -26,6 +26,9 @@ const MAX_INLINE = 20_000;
 const MAX_BLANK_RUN = 200;
 /** 한 줄이 이보다 길면 서식으로 그리지 않고 글자 그대로 보여 준다(줄 길이에 따라 느려지는 곳이 남아 있어도 화면이 멈추지 않게). */
 const MAX_LINE = 100_000;
+// 이보다 긴 줄이 있는 글은 줄을 바꾸지 않고 옆으로 스크롤해 본다. 한글과 영문이 섞인 긴 줄은 줄을 나누는 데 걸리는 시간이
+// 길이의 제곱으로 늘어, 한 줄짜리 JSON(백만 자)이면 앱 전체가 20초 가까이 멈춘다.
+const MAX_WRAP = 20_000;
 const MAX_DEPTH = 30;
 
 /** 정규식의 `\s`에 맞는 글자인지(글자 번호로 본다). */
@@ -500,7 +503,7 @@ export function renderMarkdown(text) {
 }
 
 /** 글자 그대로(고정폭) 보여 줄 HTML. */
-export const renderPlain = (text) => `<pre class="reader-plain">${esc(String(text ?? '').replace(/\r\n?/g, '\n'))}</pre>`;
+export const renderPlain = (text) => `<pre class="reader-plain${hasLongLine(String(text ?? ''), MAX_WRAP) ? ' long' : ''}">${esc(String(text ?? '').replace(/\r\n?/g, '\n'))}</pre>`;
 
 // ───────────────────────── 경로 ─────────────────────────
 
@@ -577,9 +580,10 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   let seen;                  // 마지막으로 읽어 본(읽으려 한) 파일의 고친 시각. 파일이 없었으면 null
   let loaded = false;        // 내용을 한 번이라도 그렸다
   const trail = [];          // 링크를 따라 오기 전에 보던 문서들 { path, scroll }
-  let lastScroll = Number(saved.scroll) || 0;
+  let lastScroll = Number(saved.scroll) || 0, lastLeft = 0; // 가로는 줄을 바꾸지 않는 글(MAX_WRAP)에서만 쓴다
   let shown = false;         // 지금 화면에 보이는지
   let loadSeq = 0, loading = 0, checking = false, disposed = false;
+  let restUntil = 0; // 바뀌었는지 살피는 일을 이때까지 쉰다(check)
   let findOpen = false;
 
   const button = (text, tip, action) => {
@@ -678,7 +682,15 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     loaded = true;
     if (longLine) note(`한 줄이 ${MAX_LINE.toLocaleString('ko-KR')}자를 넘어 서식 없이 보여 줍니다`);
     setScroll(scroll);
+    if (shown) $scroll.scrollLeft = lastLeft;
+    noteCut();
     if (findOpen) search(true);
+  }
+
+  /** 줄이 너무 길어 브라우저가 그릴 수 있는 너비(화면 점 2^25개)를 넘으면, 끝부분은 스크롤해도 보이지 않는다고 알린다. */
+  function noteCut() {
+    if (!shown || !$body.querySelector('.reader-plain.long')) return;
+    if ($scroll.scrollWidth * devicePixelRatio > 2 ** 25 * 0.99) note('줄이 너무 길어 끝부분은 보이지 않습니다', true);
   }
 
   /**
@@ -706,6 +718,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     if (opts.push && path && moved) trail.push({ path, scroll: lastScroll });
     path = file.path;
     seen = file.modified;
+    if (moved) { lastLeft = 0; restUntil = 0; } // 쉬는 시간은 앞의 파일 때문에 정한 것이다
     note('');
     draw(file.text, opts.keep && !moved ? lastScroll : opts.scroll ?? 0);
     refreshBar();
@@ -717,7 +730,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   async function check() {
     if (disposed || !path || checking || loading) return;
     checking = true;
-    const watched = path;
+    const watched = path, started = performance.now();
     try {
       const stamp = await invoke('reader_stamp', { path: watched });
       if (disposed || watched !== path || loading || stamp === seen) return;
@@ -730,7 +743,10 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
           const d = new Date();
           const two = (n) => String(n).padStart(2, '0');
           note(`${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} 바뀐 내용 반영`);
+          noteCut();
         }
+        // 계속 자라는 큰 로그: 읽고 그리는 데 걸린 시간의 열 배를 쉰다(그때마다 화면이 멈추고 CPU를 계속 쓰지 않게).
+        if (watched === path) restUntil = performance.now() + (performance.now() - started) * 10;
       }
     } catch { /* 다음 번에 다시 본다 */ } finally {
       checking = false;
@@ -905,6 +921,9 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     if (rect.top < box.top + 20 || rect.bottom > box.bottom - 20) {
       setScroll($scroll.scrollTop + rect.top - box.top - box.height / 3);
     }
+    // 줄을 바꾸지 않는 글이면 가로로도 옮긴다.
+    if (rect.right > box.right - 20) $scroll.scrollLeft += rect.right - box.right + box.width / 3;
+    else if (rect.left < box.left) $scroll.scrollLeft = Math.max(0, $scroll.scrollLeft + rect.left - box.left - box.width / 3);
   }
 
   function step(by) {
@@ -971,7 +990,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   });
 
   $scroll.addEventListener('scroll', () => {
-    if (shown && $scroll.clientHeight > 0) lastScroll = $scroll.scrollTop;
+    if (shown && $scroll.clientHeight > 0) { lastScroll = $scroll.scrollTop; lastLeft = $scroll.scrollLeft; }
   });
 
   // Ctrl+휠: 글자 크기
@@ -1002,6 +1021,8 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     if (now && !shown) {
       shown = true;
       if (Math.abs($scroll.scrollTop - lastScroll) > 1) $scroll.scrollTop = lastScroll;
+      if (Math.abs($scroll.scrollLeft - lastLeft) > 1) $scroll.scrollLeft = lastLeft;
+      noteCut();
       check();
     } else if (!now) {
       shown = false;
@@ -1009,7 +1030,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
   });
   watcher.observe($scroll);
   // 화면에 보이는 동안만 파일이 바뀌었는지 살핀다.
-  const timer = setInterval(() => { if (shown && !document.hidden) check(); }, 1500);
+  const timer = setInterval(() => { if (shown && !document.hidden && performance.now() >= restUntil) check(); }, 1500);
 
   function focus() {
     if (path) $scroll.focus({ preventScroll: true }); else zone.focus();

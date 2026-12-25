@@ -1,4 +1,4 @@
-//! DB 항목: Oracle·MySQL에 접속해 SQL을 돌리고 결과를 본다.
+//! DB 항목: Oracle·MySQL·SQLite에 접속해 SQL을 돌리고 결과를 본다.
 //!
 //! - DB와는 JDBC로 말한다. JDBC는 Java 것이라, 함께 배포하는 작은 중계 프로그램(`cypher-db\cypher-db.exe`: 줄인 Java 실행
 //!   환경과 드라이버가 든 폴더, 소스는 저장소의 `dbhost`)을 띄워 표준 입출력으로 요청(한 줄에 JSON 하나)을 주고받는다.
@@ -9,6 +9,8 @@
 //!   화면은 이것으로 창의 색을 바꾼다.
 //! - MySQL에서 조회만 한 뒤에는 조용히 롤백한다: 자동 커밋을 끈 접속은 조회만 해도 트랜잭션이 열려,
 //!   가만히 둔 창이 테이블의 메타데이터 잠금을 쥐고 다른 사람의 ALTER TABLE을 막는다.
+//! - SQLite는 서버가 아니라 파일을 연다. 바꾸는 문장 앞에만 트랜잭션을 열어(`begin`) 조회만 한 접속은 파일을 잠그지 않고,
+//!   열린 트랜잭션이 있는지를 문장마다 확인해 `dirty`로 삼는다(DDL도 커밋 전에는 롤백으로 되돌아간다).
 //! - 스스로 접속하지 않는다: 접속은 사용자가 화면에서 [접속]을 눌렀을 때만 한다.
 //! - 접속은 풀이 아니다: DB 항목 하나가 접속 하나를 쥔다. 열어 둔 채 잊어도 서버의 접속 자리와 잠금을 계속 쥐지 않게,
 //!   한동안(`IDLE_LIMIT`) 쓰지 않은 접속은 앱이 끊는다. 다만 커밋하지 않은 변경이 있는 접속은 끊지 않는다(사용자가
@@ -16,7 +18,7 @@
 //!   접속이 하나도 없으면 중계 프로그램도 내린다.
 //! - 비밀번호는 `db_vault`가 암호화해 두고, 접속할 때 여기서 꺼내 중계 프로그램의 입력으로만 넘긴다(명령줄·환경 변수 아님).
 
-use crate::db_vault::{self as vault, ConnInfo, ConnInput, MYSQL, ORACLE};
+use crate::db_vault::{self as vault, ConnInfo, ConnInput, MYSQL, ORACLE, SQLITE};
 use cypher_core::sql::{self, Dialect, Kind, Risk};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -26,7 +28,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, LazyLock, Mutex, Once, TryLockError};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, MutexGuard, Once, TryLockError};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 use zeroize::Zeroize;
@@ -46,7 +48,7 @@ const LIST_ROWS: u32 = 5000;
 /// 접속을 기다리는 시간(드라이버의 접속 제한 시간보다 넉넉하게).
 const CONNECT_WAIT: Duration = Duration::from_secs(60);
 /// 중계 프로그램과 주고받는 말의 판 번호(`dbhost`의 Main.VERSION과 같아야 한다).
-const HOST_VERSION: &str = "2";
+const HOST_VERSION: &str = "3";
 const CONNECT_TIMEOUT_MS: &str = "15000";
 /// 닫기를 기다리는 시간. 넘으면 접속을 버린다.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
@@ -152,6 +154,8 @@ struct Failure {
     code: i64,
     /// 접속이 끊겼다(다시 접속해야 한다).
     lost: bool,
+    /// 답이 왔지만 읽지 못했다: 시킨 일은 됐을 수도 있다.
+    unread: bool,
     /// 오류가 난 자리(문장 안의 글자 번호). Oracle만 알려 준다.
     position: Option<usize>,
 }
@@ -174,6 +178,19 @@ static HOST: LazyLock<Mutex<Option<Arc<Host>>>> = LazyLock::new(Default::default
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 중계 프로그램이 보낸 한 줄에서 요청 번호와 답을 꺼낸다. 읽을 수 없는 답은 그 요청의 실패로 바꾼다: 버리면 기다리는 쪽이
+/// 끝없이 기다린다. 답이 아닌 글(Java가 표준 출력에 쓰는 경고 등)이면 `None`. 그 글 뒤에 붙어 온 답은 꺼낸다.
+fn read_answer(line: &[u8]) -> Option<(u64, Value)> {
+    const HEAD: &[u8] = b"{\"id\":";
+    let line = &line[line.windows(HEAD.len()).position(|part| part == HEAD)?..];
+    if let Ok(answer) = serde_json::from_slice::<Value>(line) {
+        return Some((answer["id"].as_u64()?, answer));
+    }
+    let digits = line[HEAD.len()..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let id = std::str::from_utf8(&line[HEAD.len()..HEAD.len() + digits]).ok()?.parse().ok()?;
+    Some((id, json!({ "id": id, "ok": false, "error": { "message": "DB의 답을 읽지 못했습니다. 실행은 끝났을 수 있으니 결과를 확인해 주세요.", "unread": true } })))
 }
 
 /// 떠 있는 중계 프로그램. 없거나 죽었으면 새로 띄운다.
@@ -204,15 +221,17 @@ fn host() -> Result<Arc<Host>, String> {
     let reader = host.clone();
     std::thread::spawn(move || {
         let mut lines = BufReader::with_capacity(1 << 16, stdout);
-        let mut line = String::new();
+        let mut line = Vec::new();
         loop {
             line.clear();
-            match lines.read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
+            // 끝까지 오지 않은 줄은 중계 프로그램이 쓰다가 죽은 것이다.
+            if lines.read_until(b'\n', &mut line).is_err() || line.last() != Some(&b'\n') {
+                break;
             }
-            let Ok(answer) = serde_json::from_str::<Value>(&line) else { continue };
-            let Some(id) = answer.get("id").and_then(Value::as_u64) else { continue };
+            let Some((id, answer)) = read_answer(&line) else { continue };
+            if answer["error"]["unread"].as_bool() == Some(true) {
+                crate::log(&format!("cypher-db: 요청 {id}의 답({}바이트)을 읽지 못했습니다", line.len()));
+            }
             if let Some(waiter) = lock(&reader.waiting).remove(&id) {
                 let _ = waiter.send(answer);
             }
@@ -253,16 +272,21 @@ fn host() -> Result<Arc<Host>, String> {
 
 impl Host {
     /// 요청을 보내고 답을 기다린다. `wait`가 없으면 끝날 때까지 기다린다(오래 걸리는 문장).
-    fn call(&self, mut request: Value, wait: Option<Duration>) -> Result<Value, Failure> {
+    fn call(&self, request: Value, wait: Option<Duration>) -> Result<Value, Failure> {
+        self.call_holding(request, wait, None)
+    }
+
+    /// `held`를 쥔 채 요청을 보내고, 보내면 놓는다(`Session::stop`).
+    fn call_holding(&self, mut request: Value, wait: Option<Duration>, held: Option<MutexGuard<'_, bool>>) -> Result<Value, Failure> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         request["id"] = json!(id);
         let mut line = request.to_string();
-        let answer = self.send(id, &mut line, wait);
+        let answer = self.send(id, &mut line, wait, held);
         line.zeroize();
         answer
     }
 
-    fn send(&self, id: u64, line: &mut String, wait: Option<Duration>) -> Result<Value, Failure> {
+    fn send(&self, id: u64, line: &mut String, wait: Option<Duration>, held: Option<MutexGuard<'_, bool>>) -> Result<Value, Failure> {
         let stopped = || Failure::host("DB 실행 환경이 멈췄습니다. 다시 접속해 주세요.");
         if self.dead.load(Ordering::SeqCst) {
             return Err(stopped());
@@ -274,6 +298,7 @@ impl Host {
             let mut stdin = lock(&self.stdin);
             stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush())
         };
+        drop(held);
         if written.is_err() {
             lock(&self.waiting).remove(&id);
             return Err(stopped());
@@ -300,6 +325,7 @@ impl Host {
             message: error["message"].as_str().unwrap_or("알 수 없는 오류").trim().to_string(),
             code: error["code"].as_i64().unwrap_or(0),
             lost: error["lost"].as_bool() == Some(true),
+            unread: error["unread"].as_bool() == Some(true),
             position: error["position"].as_u64().map(|n| n as usize),
         })
     }
@@ -336,8 +362,9 @@ struct Session {
     dirty: AtomicBool,
     /// MySQL에서 사용자가 `SET autocommit = 1`로 자동 커밋을 켰다.
     autocommit: AtomicBool,
-    /// 여러 문장을 돌리는 중에 취소했다: 남은 문장을 돌리지 않는다.
-    stop: AtomicBool,
+    /// 여러 문장을 돌리는 중에 취소했다: 남은 문장을 돌리지 않는다. 이 표시를 보고 문장을 보낼 때까지, 표시를 세우고 취소를
+    /// 보낼 때까지 쥔다: 표시를 본 뒤에 온 취소가 문장보다 먼저 가서 아무것도 멈추지 못하는 일이 없게 한다.
+    stop: Mutex<bool>,
     lost: AtomicBool,
     /// 사용자의 문장을 돌리는 중이다(끝나야 커밋하지 않은 변경이 있는지 안다): 앱을 닫기 전에 묻는다.
     busy: AtomicBool,
@@ -438,6 +465,9 @@ const LOST: &str = "접속이 끊겼습니다.";
 
 /// 화면에 보일 오류 글. 접속이 끊겨서 난 오류면 그 말을 앞에 적는다(화면은 이 말을 보고 접속 화면으로 돌아간다).
 fn told(session: &Session, failure: Failure) -> String {
+    if session.dialect == Dialect::Sqlite && !session.lost.load(Ordering::SeqCst) {
+        return format!("{}{}", failure.message, sqlite_hint(&failure));
+    }
     if session.lost.load(Ordering::SeqCst) && !failure.message.contains(LOST) && !failure.message.contains("실행 환경이 멈췄습니다") {
         format!("{LOST} 커밋하지 않은 변경은 서버가 되돌렸습니다. ({})", failure.message.lines().next().unwrap_or("").trim())
     } else {
@@ -446,14 +476,18 @@ fn told(session: &Session, failure: Failure) -> String {
 }
 
 impl Session {
-    fn call(&self, op: &str, mut request: Value, wait: Option<Duration>) -> Result<Value, Failure> {
+    fn call(&self, op: &str, request: Value, wait: Option<Duration>) -> Result<Value, Failure> {
+        self.call_holding(op, request, wait, None)
+    }
+
+    fn call_holding(&self, op: &str, mut request: Value, wait: Option<Duration>, held: Option<MutexGuard<'_, bool>>) -> Result<Value, Failure> {
         if self.lost.load(Ordering::SeqCst) {
             return Err(Failure::host("접속이 끊겼습니다. 다시 접속해 주세요."));
         }
         request["op"] = json!(op);
         request["session"] = json!(self.key);
         self.touch();
-        let answer = self.host.call(request, wait);
+        let answer = self.host.call_holding(request, wait, held);
         // 오래 걸린 문장이 끝난 때부터 다시 센다.
         self.touch();
         if answer.as_ref().is_err_and(|failure| failure.lost) {
@@ -530,6 +564,9 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
 
 /// 접속 주소(JDBC URL).
 fn target(info: &ConnInfo) -> String {
+    if info.kind == SQLITE {
+        return format!("jdbc:sqlite:{}", info.database);
+    }
     if !info.url.is_empty() {
         return info.url.clone();
     }
@@ -558,6 +595,9 @@ fn properties(info: &ConnInfo, driver: &Driver) -> Result<HashMap<String, String
         set("oracle.net.CONNECT_TIMEOUT", CONNECT_TIMEOUT_MS);
         // DB 관리자가 세션 목록에서 어떤 프로그램인지 알아볼 수 있게 한다.
         set("v$session.program", "Cypher");
+    } else if info.kind == SQLITE {
+        // 다른 프로그램이 쓰는 동안 잠깐 기다린다.
+        set("busy_timeout", "5000");
     } else {
         set("connectTimeout", CONNECT_TIMEOUT_MS);
         set("connectionAttributes", "program_name:Cypher");
@@ -577,6 +617,14 @@ fn properties(info: &ConnInfo, driver: &Driver) -> Result<HashMap<String, String
     }
     for (key, value) in vault::parse_props(&info.props)? {
         props.insert(key, value);
+    }
+    if info.kind == SQLITE {
+        // 여는 방식은 앱이 정한다: 1은 읽기 전용, 2는 읽기·쓰기. 없는 파일을 새로 만드는 표시(4)는 넣지 않는다(경로를 잘못 적으면
+        // 빈 DB가 생겨 버린다). 확장(DLL)을 불러오는 기능은 켜지 않는다: 가져온 접속 정보로도 켤 수 없어야 한다.
+        for (pinned, value) in [("open_mode", if info.read_only { "1" } else { "2" }), ("enable_load_extension", "false"), ("jdbc.explicit_readonly", "false"), ("jdbc.get_generated_keys", "false")] {
+            props.retain(|key, _| !key.eq_ignore_ascii_case(pinned));
+            props.insert(pinned.into(), value.into());
+        }
     }
     if info.kind == MYSQL {
         // 서버가 이 PC의 파일을 읽어 가거나 받은 값을 객체로 되살리는 기능은 사용자가 적어도 켜지 않는다
@@ -605,8 +653,30 @@ fn connect_hint(info: &ConnInfo, failure: &Failure) -> &'static str {
         "\n서버와 드라이버의 버전이 맞지 않는 경우입니다. 접속 정보에서 드라이버 버전을 바꿔 보세요."
     } else if info.kind == ORACLE && matches!(failure.code, 12505 | 12514) {
         "\n서비스 이름과 SID 가운데 맞는 쪽을 골랐는지 확인하세요."
+    } else if info.kind == SQLITE {
+        sqlite_hint(failure)
     } else {
         ""
+    }
+}
+
+/// SQLite의 오류에 덧붙이는 도움말. 오류 번호의 아래 한 바이트가 큰 갈래다(그 위는 자세한 까닭).
+fn sqlite_hint(failure: &Failure) -> &'static str {
+    match failure.code & 0xff {
+        5 | 6 => "\n다른 프로그램(또는 다른 DB 항목)이 이 파일에 쓰고 있거나 커밋하지 않은 변경을 두고 있습니다. 그쪽을 끝낸 뒤 다시 실행하세요.",
+        8 => "\n읽기 전용으로 열었거나 파일에 쓸 권한이 없습니다.",
+        9 => "\n실행을 중지했습니다.",
+        26 => "\nSQLite DB 파일이 아니거나 암호화된 파일입니다.",
+        1 if failure.message.contains("within a transaction") || failure.message.contains("within transaction") => "\n먼저 커밋하거나 롤백한 뒤 실행하세요.",
+        _ => "",
+    }
+}
+
+fn dialect_for(kind: &str) -> Dialect {
+    match kind {
+        ORACLE => Dialect::Oracle,
+        SQLITE => Dialect::Sqlite,
+        _ => Dialect::MySql,
     }
 }
 
@@ -623,7 +693,10 @@ struct Opened {
 
 /// 접속한다. 접속 목록에는 아직 넣지 않는다.
 fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
-    let dialect = if info.kind == ORACLE { Dialect::Oracle } else { Dialect::MySql };
+    let dialect = dialect_for(&info.kind);
+    if dialect == Dialect::Sqlite && !Path::new(&info.database).is_file() {
+        return Err(format!("DB 파일이 없습니다: {}", info.database));
+    }
     let dir = runtime_dir().ok_or(MISSING)?;
     let (driver, jars) = pick_driver(&dir, info)?;
     let props = properties(info, &driver)?;
@@ -631,9 +704,11 @@ fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
     let key = format!("s{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let id = host.next.fetch_add(1, Ordering::Relaxed);
     let url = target(info);
-    let request = OpenRequest { id, op: "open", session: &key, jars: &jars, driver_class: &driver.class, url: &url, user: &info.user, password, props: &props, read_only: info.read_only, zone: &info.time_zone };
+    // SQLite에는 세션 시간대가 없다.
+    let wanted_zone = if dialect == Dialect::Sqlite { "" } else { info.time_zone.as_str() };
+    let request = OpenRequest { id, op: "open", session: &key, jars: &jars, driver_class: &driver.class, url: &url, user: &info.user, password, props: &props, read_only: info.read_only, zone: wanted_zone };
     let mut line = serde_json::to_string(&request).map_err(|e| e.to_string())?;
-    let answer = host.send(id, &mut line, Some(CONNECT_WAIT));
+    let answer = host.send(id, &mut line, Some(CONNECT_WAIT), None);
     line.zeroize();
     let answer = answer.map_err(|failure| {
         // 기다리다 그만둔 것이면 중계 프로그램은 아직 접속하는 중일 수 있다: 되더라도 바로 닫게 한다(주인 없는 접속을 남기지 않는다).
@@ -643,7 +718,7 @@ fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
     let text = |key: &str| answer[key].as_str().unwrap_or("").to_string();
     // 서버가 시간대 이름을 몰라 시차로 맞췄으면 둘 다 보인다: Asia/Seoul (+09:00).
     let applied = text("zone");
-    let zone = if applied.is_empty() || applied == info.time_zone { info.time_zone.clone() } else { format!("{} ({applied})", info.time_zone) };
+    let zone = if applied.is_empty() || applied == wanted_zone { wanted_zone.to_string() } else { format!("{wanted_zone} ({applied})") };
     let session = Arc::new(Session {
         key,
         host,
@@ -651,16 +726,20 @@ fn establish(info: &ConnInfo, password: &str) -> Result<Opened, String> {
         read_only: info.read_only,
         dirty: AtomicBool::new(false),
         autocommit: AtomicBool::new(false),
-        stop: AtomicBool::new(false),
+        stop: Mutex::new(false),
         lost: AtomicBool::new(false),
         busy: AtomicBool::new(false),
         xa: AtomicBool::new(false),
         zone: Mutex::new(zone.clone()),
-        applied_zone: Mutex::new(if applied.is_empty() { info.time_zone.clone() } else { applied }),
+        applied_zone: Mutex::new(if applied.is_empty() { wanted_zone.to_string() } else { applied }),
         turn: Mutex::new(()),
         used: Mutex::new(Instant::now()),
     });
-    let mut schema = if dialect == Dialect::Oracle { text("schema") } else { text("catalog") };
+    let mut schema = match dialect {
+        Dialect::Oracle => text("schema"),
+        Dialect::MySql => text("catalog"),
+        Dialect::Sqlite => "main".to_string(),
+    };
     if dialect == Dialect::Oracle {
         // PL/SQL의 DBMS_OUTPUT 글을 받을 수 있게 켜 둔다(권한이 없으면 그냥 둔다).
         let _ = session.call("exec", json!({ "sql": "BEGIN DBMS_OUTPUT.ENABLE(NULL); END;" }), None);
@@ -740,7 +819,7 @@ fn sweep(limit: Duration, tell: &dyn Fn(Closed)) {
                 continue;
             }
         }
-        session.stop.store(true, Ordering::SeqCst);
+        *lock(&session.stop) = true;
         tell(Closed { handle, why: if lost { "lost" } else { "idle" }, minutes: limit.as_secs().div_ceil(60) });
         discard(&session);
     }
@@ -802,7 +881,7 @@ pub async fn db_reset() -> Result<usize, String> {
             sessions.drain().map(|(_, session)| session).collect()
         };
         for session in &orphans {
-            session.stop.store(true, Ordering::SeqCst);
+            *lock(&session.stop) = true;
             discard(session);
         }
         Ok(orphans.len())
@@ -819,9 +898,9 @@ pub struct Connected {
     /// 접속에 쓴 드라이버 버전.
     driver: String,
     user: String,
-    /// 지금 스키마(Oracle)나 데이터베이스(MySQL). 없으면 빈 글.
+    /// 지금 스키마(Oracle)나 데이터베이스(MySQL). 없으면 빈 글. SQLite는 연 파일을 가리키는 이름(main).
     schema: String,
-    /// 세션 시간대(실제로 맞춘 것)와 그 안내.
+    /// 세션 시간대(실제로 맞춘 것)와 그 안내. SQLite에는 없다(빈 글).
     zone: String,
     zone_note: String,
     /// 쓰지 않으면 스스로 끊는 시간(분).
@@ -838,7 +917,9 @@ pub async fn db_connect(app: tauri::AppHandle, id: String, password: Option<Stri
         let mut typed = password;
         let opened = vault::open_at(&vault::vault_path(), &id);
         let result = opened.and_then(|opened| {
-            let password = typed.as_deref().filter(|p| !p.is_empty()).or(opened.password.as_deref().map(String::as_str)).ok_or("비밀번호를 입력하세요.")?;
+            let password = typed.as_deref().filter(|p| !p.is_empty()).or(opened.password.as_deref().map(String::as_str));
+            // SQLite에는 비밀번호가 없다.
+            let password = if opened.info.kind == SQLITE { "" } else { password.ok_or("비밀번호를 입력하세요.")? };
             let made = establish(&opened.info, password)?;
             let handle = NEXT.fetch_add(1, Ordering::Relaxed);
             {
@@ -871,9 +952,13 @@ pub async fn db_conn_test(app: tauri::AppHandle, input: ConnInput) -> Result<Str
         // 접속 테스트만 해도 중계 프로그램이 뜬다: 쓰지 않으면 내리게 살핌 스레드를 띄운다.
         watch(&app);
         let opened = vault::draft_at(&vault::vault_path(), &input)?;
-        let password = opened.password.as_deref().map(String::as_str).ok_or("비밀번호를 입력하세요.")?;
+        let password = opened.password.as_deref().map(String::as_str);
+        let password = if opened.info.kind == SQLITE { "" } else { password.ok_or("비밀번호를 입력하세요.")? };
         let made = establish(&opened.info, password)?;
         discard(&made.session);
+        if opened.info.kind == SQLITE {
+            return Ok(format!("열었습니다: {} (드라이버 {})", made.product, made.driver));
+        }
         let note = if made.zone_note.is_empty() { String::new() } else { format!("\n{}", made.zone_note) };
         Ok(format!("접속했습니다: {} (드라이버 {}, 시간대 {}){note}", made.product, made.driver, made.zone))
     })
@@ -885,7 +970,7 @@ pub async fn db_conn_test(app: tauri::AppHandle, input: ConnInput) -> Result<Str
 pub async fn db_disconnect(handle: u32) -> Result<(), String> {
     blocking(move || {
         let Some(session) = lock(&SESSIONS).remove(&handle) else { return Ok(()) };
-        session.stop.store(true, Ordering::SeqCst);
+        *lock(&session.stop) = true;
         discard(&session);
         Ok(())
     })
@@ -897,8 +982,9 @@ pub async fn db_disconnect(handle: u32) -> Result<(), String> {
 pub async fn db_cancel(handle: u32) -> Result<(), String> {
     blocking(move || {
         let session = session(handle)?;
-        session.stop.store(true, Ordering::SeqCst);
-        session.host.call(json!({ "op": "cancel", "session": session.key }), Some(CLOSE_WAIT)).map(|_| ()).map_err(|e| e.message)
+        let mut stop = lock(&session.stop);
+        *stop = true;
+        session.host.call_holding(json!({ "op": "cancel", "session": session.key }), Some(CLOSE_WAIT), Some(stop)).map(|_| ()).map_err(|e| e.message)
     })
     .await
 }
@@ -921,7 +1007,7 @@ async fn finish(handle: u32, op: &'static str) -> Result<State, String> {
             let message = told(&session, failure);
             // 커밋이 실패하면 서버가 트랜잭션을 통째로 되돌렸을 수 있다(Oracle의 지연 제약 위반 등): 남은 변경이 있는지
             // 서버에 다시 맞춘다. 맞추지 않으면 "미커밋"이 남고, 다시 누른 [커밋]이 빈 트랜잭션을 커밋해 성공으로 보인다.
-            settle(&session, false);
+            settle(&session, false, false);
             return Err(message);
         }
         session.dirty.store(false, Ordering::SeqCst);
@@ -980,6 +1066,8 @@ pub async fn db_schemas(handle: u32) -> Result<Listed, String> {
             // 볼 수 있는 테이블이나 뷰가 하나라도 있는 스키마만.
             Dialect::Oracle => "SELECT owner FROM (SELECT owner FROM all_tables UNION SELECT owner FROM all_views) ORDER BY owner",
             Dialect::MySql => "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name",
+            // 연 파일(main), 임시 객체를 만들었으면 temp, ATTACH로 붙인 파일들.
+            Dialect::Sqlite => "SELECT name FROM pragma_database_list ORDER BY seq",
         };
         let (rows, more) = session.query(sql, &[], LIST_ROWS, None)?;
         let nodes = rows.into_iter().filter_map(|row| row.into_iter().next().flatten()).map(|name| Node { kind: "schema", name, detail: String::new(), comment: String::new(), key: false }).collect();
@@ -992,12 +1080,19 @@ pub async fn db_schemas(handle: u32) -> Result<Listed, String> {
 #[tauri::command]
 pub async fn db_objects(handle: u32, schema: String) -> Result<Listed, String> {
     blocking(listing(handle, move |session| {
+        let master;
         let sql = match session.dialect {
+            Dialect::Sqlite => {
+                // 스키마 이름은 값으로 묶을 수 없다. 이름이 sqlite_로 시작하는 것은 SQLite가 안에서 쓰는 테이블이다.
+                master = format!("SELECT name, type, NULL FROM {}.sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite~_%' ESCAPE '~' ORDER BY type, name", sql::quote_name(&schema, Dialect::Sqlite));
+                master.as_str()
+            }
             // 휴지통에 든 것(BIN$…)은 뺀다.
             Dialect::Oracle => "SELECT table_name, table_type, comments FROM all_tab_comments WHERE owner = ? AND table_name NOT LIKE 'BIN$%' ORDER BY table_type, table_name",
             Dialect::MySql => "SELECT table_name, table_type, table_comment FROM information_schema.tables WHERE table_schema = ? ORDER BY table_type, table_name",
         };
-        let (rows, more) = session.query(sql, &[&schema], LIST_ROWS, None)?;
+        let params: &[&str] = if session.dialect == Dialect::Sqlite { &[] } else { &[&schema] };
+        let (rows, more) = session.query(sql, params, LIST_ROWS, None)?;
         let nodes = rows
             .into_iter()
             .filter_map(|row| {
@@ -1074,6 +1169,25 @@ pub async fn db_columns(handle: u32, schema: String, table: String) -> Result<Li
                     })
                     .collect()
             }
+            Dialect::Sqlite => {
+                // hidden: 1은 가상 테이블의 숨은 열, 2·3은 계산해서 만드는 열(GENERATED)이다.
+                let sql = "SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo(?, ?) WHERE hidden <> 1 ORDER BY cid";
+                let (rows, _) = session.query(sql, &[&table, &schema], LIST_ROWS, None)?;
+                rows.into_iter()
+                    .filter_map(|row| {
+                        let cell = |at: usize| row.get(at).cloned().flatten().unwrap_or_default();
+                        let name = row.first().cloned().flatten()?;
+                        let mut detail = cell(1);
+                        if cell(2) == "1" {
+                            detail.push_str(" NOT NULL");
+                        }
+                        if matches!(cell(4).as_str(), "2" | "3") && !detail.to_ascii_uppercase().contains("GENERATED") {
+                            detail.push_str(" GENERATED");
+                        }
+                        Some(Node { kind: "column", name, detail: detail.trim().to_string(), comment: String::new(), key: cell(3) != "0" })
+                    })
+                    .collect()
+            }
         };
         Ok(Listed { nodes, more: false })
     }))
@@ -1092,6 +1206,17 @@ pub async fn db_ddl(handle: u32, schema: String, name: String, view: bool) -> Re
                 let what = if view { "VIEW" } else { "TABLE" };
                 let sql = format!("SHOW CREATE {what} {}.{}", sql::quote_name(&schema, Dialect::MySql), sql::quote_name(&name, Dialect::MySql));
                 session.query(&sql, &[], 1, Some(LONG_CELL)).map(|(rows, _)| rows.into_iter().next().and_then(|row| row.into_iter().nth(1)).flatten())
+            }
+            Dialect::Sqlite => {
+                // 만들 때 쓴 글이 그대로 남아 있다. 그 테이블의 색인과 트리거도 함께 보인다(저절로 생긴 색인은 글이 없다).
+                let sql = format!(
+                    "SELECT sql FROM {}.sqlite_master WHERE sql IS NOT NULL AND ((name = ? AND type IN ('table', 'view')) OR (tbl_name = ? AND type IN ('index', 'trigger'))) ORDER BY CASE type WHEN 'index' THEN 1 WHEN 'trigger' THEN 2 ELSE 0 END, name",
+                    sql::quote_name(&schema, Dialect::Sqlite)
+                );
+                session.query(&sql, &[&name, &name], LIST_ROWS, Some(LONG_CELL)).map(|(rows, _)| {
+                    let parts: Vec<String> = rows.into_iter().filter_map(|row| row.into_iter().next().flatten()).map(|text| format!("{};", text.trim_end().trim_end_matches(';'))).collect();
+                    (!parts.is_empty()).then(|| parts.join("\n\n"))
+                })
             }
         };
         session.release();
@@ -1117,6 +1242,9 @@ pub struct Problem {
     code: i64,
     /// 오류가 난 자리(편집기 글에서의 UTF-16 자리). 서버가 알려 줄 때만.
     position: Option<usize>,
+    /// 답을 읽지 못했을 뿐이다(문장은 됐을 수 있다).
+    #[serde(skip)]
+    unread: bool,
 }
 
 /// 돌린 문장 하나.
@@ -1206,11 +1334,13 @@ fn track(session: &Session, statement: &sql::Statement) {
     }
 }
 
-/// 문장들을 돌린 뒤 상태를 서버에 맞춘다.
-fn settle(session: &Session, touched_session: bool) {
+/// 문장들을 돌린 뒤 상태를 서버에 맞춘다. `failed_call`은 마지막 문장이 도중에 실패했을 수 있는 프로시저 호출이라는 뜻이다.
+/// 그 프로시저가 실패하기 전까지 한 변경을 여기서 되돌렸으면 참.
+fn settle(session: &Session, touched_session: bool, failed_call: bool) -> bool {
     if session.lost.load(Ordering::SeqCst) {
-        return;
+        return false;
     }
+    let mut undone = false;
     match session.dialect {
         // Oracle은 열린 트랜잭션이 있는지 바로 알려 준다(PL/SQL 블록이 안에서 커밋했는지, 조회만 했는지를 가린다).
         Dialect::Oracle => {
@@ -1244,9 +1374,24 @@ fn settle(session: &Session, touched_session: bool) {
                     session.zone_now(cell(1));
                 }
             }
+            // 변경이 없던 접속에서 실패한 프로시저는 그때까지 한 변경을 열린 트랜잭션에 남긴다. 아래에서 되돌리므로 그 사실을 알린다.
+            // 자동 커밋을 켠 접속은 되돌리지 않으므로 커밋하지 않은 변경으로 적는다(프로시저가 START TRANSACTION을 했다).
+            if failed_call && !session.dirty.load(Ordering::SeqCst) && session.call("state", json!({}), None).is_ok_and(|answer| answer["txn"].as_bool() == Some(true)) {
+                undone = !session.autocommit.load(Ordering::SeqCst);
+                session.dirty.store(!undone, Ordering::SeqCst);
+            }
             session.release();
         }
+        // 열린 트랜잭션이 있으면 커밋하지 않은 변경(이나 사용자가 BEGIN으로 잡은 잠금)이 있다.
+        Dialect::Sqlite => {
+            if let Ok(answer) = session.call("state", json!({}), None) {
+                if let Some(open) = answer["txn"].as_bool() {
+                    session.dirty.store(open, Ordering::SeqCst);
+                }
+            }
+        }
     }
+    undone
 }
 
 fn refuse_read_only(session: &Session, statements: &[sql::Statement]) -> Result<(), String> {
@@ -1259,7 +1404,8 @@ fn refuse_read_only(session: &Session, statements: &[sql::Statement]) -> Result<
     }
 }
 
-fn execute(session: &Session, statement: &sql::Statement, source: &str, page: u32) -> Done {
+/// `stop`은 멈춤 표시를 보고 쥔 것이다: 문장을 보내면 놓는다.
+fn execute(session: &Session, statement: &sql::Statement, places: &mut sql::Places, page: u32, stop: MutexGuard<'_, bool>) -> Done {
     let dialect = session.dialect;
     // Oracle은 결과를 열어 두고 이어 읽는다. MySQL은 서버에 줄 수를 정해 주고 다 받은 뒤 닫는다
     // (열어 두면 그 접속으로 다른 문장을 돌릴 수 없고, 서버 쪽 커서는 결과 전체를 임시 테이블로 만든다).
@@ -1271,11 +1417,14 @@ fn execute(session: &Session, statement: &sql::Statement, source: &str, page: u3
     let whole = dialect == Dialect::MySql && statement.locks(dialect);
     let text = wire_text(statement, dialect);
     let rewritten = text != statement.text;
-    let answer = session.call("exec", json!({ "sql": text, "page": page, "keep": keep, "output": output, "whole": whole }), None);
+    let begin = dialect == Dialect::Sqlite && statement.needs_begin();
+    let answer = session.call_holding("exec", json!({ "sql": text, "page": page, "keep": keep, "output": output, "whole": whole, "begin": begin }), None, Some(stop));
+    let (start, line) = places.at(statement.start);
+    let (end, _) = places.at(statement.end);
     let mut done = Done {
-        start: sql::byte_to_utf16(source, statement.start),
-        end: sql::byte_to_utf16(source, statement.end),
-        line: source[..statement.start.min(source.len())].matches('\n').count() + 1,
+        start,
+        end,
+        line,
         kind: kind_name(statement.kind),
         sql: text,
         ms: 0,
@@ -1292,12 +1441,23 @@ fn execute(session: &Session, statement: &sql::Statement, source: &str, page: u3
             done.warnings = answer["warnings"].as_array().map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             done.output = answer["output"].as_str().map(str::to_string);
             done.requery = !keep && statement.kind == Kind::Query && !statement.locks(dialect);
+            if dialect == Dialect::Sqlite && statement.kind != Kind::Dml {
+                // SQLite는 "마지막으로 바뀐 줄 수"를 돌려주어, 줄을 바꾸지 않는 문장 뒤에도 앞 문장의 수가 온다.
+                for result in done.results.iter_mut().filter(|result| result["kind"] == "count") {
+                    result["count"] = json!(0);
+                }
+            }
             track(session, statement);
         }
         Err(failure) => {
             // 서버가 알려 준 자리는 보낸 글에서의 글자 번호다: 글을 바꿔 보냈으면 맞지 않는다.
             let position = failure.position.filter(|_| !rewritten).map(|at| done.start + at).filter(|at| *at <= done.end);
-            done.error = Some(Problem { message: failure.message, code: failure.code, position });
+            let hint = if dialect == Dialect::Sqlite { sqlite_hint(&failure) } else { "" };
+            done.error = Some(Problem { message: format!("{}{hint}", failure.message), code: failure.code, position, unread: failure.unread });
+            // 답을 읽지 못한 문장은 됐을 수도 있다: 변경이 남았다고 보고 서버에 물어 맞춘다(`settle`). 없다고 보면 되돌려 버릴 수 있다.
+            if failure.unread && statement.opens_transaction(dialect) {
+                session.dirty.store(true, Ordering::SeqCst);
+            }
             // 오류로 끝난 블록이 그 전에 찍은 줄이 정작 필요한 줄이다.
             if output && !session.lost.load(Ordering::SeqCst) {
                 done.output = session.call("output", json!({}), None).ok().and_then(|answer| answer["output"].as_str().map(str::to_string));
@@ -1318,7 +1478,7 @@ pub async fn db_run(handle: u32, source: String, start: usize, end: usize, mode:
         let session = session(handle)?;
         let _busy = Busy::of(&session);
         // 차례를 기다리는 동안 누른 [중지]도 듣는다: 표시는 기다리기 전에 내린다.
-        session.stop.store(false, Ordering::SeqCst);
+        *lock(&session.stop) = false;
         let _turn = lock(&session.turn);
         let dialect = session.dialect;
         let page = page.unwrap_or(PAGE).clamp(1, MAX_PAGE);
@@ -1347,12 +1507,16 @@ pub async fn db_run(handle: u32, source: String, start: usize, end: usize, mode:
             return Err(format!("한 번에 {MAX_STATEMENTS}개 문장까지 실행합니다(지금 {}개).", statements.len()));
         }
         refuse_read_only(&session, &statements)?;
+        if let Some((statement, name)) = statements.iter().find_map(|statement| statement.unbound(dialect).map(|name| (statement, name))) {
+            return Err(format!("값이 정해지지 않은 자리({name})가 있습니다. SQLite는 이것을 NULL로 보므로 실행하지 않았습니다. 값을 직접 적어 주세요: {}", head(&statement.text)));
+        }
         if !confirmed {
             let confirm: Vec<Ask> = statements
                 .iter()
                 .filter_map(|statement| {
                     let reason = match statement.risk(dialect)? {
                         Risk::NoWhere => "WHERE가 없어 테이블의 모든 줄이 바뀌거나 지워집니다.",
+                        Risk::Drop if dialect == Dialect::Sqlite => "객체를 지웁니다(DROP). 커밋하면 되돌릴 수 없습니다.",
                         Risk::Drop => "객체를 지웁니다(DROP). 되돌릴 수 없습니다.",
                         Risk::Truncate => "테이블의 모든 줄을 지웁니다(TRUNCATE). 되돌릴 수 없습니다.",
                     };
@@ -1363,28 +1527,67 @@ pub async fn db_run(handle: u32, source: String, start: usize, end: usize, mode:
                 return Ok(Ran { confirm, statements: Vec::new(), skipped: 0, state: session.state() });
             }
         }
-        let mut done = Vec::with_capacity(statements.len());
+        let mut done: Vec<Done> = Vec::with_capacity(statements.len());
+        let mut places = sql::Places::new(&source);
         let mut touched_session = false;
+        // 오류로 끝난 문장이 커밋하지 않은 변경이 있을 때 돌았으면 그 문장의 종류.
+        let mut failed_over: Option<Kind> = None;
+        // 변경이 없던 접속에서 프로시저 호출이 오류로 끝났다.
+        let mut failed_call = false;
         for statement in &statements {
-            if session.stop.load(Ordering::SeqCst) {
+            let stop = lock(&session.stop);
+            if *stop {
                 break;
             }
             if dialect == Dialect::MySql && statement.first_word(dialect) == "XA" {
                 session.xa.store(true, Ordering::SeqCst);
             }
-            let one = execute(&session, statement, &source, page);
+            let held = session.dirty.load(Ordering::SeqCst);
+            let one = execute(&session, statement, &mut places, page, stop);
             let failed = one.error.is_some();
+            // 답을 읽지 못한 것은 실패한 것이 아닐 수 있어 앞의 변경이 어떻게 됐다고 말하지 않는다.
+            let known = one.error.as_ref().is_some_and(|problem| !problem.unread);
+            failed_over = (known && held).then_some(statement.kind);
+            failed_call = known && !held && (statement.kind == Kind::Call || statement.first_word(dialect) == "EXECUTE");
             touched_session |= statement.kind == Kind::Session && !failed;
             done.push(one);
             if failed {
                 break;
             }
         }
-        settle(&session, touched_session);
+        let undone = settle(&session, touched_session, failed_call);
+        if let Some(problem) = done.last_mut().and_then(|one| one.error.as_mut()).filter(|_| undone) {
+            problem.message.push_str("\n▲ 오류가 나기 전까지 프로시저가 바꾼 것은 되돌렸습니다(롤백).");
+        }
+        // 앞서 한 변경까지 없어졌거나 커밋된 것을 말없이 넘기지 않는다: 그 뒤의 [커밋]은 할 일이 없어도 성공으로 보인다.
+        if let (Some(kind), Some(problem)) = (failed_over, done.last_mut().and_then(|one| one.error.as_mut())) {
+            if !session.dirty.load(Ordering::SeqCst) && !session.lost.load(Ordering::SeqCst) {
+                problem.message.push_str(lost_changes(dialect, kind, problem.code));
+            }
+        }
         Ok(Ran { confirm: Vec::new(), skipped: statements.len() - done.len(), statements: done, state: session.state() })
     })
     .await
 }
+
+/// 커밋하지 않은 변경이 있던 접속에서 문장이 오류로 끝난 뒤 열린 트랜잭션이 없을 때의 안내.
+/// - SQLite: 쓰는 문장을 중지하거나 디스크가 가득 차면 트랜잭션이 통째로 되돌아간다.
+/// - MySQL: 교착 상태도 통째로 되돌린다. DDL은 실패해도 그 앞에서 하던 일을 커밋한다. 프로시저는 안에서 커밋했을 수도 롤백했을
+///   수도 있고(START TRANSACTION·DDL도 커밋한다), LOCK TABLES 같은 문장도 스스로 커밋한다: 어느 쪽인지 알 수 없으면 단정하지 않는다.
+/// - Oracle: DDL은 실패해도 그 앞에서 커밋한다(다른 문장은 그 문장만 되돌린다).
+fn lost_changes(dialect: Dialect, kind: Kind, code: i64) -> &'static str {
+    const UNDONE: &str = "\n▲ 앞서 실행한 커밋하지 않은 변경도 함께 되돌아갔습니다. 다시 실행해야 합니다.";
+    match (dialect, kind) {
+        (Dialect::Oracle | Dialect::MySql, Kind::Ddl) => "\n▲ 앞서 실행한 커밋하지 않은 변경은 커밋됐습니다(DDL은 실패해도 그 앞에서 커밋합니다).",
+        (Dialect::Sqlite, _) => UNDONE,
+        (Dialect::MySql, Kind::Dml | Kind::Query) if code == MYSQL_DEADLOCK => UNDONE,
+        (Dialect::MySql, _) => "\n▲ 앞서 실행한 변경은 이미 커밋됐거나 되돌아갔을 수 있습니다. 다시 실행하기 전에 데이터를 확인하세요.",
+        _ => "",
+    }
+}
+
+/// 교착 상태(ER_LOCK_DEADLOCK): 서버가 트랜잭션을 통째로 되돌린다.
+const MYSQL_DEADLOCK: i64 = 1213;
 
 /// 조회 하나만 든 글인지 본다(다시 돌리기·내보내기는 조회에만 쓴다).
 fn single_query(session: &Session, text: &str) -> Result<sql::Statement, String> {
@@ -1401,14 +1604,15 @@ pub async fn db_requery(handle: u32, sql: String, page: u32) -> Result<Ran, Stri
     blocking(move || {
         let session = session(handle)?;
         let _busy = Busy::of(&session);
-        session.stop.store(false, Ordering::SeqCst);
+        *lock(&session.stop) = false;
         let _turn = lock(&session.turn);
         let statement = single_query(&session, &sql)?;
-        if session.stop.load(Ordering::SeqCst) {
+        let stop = lock(&session.stop);
+        if *stop {
             return Err("실행을 중지했습니다.".into());
         }
-        let done = execute(&session, &statement, &sql, page.clamp(1, MAX_PAGE));
-        settle(&session, false);
+        let done = execute(&session, &statement, &mut sql::Places::new(&sql), page.clamp(1, MAX_PAGE), stop);
+        settle(&session, false, false);
         Ok(Ran { confirm: Vec::new(), statements: vec![done], skipped: 0, state: session.state() })
     })
     .await
@@ -1464,12 +1668,13 @@ pub async fn db_export(handle: u32, sql: String, name: String) -> Result<Option<
         let path = path.to_string_lossy().into_owned();
         // 내보내는 동안은 바쁜 것이다: 창을 닫을 때 묻는다(묻지 않고 닫으면 내보내기가 중간에 끊긴다).
         let _busy = Busy::of(&session);
-        session.stop.store(false, Ordering::SeqCst);
+        *lock(&session.stop) = false;
         let _turn = lock(&session.turn);
-        if session.stop.load(Ordering::SeqCst) {
+        let stop = lock(&session.stop);
+        if *stop {
             return Err("내보내기를 중지했습니다.".into());
         }
-        let answer = session.call("export", json!({ "sql": statement.text, "path": path, "stream": session.dialect == Dialect::MySql }), None);
+        let answer = session.call_holding("export", json!({ "sql": statement.text, "path": path, "stream": session.dialect == Dialect::MySql }), None, Some(stop));
         session.release();
         let answer = answer.map_err(|e| told(&session, e))?;
         Ok(Some(Exported { path, rows: answer["rows"].as_u64().unwrap_or(0), ms: answer["ms"].as_u64().unwrap_or(0) }))
@@ -1480,10 +1685,10 @@ pub async fn db_export(handle: u32, sql: String, name: String) -> Result<Option<
 // ───────────────────────── 글 다루기 ─────────────────────────
 
 fn dialect_of(kind: &str) -> Dialect {
-    if kind == MYSQL {
-        Dialect::MySql
-    } else {
-        Dialect::Oracle
+    match kind {
+        MYSQL => Dialect::MySql,
+        SQLITE => Dialect::Sqlite,
+        _ => Dialect::Oracle,
     }
 }
 
@@ -1513,12 +1718,14 @@ pub fn db_quote(names: Vec<String>, kind: String) -> Vec<String> {
     names.iter().map(|name| quote_if_needed(name, dialect)).collect()
 }
 
-/// 따옴표 없이 써도 같은 이름을 가리키면 그대로 둔다: Oracle은 대문자·숫자·`_$#`만, MySQL은 영문자·숫자·`_$`만.
+/// 따옴표 없이 써도 같은 이름을 가리키면 그대로 둔다: Oracle은 대문자·숫자·`_$#`만, MySQL은 영문자·숫자·`_$`만,
+/// SQLite는 거기에 한글 같은 ASCII 밖의 글자도 된다.
 fn quote_if_needed(name: &str, dialect: Dialect) -> String {
     let first = name.chars().next();
     let plain = match dialect {
         Dialect::Oracle => first.is_some_and(|c| c.is_ascii_uppercase()) && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '_' | '$' | '#')),
         Dialect::MySql => first.is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$')),
+        Dialect::Sqlite => first.is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c.is_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || c.is_alphanumeric()),
     };
     // 예약어와 같은 이름은 감싼다.
     if plain && !sql::keywords(dialect).iter().any(|word| word.eq_ignore_ascii_case(name)) {
@@ -1569,6 +1776,33 @@ mod tests {
     }
 
     #[test]
+    fn 읽지_못한_답도_그_요청을_끝낸다() {
+        let read = |line: &[u8]| read_answer(line);
+        let (id, answer) = read(b"{\"id\":7,\"ok\":true,\"ms\":3}\n").unwrap();
+        assert_eq!((id, answer["ok"].as_bool(), answer["ms"].as_u64()), (7, Some(true), Some(3)));
+        // 반쪽 이모지(짝 없는 서로게이트), 깨진 UTF-8, 도중에 끊긴 글.
+        for line in [&b"{\"id\":12,\"ok\":true,\"rows\":[[\"a\\ud83d\"]]}\n"[..], b"{\"id\":12,\"ok\":true,\"x\":\"\xf0\x9f\"}\n", b"{\"id\":12,\"ok\":tr\n"] {
+            let (id, answer) = read(line).unwrap();
+            assert_eq!((id, answer["ok"].as_bool(), answer["error"]["unread"].as_bool()), (12, Some(false), Some(true)));
+            // 접속이 끊긴 것은 아니다.
+            assert!(answer["error"]["lost"].is_null() && answer["error"]["message"].as_str().unwrap().contains("읽지 못했습니다"));
+        }
+        // 답이 아닌 글은 건너뛰고, 그 뒤에 붙어 온 답은 꺼낸다. 번호 없는 답은 기다리는 쪽이 없다.
+        assert!(read(b"OpenJDK 64-Bit Server VM warning: x\n").is_none() && read(b"\n").is_none() && read(b"{\"id\":null,\"ok\":false}\n").is_none());
+        assert_eq!(read("경고{\"id\":3,\"ok\":true}\n".as_bytes()).unwrap().0, 3);
+    }
+
+    #[test]
+    fn 앞선_변경이_어떻게_됐는지_모르면_단정하지_않는다() {
+        let undone = |dialect, kind, code| lost_changes(dialect, kind, code).contains("함께 되돌아갔습니다");
+        assert!(undone(Dialect::Sqlite, Kind::Dml, 13) && undone(Dialect::MySql, Kind::Dml, MYSQL_DEADLOCK));
+        for (kind, code) in [(Kind::Call, 1644), (Kind::Call, MYSQL_DEADLOCK), (Kind::Other, 1146), (Kind::Dml, 1205)] {
+            assert!(!undone(Dialect::MySql, kind, code) && lost_changes(Dialect::MySql, kind, code).contains("확인하세요"), "{kind:?} {code}");
+        }
+        assert!(lost_changes(Dialect::MySql, Kind::Ddl, 1050).contains("커밋됐습니다") && lost_changes(Dialect::Oracle, Kind::Dml, 1).is_empty());
+    }
+
+    #[test]
     fn 사용자가_적은_속성이_앱의_것을_덮는다() {
         let driver = Driver { version: "9.7.0".into(), note: String::new(), class: String::new(), files: Vec::new() };
         let mut mysql = info(MYSQL);
@@ -1597,6 +1831,22 @@ useCursorFetch=true".into();
         assert_eq!(props["useServerPrepStmts"], "false");
         assert_eq!(props["useCursorFetch"], "false");
         assert!(!props.contains_key("useserverprepstmts"));
+    }
+
+    #[test]
+    fn sqlite는_파일을_열고_여는_방식은_앱이_정한다() {
+        let mut lite = info(SQLITE);
+        lite.database = "C:\\자료\\app.db".into();
+        assert_eq!(target(&lite), "jdbc:sqlite:C:\\자료\\app.db");
+        lite.props = "OPEN_MODE=6\nenable_load_extension=true\nforeign_keys=true\nbusy_timeout=100".into();
+        let driver = Driver { version: "3.55.0".into(), note: String::new(), class: String::new(), files: Vec::new() };
+        let props = properties(&lite, &driver).unwrap();
+        assert_eq!((props["open_mode"].as_str(), props["enable_load_extension"].as_str(), props["foreign_keys"].as_str(), props["busy_timeout"].as_str()), ("2", "false", "true", "100"));
+        assert!(!props.contains_key("OPEN_MODE") && !props.contains_key("connectTimeout"));
+        lite.read_only = true;
+        assert_eq!(properties(&lite, &driver).unwrap()["open_mode"], "1");
+        // 없는 파일은 중계 프로그램을 띄우기 전에 알린다.
+        assert!(establish(&lite, "").err().unwrap().starts_with("DB 파일이 없습니다"));
     }
 
     #[test]
@@ -1632,6 +1882,10 @@ useCursorFetch=true".into();
         assert_eq!(quote_if_needed("order", Dialect::MySql), "`order`");
         assert_eq!(quote_if_needed("my-table", Dialect::MySql), "`my-table`");
         assert_eq!(quote_if_needed("2024", Dialect::MySql), "`2024`");
+        assert_eq!(quote_if_needed("주문_1", Dialect::Sqlite), "주문_1");
+        assert_eq!(quote_if_needed("Orders", Dialect::Sqlite), "Orders");
+        assert_eq!(quote_if_needed("order", Dialect::Sqlite), "\"order\"");
+        assert_eq!(quote_if_needed("a b", Dialect::Sqlite), "\"a b\"");
     }
 
     #[test]

@@ -616,6 +616,17 @@ pub fn session_close(state: State<'_, AppState>, id: u32) {
     }
 }
 
+/// 화면이 새로 떴다: 새 화면이 모르는 세션과 명령(화면이 죽기 전에 띄운 것)을 모두 끝낸다. 남겨 두면 보이지 않는 채 계속 돌고,
+/// 다시 이어 간 Claude 세션은 같은 대화를 두 프로세스가 쓰게 된다. 앱을 처음 켤 때는 끝낼 것이 없다.
+#[tauri::command(async)]
+pub fn session_reset(state: State<'_, AppState>) -> usize {
+    let orphans: Vec<Arc<Term>> = state.sessions.lock().unwrap().values().cloned().collect();
+    for term in &orphans {
+        term.kill();
+    }
+    orphans.len()
+}
+
 /// 세션 출력을 기록할 파일을 고른다(저장 창). 취소하면 None.
 #[tauri::command]
 pub async fn session_log_pick(name: String, start: Option<String>) -> Option<String> {

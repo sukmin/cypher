@@ -119,6 +119,16 @@ const slash = (path) => String(path).replace(/\\/g, '/');
 const lower = (path) => norm(path).toLowerCase();
 const dirOf = (path) => { const at = norm(path).lastIndexOf('\\'); return at < 0 ? '' : norm(path).slice(0, at); };
 const nameOf = (path) => norm(path).split('\\').pop();
+/** 탭마다 보일 이름: 파일 이름. 이름이 같은 파일이 여럿이면 서로 달라질 때까지 위 폴더를 붙인다. Rust·Java 프로젝트도 쓴다. */
+export function tabNames(paths) {
+  const parts = paths.map((path) => norm(path).split('\\'));
+  const shown = (at, depth) => parts[at].slice(-depth).join('/');
+  return parts.map((own, at) => {
+    let depth = 1;
+    while (depth < own.length && parts.some((_, i) => i !== at && shown(i, depth).toLowerCase() === shown(at, depth).toLowerCase())) depth += 1;
+    return shown(at, depth);
+  });
+}
 
 /** 적은 글이 이름과 얼마나 잘 맞는지(작을수록 잘 맞는다. 맞지 않으면 -1): 똑같음 → 앞부분 → 낱말 머리글자 → 안에 들어 있음 → 글자가 차례로. */
 function matchRank(query, name) {
@@ -161,6 +171,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   let panel = null;               // 아래 결과 창에 보이는 것 { title, hits, truncated, query? }
   let sideWidth = Math.min(600, Math.max(140, Number(saved.side) || 250));
   let findOpen = false, findHits = [], findAt = 0;
+  let restUntil = 0;              // 바뀌었는지 살피는 주기적인 확인을 이때까지 쉰다(check)
   let lastScroll = 0;             // 마지막으로 보던 스크롤 자리(숨기면 브라우저가 맨 위로 되돌린다)
   let heldScroll = null;          // 화면 배치를 다시 짓는 동안 지켜 둔 스크롤 자리(창을 떼었다 붙이면 맨 위로 돌아간다)
   let focusedPath = '';           // 나무에서 키보드로 고른 줄(나무를 다시 그려도 지킨다)
@@ -730,6 +741,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       const changes = await invoke('git_changes', { cwd: root });
       next = { root: norm(changes.root), branch: changes.branch, files: new Map() };
       for (const file of changes.files) {
+        if (file.folder) continue; // 서브모듈: 열거나 비교할 파일이 아니다
         const path = norm(`${next.root}\\${file.path}`);
         next.files.set(lower(path), { status: file.status, untracked: file.untracked, rel: file.path, path });
       }
@@ -1361,6 +1373,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       return;
     }
     if (current && current !== tab) current.top = topLine();
+    if (current !== tab) restUntil = 0; // 쉬는 시간은 앞의 파일 때문에 정한 것이다
     current = tab;
     tab.usedAt = Date.now();
     caret = null;
@@ -1436,16 +1449,13 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   }
 
   function renderTabs() {
-    const names = new Map();
-    for (const tab of tabs) names.set(nameOf(tab.path).toLowerCase(), (names.get(nameOf(tab.path).toLowerCase()) || 0) + 1);
-    $tabs.replaceChildren(...tabs.map((tab) => {
+    const names = tabNames(tabs.map((tab) => tab.path));
+    $tabs.replaceChildren(...tabs.map((tab, at) => {
       const el = make('div', `code-tab${tab === current ? ' on' : ''}`);
       const status = statusClass(tab.path);
       if (status) el.classList.add(status);
       if (tab.gone) el.classList.add('gone'); // 파일이 없어졌다(보던 내용은 그대로 둔다)
-      // 이름이 같은 파일이 여럿 열려 있으면 폴더 이름을 붙여 가린다.
-      const twin = names.get(nameOf(tab.path).toLowerCase()) > 1;
-      el.append(fileIcon(tab.path), make('span', '', twin ? `${nameOf(dirOf(tab.path))}/${nameOf(tab.path)}` : nameOf(tab.path)));
+      el.append(fileIcon(tab.path), make('span', '', names[at]));
       const close = make('button', 'close', '×');
       close.title = '닫기 (가운데 버튼 클릭)';
       close.onclick = (ev) => { ev.stopPropagation(); closeTab(tab); };
@@ -1456,8 +1466,11 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       el.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); tabMenu(tab, ev); };
       return el;
     }));
-    $tabs.querySelector('.code-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    showTab();
   }
+
+  /** 지금 탭이 탭 줄에 보이게 스크롤한다. 가려진 동안에는 듣지 않으므로 다시 보일 때도 부른다. */
+  const showTab = () => $tabs.querySelector('.code-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
   /** 탭의 오른쪽 클릭 메뉴: 탭을 닫는 여러 방법과 그 파일의 경로를 쓰는 일. 닫을 것이 없는 줄은 내지 않는다. */
   function tabMenu(tab, ev) {
@@ -2451,7 +2464,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   let checking = false;
   /** 보고 있는 파일이 바뀌었으면 다시 읽어 그린다(보던 자리는 지킨다). */
   async function check() {
-    const tab = current;
+    const tab = current, started = performance.now();
     if (!tab || checking || disposed) return;
     checking = true;
     try {
@@ -2483,7 +2496,9 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       invoke('code_outline', { path: tab.path }).then((outline) => { tab.outline = outline; markDefs(tab); if (current === tab) { renderOutline(); renderCrumbs(); } }).catch(() => {});
       await loadMarks(tab);
       applyMarks(tab);
-      refreshSoon(); // 바뀐 곳 목록과 이전 내용도 새 내용에 맞춘다
+      if (!gitResting()) refreshSoon(); // 바뀐 곳 목록과 이전 내용도 새 내용에 맞춘다(쉬는 중이면 다음 주기에)
+      // 계속 자라는 큰 로그: 읽고 그리는 데 걸린 시간의 열 배를 쉰다(그때마다 화면이 멈추고 CPU를 계속 쓰지 않게).
+      if (tab === current) restUntil = performance.now() + (performance.now() - started) * 10;
     } catch { /* 읽지 못하면 다음에 다시 본다 */ } finally {
       checking = false;
     }
@@ -2529,6 +2544,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       // 색인은 처음 보일 때 만든다(앱을 켤 때 숨겨진 코드 항목까지 한꺼번에 색인하지 않게). 만드는 동안에도 파일은 볼 수 있다.
       if (!indexRoot && root) loadIndex(true);
       if (Math.abs($scroll.scrollTop - lastScroll) > 1) $scroll.scrollTop = lastScroll;
+      showTab();
       check();
       refreshSoon();
       refreshIndexSoon(false); // 숨겨져 있던 동안 바뀐 것(git이 못 알아채는 것도)을 색인에 반영한다
@@ -2537,7 +2553,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     }
   });
   watcher.observe($scroll);
-  const watchTimer = setInterval(() => { if (shown && !document.hidden) check(); }, WATCH_MS);
+  const watchTimer = setInterval(() => { if (shown && !document.hidden && performance.now() >= restUntil) check(); }, WATCH_MS);
   const slowTimer = setInterval(() => {
     if (!shown || document.hidden) return;
     if (!gitResting()) refreshSoon();

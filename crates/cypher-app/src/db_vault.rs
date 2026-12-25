@@ -1,12 +1,14 @@
-//! 저장한 DB 접속 정보: 종류(Oracle·MySQL)·주소·계정과 암호화한 비밀번호를 `%APPDATA%\cypher\db\connections.json`에 둔다.
+//! 저장한 DB 접속 정보: 종류(Oracle·MySQL·SQLite)·주소·계정과 암호화한 비밀번호를 `%APPDATA%\cypher\db\connections.json`에 둔다.
 //!
 //! - 비밀번호는 선택이다. 저장하지 않으면 접속할 때마다 묻는다.
 //! - 비밀번호는 파일에 그대로 적지 않는다: S3 키·SSH 비밀번호와 같은 Windows 계정 잠금(DPAPI)으로 암호화해 적는다.
 //!   그 접속 정보의 번호에 묶어 잠그므로 다른 줄의 덩어리를 옮겨 붙여 쓰지 못하고, 파일만 복사해 가서는 풀 수 없다.
 //! - 화면에는 비밀번호를 돌려주지 않는다. 접속할 때 앱이 이 파일에서 직접 꺼내 쓴다(`open_at`).
 //! - 주소나 사용자 이름을 고치면 저장해 둔 비밀번호는 버린다: 그 비밀번호는 다른 서버·계정의 것이다.
+//! - SQLite는 서버가 아니라 이 PC에서 여는 파일이다: DB 파일의 전체 경로(`database` 칸)만 두고 주소·계정·비밀번호·시간대는 없다.
 
 use base64::Engine;
+use crate::s3_vault::{pair_rows, secret_tie};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -24,6 +26,7 @@ const MAX_LONG: usize = 4000;
 
 pub const ORACLE: &str = "oracle";
 pub const MYSQL: &str = "mysql";
+pub const SQLITE: &str = "sqlite";
 /// 정하지 않았을 때의 세션 시간대.
 pub const DEFAULT_ZONE: &str = "Asia/Seoul";
 
@@ -40,7 +43,7 @@ struct Stored {
     id: String,
     #[serde(default)]
     name: String,
-    /// "oracle" 또는 "mysql".
+    /// "oracle", "mysql", "sqlite".
     kind: String,
     #[serde(default)]
     host: String,
@@ -52,7 +55,7 @@ struct Stored {
     service: String,
     #[serde(default)]
     sid: bool,
-    /// MySQL: 접속하자마자 고를 데이터베이스(선택).
+    /// MySQL: 접속하자마자 고를 데이터베이스(선택). SQLite: DB 파일의 전체 경로.
     #[serde(default)]
     database: String,
     /// 직접 적은 접속 주소(JDBC URL). 있으면 주소·포트·서비스 대신 이것으로 접속한다.
@@ -239,10 +242,53 @@ fn percent_decoded(text: &str) -> String {
     out
 }
 
+/// SQLite DB 파일의 경로를 다듬는다. 탐색기의 "경로로 복사"가 붙이는 따옴표는 뗀다.
+fn sqlite_file(text: &str) -> Result<String, String> {
+    let text = plain(text, "DB 파일 경로", MAX_LONG)?;
+    let path = text.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(&text).trim().to_string();
+    if path.is_empty() {
+        return Err("DB 파일 경로가 비어 있습니다.".into());
+    }
+    let bytes = path.as_bytes();
+    let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    let share = path.starts_with("\\\\") || path.starts_with("//");
+    if !drive && !share {
+        return Err("DB 파일은 전체 경로로 적습니다(예: C:\\자료\\app.db).".into());
+    }
+    // `?` 뒤는 드라이버가 설정으로 읽는다. Windows의 파일 이름에 쓸 수 없는 글자이므로 모두 막는다.
+    if path.chars().skip(2).any(|c| matches!(c, '?' | '*' | '<' | '>' | '|' | '"' | ':')) {
+        return Err("DB 파일 경로에 쓸 수 없는 글자가 있습니다(? * < > | \" :).".into());
+    }
+    Ok(path)
+}
+
+/// SQLite 접속 정보를 다듬는다: 이름, 파일, 읽기 전용, 드라이버, 추가 속성만 있다(다른 칸에 적힌 것은 버린다).
+fn check_sqlite(input: &ConnInput) -> Result<Stored, String> {
+    if input.props.chars().count() > MAX_LONG {
+        return Err(format!("추가 속성이 너무 깁니다({MAX_LONG}자까지)."));
+    }
+    parse_props(&input.props)?;
+    if !input.password.is_empty() {
+        return Err("SQLite 접속 정보에는 비밀번호가 없습니다.".into());
+    }
+    Ok(Stored {
+        name: input.name.trim().chars().filter(|c| !c.is_control()).take(80).collect(),
+        kind: SQLITE.into(),
+        database: sqlite_file(&input.database)?,
+        driver: plain(&input.driver, "드라이버 버전", 40)?,
+        read_only: input.read_only,
+        props: input.props.trim().to_string(),
+        ..Stored::default()
+    })
+}
+
 fn check(input: &ConnInput) -> Result<Stored, String> {
     let kind = input.kind.trim().to_ascii_lowercase();
+    if kind == SQLITE {
+        return check_sqlite(input);
+    }
     if kind != ORACLE && kind != MYSQL {
-        return Err("DB 종류는 Oracle이나 MySQL이어야 합니다.".into());
+        return Err("DB 종류는 Oracle, MySQL, SQLite 가운데 하나여야 합니다.".into());
     }
     let url = plain(&input.url, "접속 주소(JDBC URL)", MAX_LONG)?;
     let host = plain(&input.host, "주소", MAX_FIELD)?;
@@ -531,10 +577,12 @@ impl Drop for PlainDb {
     }
 }
 
-/// 화면과 기록에 적는 이름: 붙인 이름, 없으면 `계정@주소`.
+/// 화면과 기록에 적는 이름: 붙인 이름, 없으면 `계정@주소`(SQLite는 파일 이름).
 fn label_of(stored: &Stored) -> String {
     if !stored.name.is_empty() {
         stored.name.clone()
+    } else if stored.kind == SQLITE {
+        stored.database.rsplit(['\\', '/']).next().unwrap_or(&stored.database).to_string()
     } else if stored.host.is_empty() {
         stored.user.clone()
     } else {
@@ -542,8 +590,11 @@ fn label_of(stored: &Stored) -> String {
     }
 }
 
-/// 어디에 누구로 접속하는지(화면의 표기와 같다): 직접 적은 접속 주소, 아니면 `계정@주소:포트/서비스`.
+/// 어디에 누구로 접속하는지(화면의 표기와 같다): 직접 적은 접속 주소, 아니면 `계정@주소:포트/서비스`(SQLite는 파일 경로).
 fn place_of(stored: &Stored) -> String {
+    if stored.kind == SQLITE {
+        return stored.database.clone();
+    }
     if !stored.url.is_empty() {
         return stored.url.clone();
     }
@@ -662,18 +713,33 @@ fn same_entry(a: &Stored, b: &Stored) -> bool {
         && a.user == b.user
 }
 
+/// 가져올 것마다 고칠 줄(`pair_rows`). 미리 보기와 가져오기가 함께 쓴다.
+/// 이름을 비운 채 같은 계정을 읽기 전용과 보통으로 나눠 둔 줄이 있을 수 있다: 그때는 읽기 전용 여부까지 같아야 틀림없는 짝이다.
+fn pairs(existing: &[Stored], rows: &[Stored], list: &[PlainDb]) -> Vec<Option<usize>> {
+    let held: Vec<Option<Zeroizing<String>>> = existing
+        .iter()
+        .map(|old| rows.iter().any(|row| same_entry(old, row)).then(|| open(&old.id, &old.password).ok()).flatten())
+        .collect();
+    pair_rows(existing.len(), rows.len(), |at, new| {
+        let (old, row) = (&existing[at], &rows[new]);
+        let others = old.driver == row.driver && old.props == row.props && old.time_zone == row.time_zone;
+        same_entry(old, row).then(|| (old.read_only == row.read_only, (others, secret_tie(held[at].as_ref().map(|p| p.as_str()), &list[new].password))))
+    })
+}
+
 pub fn preview_at(path: &Path, list: &[PlainDb]) -> Result<Vec<DbPreview>, String> {
     let rows = checked(list)?;
     let existing = {
         let _guard = guard();
         load(path)?.unwrap_or_default().connections
     };
+    let pairs = pairs(&existing, &rows, list);
     Ok(rows
         .iter()
         .zip(list)
-        .map(|(row, plain)| {
-            // `import_at`이 고칠 줄과 같은 줄을 본다(같은 것이 여럿이면 앞의 것).
-            let old = existing.iter().find(|old| same_entry(old, row));
+        .zip(pairs)
+        .map(|((row, plain), at)| {
+            let old = at.map(|at| &existing[at]);
             DbPreview {
                 name: label_of(row),
                 kind: row.kind.clone(),
@@ -689,6 +755,11 @@ pub fn preview_at(path: &Path, list: &[PlainDb]) -> Result<Vec<DbPreview>, Strin
         .collect())
 }
 
+/// SQLite 접속 정보가 들어 있는지(내보낸 것의 판을 정할 때 본다: SQLite를 모르는 예전 판은 읽지 못한다).
+pub fn has_sqlite(list: &[PlainDb]) -> bool {
+    list.iter().any(|plain| plain.kind == SQLITE)
+}
+
 /// 미리 확인만 한다.
 pub fn validate(list: &[PlainDb]) -> Result<(), String> {
     checked(list).map(drop)
@@ -701,8 +772,9 @@ pub fn import_at(path: &Path, list: &[PlainDb]) -> Result<(usize, usize), String
     let _guard = guard();
     let mut vault = load(path)?.unwrap_or_default();
     let (mut added, mut replaced) = (0, 0);
-    for (mut row, plain) in rows.into_iter().zip(list) {
-        match vault.connections.iter().position(|old| same_entry(old, &row)) {
+    let pairs = pairs(&vault.connections, &rows, list);
+    for ((mut row, plain), at) in rows.into_iter().zip(list).zip(pairs) {
+        match at {
             Some(at) => {
                 let old = &vault.connections[at];
                 row.id = old.id.clone();
@@ -751,6 +823,35 @@ pub fn db_conn_remove(id: String) -> Result<(), String> {
     remove_at(&vault_path(), &id)
 }
 
+/// 새 SQLite DB 파일을 만든다. 0바이트 파일이 빈 DB이고, 처음 쓸 때 SQLite가 머리를 적는다. 이미 있는 파일은 건드리지 않는다.
+fn create_sqlite(path: &Path) -> Result<(), String> {
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("이미 있는 파일입니다: {} — 그 DB를 열려면 [찾아보기]로 선택하세요.", path.display())),
+        Err(e) => Err(format!("파일을 만들지 못했습니다({}): {e}", path.display())),
+    }
+}
+
+/// SQLite DB 파일을 고른다. `create`면 새 파일의 자리를 물어 빈 DB를 만든다. 창을 닫으면 None.
+#[tauri::command]
+pub async fn db_file_pick(create: bool) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = rfd::FileDialog::new().add_filter("SQLite DB", &["db", "sqlite", "sqlite3", "db3", "s3db"]);
+        let picked = if create {
+            dialog.set_title("새 SQLite DB 파일").set_file_name("새 DB.db").save_file()
+        } else {
+            dialog.add_filter("모든 파일", &["*"]).set_title("SQLite DB 파일").pick_file()
+        };
+        let Some(path) = picked else { return Ok(None) };
+        if create {
+            create_sqlite(&path)?;
+        }
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,6 +864,53 @@ mod tests {
 
     fn done(path: &Path) {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn sqlite(file: &str) -> ConnInput {
+        let mut input = oracle("");
+        (input.name, input.kind, input.database) = (String::new(), "sqlite".into(), file.into());
+        (input.host, input.user, input.props) = ("버릴 것".into(), "버릴 것".into(), String::new());
+        input
+    }
+
+    #[test]
+    fn sqlite는_파일의_전체_경로만_둔다() {
+        let path = temp("sqlite");
+        let info = save_at(&path, &sqlite(" \"C:\\자료\\주문 DB.sqlite3\" ")).unwrap();
+        assert_eq!((info.kind.as_str(), info.database.as_str(), info.host.as_str(), info.user.as_str(), info.port), ("sqlite", "C:\\자료\\주문 DB.sqlite3", "", "", 0));
+        assert!(!info.has_password);
+        for file in ["", "app.db", "..\\app.db", "C:app.db", "C:\\a.db?mode=memory", "C:\\a.db:stream", ":memory:", "file:C:/a.db", "C:\\a\nb.db"] {
+            assert!(save_at(&path, &sqlite(file)).is_err(), "{file}");
+        }
+        assert!(save_at(&path, &sqlite("\\\\server\\share\\a.db")).is_ok());
+        assert!(save_at(&path, &sqlite("D:/data/a.db")).is_ok());
+        let mut with_password = sqlite("C:\\a.db");
+        with_password.password = "x".into();
+        assert!(save_at(&path, &with_password).is_err());
+
+        // 내보내고 가져온다.
+        let (plain, missing) = export_at(&path).unwrap();
+        assert!(missing.is_empty() && has_sqlite(&plain));
+        let to = temp("sqlite-to");
+        let seen = preview_at(&to, &plain).unwrap();
+        let old = seen.iter().find(|row| row.place.contains("주문")).unwrap();
+        assert_eq!((old.name.as_str(), old.place.as_str(), old.password), ("주문 DB.sqlite3", "C:\\자료\\주문 DB.sqlite3", false));
+        assert_eq!(import_at(&to, &plain).unwrap(), (3, 0));
+        assert_eq!(import_at(&to, &plain).unwrap(), (0, 3));
+        done(&path);
+        done(&to);
+    }
+
+    #[test]
+    fn 새_sqlite_파일은_있는_파일을_덮어쓰지_않는다() {
+        let path = temp("sqlite-new").with_file_name("새.db");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        create_sqlite(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        std::fs::write(&path, b"data").unwrap();
+        assert!(create_sqlite(&path).unwrap_err().contains("이미 있는"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
+        done(&path);
     }
 
     fn oracle(password: &str) -> ConnInput {
@@ -1022,6 +1170,42 @@ mod tests {
         assert_eq!(list_at(&to).unwrap().len(), 3);
         done(&from);
         done(&to);
+    }
+
+    #[test]
+    fn 이름_없이_같은_계정을_둘_둔_것은_가져와도_합쳐지지_않는다() {
+        let rows = |path: &Path| -> Vec<(String, bool, String)> {
+            list_at(path).unwrap().into_iter().map(|c| { let password = open_at(path, &c.id).unwrap().password.map(|p| p.to_string()).unwrap_or_default(); (c.id, c.read_only, password) }).collect()
+        };
+        let replaces = |path: &Path, list: &[PlainDb]| preview_at(path, list).unwrap().iter().map(|p| p.replaces).collect::<Vec<_>>();
+        // 비밀번호만 다른 둘, 읽기 전용만 다른 둘.
+        for (name, twins) in [("password", [("old", false), ("new", false)]), ("mode", [("pw", true), ("pw", false)])] {
+            let (from, to) = (temp(&format!("twins-{name}")), temp(&format!("twins-{name}-to")));
+            for (password, read_only) in twins {
+                let mut conn = oracle(password);
+                (conn.name, conn.read_only) = (String::new(), read_only);
+                save_at(&from, &conn).unwrap();
+            }
+            let (list, _) = export_at(&from).unwrap();
+            let reversed: Vec<PlainDb> = list.iter().rev().cloned().collect();
+            // 빈 금고: 둘 다 더한다.
+            assert_eq!(replaces(&to, &list), [false, false]);
+            assert_eq!(import_at(&to, &list).unwrap(), (2, 0));
+            let before = rows(&to);
+            assert!(twins.iter().all(|(password, read_only)| before.iter().any(|row| row.1 == *read_only && row.2 == *password)));
+            // 되가져오면(순서가 바뀌었어도) 저마다 제 줄을 고친다.
+            for list in [&list, &reversed] {
+                assert_eq!(replaces(&to, list), [true, true]);
+                assert_eq!(import_at(&to, list).unwrap(), (0, 2));
+                assert_eq!(rows(&to), before);
+            }
+            // 하나만 있으면 꼭 맞는 줄을 고치고 나머지는 더한다.
+            remove_at(&to, &before[0].0).unwrap();
+            assert_eq!(import_at(&to, &list).unwrap(), (1, 1));
+            assert!(rows(&to).contains(&before[1]));
+            done(&from);
+            done(&to);
+        }
     }
 
     #[test]

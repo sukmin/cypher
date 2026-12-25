@@ -859,13 +859,79 @@ fn same_conn(stored: &Stored, conn: &Checked) -> bool {
     stored.name == conn.name && stored.endpoint == conn.endpoint
 }
 
+/// 저장해 둔 비밀(키·비밀번호)과 가져올 비밀의 사이. 뒤의 것일수록 먼저 짝짓는다.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SecretTie {
+    /// 다르다(또는 같은지 알 수 없다): 고치면 있던 것이 사라진다.
+    Differs,
+    /// 한쪽에 없다(이 Windows 계정으로 풀 수 없는 것도 없는 것으로 본다): 고쳐도 잃는 것이 없다.
+    Absent,
+    Same,
+}
+
+pub(crate) fn secret_tie(held: Option<&str>, given: &str) -> SecretTie {
+    match held.filter(|held| !held.is_empty() && !given.is_empty()) {
+        None => SecretTie::Absent,
+        Some(held) if held == given => SecretTie::Same,
+        Some(_) => SecretTie::Differs,
+    }
+}
+
+/// 가져올 줄마다 고칠 줄(가져오기 전부터 있던 줄의 번호)을 정한다. None이면 새로 더한다. 접속 정보 네 종류가 같이 쓴다.
+/// `tie(있던 줄, 가져올 줄)`은 둘의 이름·주소가 같으면 (틀림없는 짝인지, 얼마나 꼭 맞는지)를 준다.
+///
+/// - 있던 줄은 한 번만 짝짓고 이번에 더한 줄과는 짝짓지 않는다: 이름과 주소가 같고 키만 다른 줄들이 한 줄로 합쳐지면 키를 잃는다.
+/// - 꼭 맞는 것부터 짝짓는다: 순서가 바뀐 채 가져와도 키가 뒤바뀌지 않는다.
+/// - 틀림없는 짝이 아니면(키가 바뀐 것) 양쪽에 하나뿐일 때만 짝짓는다. 여럿이면 어느 줄이 바뀐 것인지 알 수 없어 더한다.
+pub(crate) fn pair_rows<R: Ord>(existing: usize, incoming: usize, tie: impl Fn(usize, usize) -> Option<(bool, R)>) -> Vec<Option<usize>> {
+    let mut ties = Vec::new();
+    let (mut olds, mut news) = (vec![0usize; existing], vec![0usize; incoming]);
+    for new in 0..incoming {
+        for old in 0..existing {
+            if let Some(tie) = tie(old, new) {
+                ties.push((tie, old, new));
+                olds[old] += 1;
+                news[new] += 1;
+            }
+        }
+    }
+    // 똑같이 맞는 것끼리는 적힌 순서대로 짝짓는다(순서를 지키는 정렬이다).
+    ties.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut used = vec![false; existing];
+    let mut pairs = vec![None; incoming];
+    for ((certain, _), old, new) in ties {
+        if !used[old] && pairs[new].is_none() && (certain || (olds[old] == 1 && news[new] == 1)) {
+            used[old] = true;
+            pairs[new] = Some(old);
+        }
+    }
+    pairs
+}
+
+/// 가져올 것마다 고칠 줄(`pair_rows`). 미리 보기와 가져오기가 함께 쓴다.
+/// 이름과 주소가 같아도 키가 다르면 다른 계정이라 액세스 키를 견준다. 잠금 비밀번호로 잠근 키는 견줄 수 없어 다른 것으로 본다.
+fn pairs(existing: &[Stored], rows: &[Checked], list: &[PlainConn]) -> Vec<Option<usize>> {
+    let held: Vec<Option<Keys>> = existing
+        .iter()
+        .map(|stored| {
+            let wanted = !stored.locked && rows.iter().any(|conn| same_conn(stored, conn));
+            wanted.then(|| open(&stored.id, &stored.secret, None).ok()).flatten()
+        })
+        .collect();
+    pair_rows(existing.len(), rows.len(), |old, new| {
+        let (stored, conn, access) = (&existing[old], &rows[new], list[new].access_key.trim());
+        let tie = if stored.locked && !access.is_empty() { SecretTie::Differs } else { secret_tie(held[old].as_ref().map(|keys| keys.access.as_str()), access) };
+        same_conn(stored, conn).then_some((tie != SecretTie::Differs, (tie, stored.bucket == conn.bucket, stored.region == conn.region)))
+    })
+}
+
 /// 가져올 접속 정보 하나를 미리 본 것.
 #[derive(Debug, Serialize)]
 pub struct ConnPreview {
     pub name: String,
     pub endpoint: String,
     pub keys: bool,
-    /// 이름과 주소가 같은 접속 정보가 이미 있어 그것을 고치게 되는지.
+    /// 이미 있는 접속 정보를 고치게 되는지(`pairs`).
     pub replaces: bool,
     /// 잠금 비밀번호로 잠가 둔 것을 키가 든 줄로 덮어써, 잠금 비밀번호가 풀리게 되는지.
     pub unlocks: bool,
@@ -879,12 +945,14 @@ pub fn preview_at(path: &Path, list: &[PlainConn]) -> Result<Vec<ConnPreview>, S
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         load(path)?.connections
     };
+    let pairs = pairs(&existing, &rows, list);
     Ok(rows
         .into_iter()
         .zip(list)
-        .map(|(conn, plain)| {
+        .zip(pairs)
+        .map(|((conn, plain), at)| {
             let keys = !plain.access_key.trim().is_empty();
-            let old = existing.iter().find(|stored| same_conn(stored, &conn));
+            let old = at.map(|at| &existing[at]);
             ConnPreview {
                 replaces: old.is_some(),
                 unlocks: keys && old.is_some_and(|old| old.locked),
@@ -902,7 +970,7 @@ pub fn validate(list: &[PlainConn]) -> Result<(), String> {
     checked(list).map(drop)
 }
 
-/// 가져온다: 이름과 주소가 같은 접속 정보가 있으면 그것을 고치고, 없으면 더한다. 키가 든 것은 이 Windows 계정으로 다시 암호화한다
+/// 가져온다: 짝이 되는 접속 정보가 있으면(`pairs`) 그것을 고치고, 없으면 더한다. 키가 든 것은 이 Windows 계정으로 다시 암호화한다
 /// (잠금 비밀번호는 걸지 않는다: 필요하면 접속 정보 편집 창에서 키를 다시 적으며 정한다). 키가 없는 것은 있던 키를 그대로 둔다.
 /// (더한 수, 고친 수)를 돌려준다.
 pub fn import_at(path: &Path, list: &[PlainConn]) -> Result<(usize, usize), String> {
@@ -910,9 +978,9 @@ pub fn import_at(path: &Path, list: &[PlainConn]) -> Result<(usize, usize), Stri
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut vault = load(path)?;
     let (mut added, mut replaced) = (0, 0);
-    for (conn, plain) in rows.into_iter().zip(list) {
+    let pairs = pairs(&vault.connections, &rows, list);
+    for ((conn, plain), at) in rows.into_iter().zip(list).zip(pairs) {
         let keys = (!plain.access_key.trim().is_empty()).then(|| Keys { access: plain.access_key.trim().to_string(), secret: plain.secret_key.trim().to_string() });
-        let at = vault.connections.iter().position(|stored| same_conn(stored, &conn));
         let id = match at {
             Some(at) => vault.connections[at].id.clone(),
             None => new_id()?,
@@ -1377,5 +1445,56 @@ mod tests {
         assert!(import_at(&other, &bad).unwrap_err().contains("2번째"));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(other.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn 이름과_주소가_같고_키만_다른_것은_가져와도_합쳐지지_않는다() {
+        let unnamed = |access: &str, password: &str| {
+            let mut conn = input(access, &format!("{access}-secret"), password);
+            conn.name = String::new();
+            conn
+        };
+        let keys = |path: &Path| -> Vec<(String, String)> {
+            list_at(path).unwrap().into_iter().map(|c| { let keys = open_at(path, &c.id, None).unwrap().keys.clone(); (c.id, keys.access.clone()) }).collect()
+        };
+        let replaces = |path: &Path, list: &[PlainConn]| preview_at(path, list).unwrap().iter().map(|p| p.replaces).collect::<Vec<_>>();
+        let from = test_file("s3-vault-twins");
+        save_at(&from, &unnamed("dev", "")).unwrap();
+        save_at(&from, &unnamed("prod", "")).unwrap();
+        let (list, _) = export_at(&from, &HashMap::new()).unwrap();
+        let reversed: Vec<PlainConn> = list.iter().rev().cloned().collect();
+
+        // 빈 금고: 둘 다 더한다.
+        let to = test_file("s3-vault-twins-to");
+        assert_eq!(replaces(&to, &list), [false, false]);
+        assert_eq!(import_at(&to, &list).unwrap(), (2, 0));
+        let before = keys(&to);
+        assert_eq!(before.iter().map(|(_, access)| access.as_str()).collect::<Vec<_>>(), ["dev", "prod"]);
+        // 되가져오면(순서가 바뀌었어도) 저마다 제 줄을 고친다.
+        for list in [&list, &reversed] {
+            assert_eq!(replaces(&to, list), [true, true]);
+            assert_eq!(import_at(&to, list).unwrap(), (0, 2));
+            assert_eq!(keys(&to), before);
+        }
+        // 하나만 있으면 키가 같은 줄만 고치고, 모르는 키는 더한다.
+        remove_at(&to, &before[0].0).unwrap();
+        assert_eq!(replaces(&to, &list), [false, true]);
+        assert_eq!(import_at(&to, &list).unwrap(), (1, 1));
+        assert_eq!(keys(&to).iter().map(|(_, access)| access.as_str()).collect::<Vec<_>>(), ["prod", "dev"]);
+        let mut third = list[0].clone();
+        third.access_key = "stage".into();
+        assert_eq!(import_at(&to, &[third]).unwrap(), (1, 0));
+        // 양쪽에 하나뿐이면 키를 바꾼 것으로 보고 고친다.
+        let one = test_file("s3-vault-twins-one");
+        save_at(&one, &unnamed("old", "")).unwrap();
+        assert_eq!(import_at(&one, &list[..1]).unwrap(), (0, 1));
+        assert_eq!(keys(&one)[0].1, "dev");
+        // 잠금 비밀번호로 잠근 키는 같은지 알 수 없다: 여럿이면 덮어쓰지 않고 더한다.
+        let locked = save_at(&one, &unnamed("hidden", "잠금 비밀번호 1")).unwrap();
+        assert_eq!(import_at(&one, &list).unwrap(), (1, 1));
+        assert_eq!(open_at(&one, &locked.id, Some("잠금 비밀번호 1")).unwrap().keys.access, "hidden");
+        for path in [&from, &to, &one] {
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 /// 본창(세션 화면)이 쓰는 명령.
 const MAIN: &[&str] = &[
     "app_close", "app_config", "open_config", "open_claude_file", "home_dir", "autostart", "notify", "pick_folder",
-    "session_create", "session_write", "session_resize", "session_pause", "session_ack", "session_close", "session_scope",
+    "session_create", "session_write", "session_resize", "session_pause", "session_ack", "session_close", "session_reset", "session_scope",
     "session_log_pick", "session_log_start", "session_log_stop",
     "hex_pick", "hex_save_pick", "hex_stat", "hex_read", "hex_analyze", "hex_find", "hex_save",
     "link_detect", "link_open",
@@ -44,7 +44,8 @@ const MAIN: &[&str] = &[
     "s3_preview", "s3_put_text", "s3_mkdir", "s3_bucket_create", "s3_bucket_remove", "s3_upload", "s3_download", "s3_delete", "s3_copy",
     "s3_job_cancel", "s3_job_answer", "s3_pick_files", "s3_history", "s3_history_clear",
     "s3_conn_test", "s3_vault_text", "s3_vault_write", "s3_drag_out",
-    "db_runtime", "db_runtime_install", "db_conns", "db_conn_save", "db_conn_remove", "db_conn_test", "db_connect", "db_disconnect",
+    "os_conns", "os_conn_save", "os_conn_remove", "os_conn_test", "os_connect", "os_disconnect", "os_request", "os_cancel", "os_url",
+    "db_runtime", "db_runtime_install", "db_conns", "db_conn_save", "db_conn_remove", "db_file_pick", "db_conn_test", "db_connect", "db_disconnect",
     "db_cancel", "db_commit", "db_rollback", "db_schemas", "db_objects", "db_columns", "db_ddl", "db_run", "db_requery", "db_fetch",
     "db_cursor_close", "db_export", "db_format", "db_keywords", "db_quote", "db_idle", "db_joiner", "db_reset", "db_state", "app_close_cancel",
     "app_close_hold",

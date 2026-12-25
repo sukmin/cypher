@@ -1,14 +1,14 @@
-// 접속 정보 보기·내보내기·가져오기: S3 접속 정보, SSH 서버, DB 접속 정보를 다른 PC로 옮긴다(앱의 conn_io.rs).
+// 접속 정보 보기·내보내기·가져오기: S3 접속 정보, SSH 서버, DB·OpenSearch 접속 정보를 다른 PC로 옮긴다(앱의 conn_io.rs).
 //
-// 세 종류는 따로 다룬다(한 번에 한 종류). 설정 → "접속 정보…" 창이 세 종류의 저장한 접속 정보를 보여 주고, 종류마다
-// [가져오기…]·[내보내기…]가 있다. S3 화면, SSH 접속 창, DB 화면의 버튼은 그 종류만 다룬다.
+// 네 종류는 따로 다룬다(한 번에 한 종류). 설정 → "접속 정보…" 창이 네 종류의 저장한 접속 정보를 보여 주고, 종류마다
+// [가져오기…]·[내보내기…]가 있다. S3 화면, SSH 접속 창, DB 화면, OpenSearch 화면의 버튼은 그 종류만 다룬다.
 // 내보내기는 두 가지를 준다: 암호화된 접속 정보와, 그것을 여는 암호화 토큰(32글자). 암호화된 접속 정보는 파일로 저장하거나,
 // 파일 없이 한 줄 텍스트(cypher-conn:…:end)로 받아 클립보드·메신저로 옮긴다. 토큰은 어디에도 저장하지 않고 내보내기를 마친
 // 창에서 한 번만 보인다. 가져오기는 그 파일(또는 붙여 넣은 텍스트)과 토큰을 함께 받아야 한다(한쪽만으로는 열리지 않는다).
 // 둘을 서로 다른 길로 전달하면 옮기는 동안 키와 비밀번호가 지켜진다.
 // - 잠금 비밀번호로 잠근 S3 접속 정보는 여기서 그 비밀번호를 받아야 키를 넣는다(비워 두면 키 없이 내보낸다).
 // - 가져오기는 파일을 열어 무엇이 들어올지 먼저 보여 주고, [가져오기]를 누르면 저장한다. 같은 것(S3는 이름과 주소,
-//   SSH는 주소·포트·사용자 이름, DB는 이름과 서버·계정)이 있으면 덮어쓰고, 없으면 추가한다. 키와 비밀번호는 이 PC의
+//   SSH는 주소·포트·사용자 이름, DB는 이름과 서버·계정, OpenSearch는 이름·주소·사용자 이름)이 있으면 덮어쓰고, 없으면 추가한다. 키와 비밀번호는 이 PC의
 //   Windows 계정으로 다시 암호화한다. 예전 판이 S3와 SSH를 함께 담은 파일에서도 고른 종류만 가져온다.
 // - 키와 비밀번호는 화면으로 오지 않는다(파일을 읽고 쓰는 것은 앱이 한다). 화면에 오는 비밀은 내보낸 토큰뿐이다.
 // - 이 PC의 파일만 읽는다: 목록을 보거나 내보내고 가져온다고 저장소·서버·DB에 접속하지 않는다.
@@ -20,7 +20,7 @@ export function initConns(given) {
   api = given;
 }
 
-/** 가져오기를 마치면 부를 함수(종류: 's3'·'ssh'·'db')를 단다(접속 정보 목록을 다시 읽게). 떼는 함수를 돌려준다. */
+/** 가져오기를 마치면 부를 함수(종류: 's3'·'ssh'·'db'·'opensearch')를 단다(접속 정보 목록을 다시 읽게). 떼는 함수를 돌려준다. */
 export function onConnsImported(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -28,10 +28,11 @@ export function onConnsImported(fn) {
 
 const count = (n) => Number(n || 0).toLocaleString('ko-KR');
 
-const DB_KINDS = { oracle: 'Oracle', mysql: 'MySQL' };
+const DB_KINDS = { oracle: 'Oracle', mysql: 'MySQL', sqlite: 'SQLite' };
 const DB_PORTS = { oracle: 1521, mysql: 3306 };
 /** DB 접속 정보가 어디에 누구로 접속하는지(DB 화면의 표기와 같다). */
 function dbPlace(conn) {
+  if (conn.kind === 'sqlite') return conn.database;
   if (conn.url) return conn.url;
   const port = conn.port || DB_PORTS[conn.kind] || '';
   if (conn.kind === 'oracle') return `${conn.user}@${conn.host}:${port}${conn.sid ? ':' : '/'}${conn.service}`;
@@ -70,7 +71,7 @@ const KINDS = {
     label: 'DB 접속 정보', icon: '⛃',
     load: () => api.invoke('db_conns'),
     row: (conn) => ({
-      name: conn.name || (conn.host ? `${conn.user}@${conn.host}` : conn.user),
+      name: conn.name || (conn.kind === 'sqlite' ? String(conn.database).split(/[\\/]/).pop() : conn.host ? `${conn.user}@${conn.host}` : conn.user),
       note: [DB_KINDS[conn.kind] || conn.kind, dbPlace(conn), conn.read_only ? '읽기 전용' : '', conn.has_password ? '비밀번호 저장됨' : ''],
     }),
     secrets: (list) => {
@@ -78,8 +79,20 @@ const KINDS = {
       return n ? ` (비밀번호 ${count(n)}개)` : '';
     },
   },
+  opensearch: {
+    label: 'OpenSearch 접속 정보', icon: '⌕',
+    load: () => api.invoke('os_conns'),
+    row: (conn) => ({
+      name: conn.name || conn.url,
+      note: [conn.name ? conn.url : '', conn.user, conn.read_only ? '읽기 전용' : '', conn.insecure ? '인증서 확인 안 함' : '', conn.has_password ? '비밀번호 저장됨' : ''],
+    }),
+    secrets: (list) => {
+      const n = list.filter((conn) => conn.has_password).length;
+      return n ? ` (비밀번호 ${count(n)}개)` : '';
+    },
+  },
 };
-const ORDER = ['s3', 'ssh', 'db'];
+const ORDER = ['s3', 'ssh', 'db', 'opensearch'];
 
 /** 목록 한 줄(이름과 덧붙임). `state`가 있으면 앞에 붙인다(가져오기의 추가·덮어쓰기). */
 function rowOf(kind, { name, note, warn }, state = null) {
@@ -165,7 +178,7 @@ export async function showConnections() {
 // ───────────────────────── 내보내기 ─────────────────────────
 
 /**
- * 접속 정보 한 종류(`kind`: 's3'·'ssh'·'db')를 내보내는 창. `after`가 있으면 창(내보내기 창이나 마친 창)을 닫은 뒤 부른다
+ * 접속 정보 한 종류(`kind`: 's3'·'ssh'·'db'·'opensearch')를 내보내는 창. `after`가 있으면 창(내보내기 창이나 마친 창)을 닫은 뒤 부른다
  * (설정의 접속 정보 창으로 돌아갈 때).
  */
 export async function exportConnections(kind, after = null) {
@@ -312,15 +325,24 @@ const PREVIEW_ROWS = {
     // 덮어쓰면 지금의 보호가 풀리거나 저장해 둔 비밀번호가 지워지는 줄은 눈에 띄게 한다.
     warn: conn.loosens || conn.drops_password,
   }),
+  opensearch: (conn) => ({
+    name: conn.name || conn.url,
+    note: [
+      conn.name ? conn.url : '', conn.user, conn.read_only ? '읽기 전용' : '', conn.password ? '비밀번호 있음' : '', conn.insecure ? '인증서 확인 안 함' : '',
+      conn.loosens ? '읽기 전용 해제' : '', conn.drops_password ? '저장한 비밀번호 삭제' : '',
+    ],
+    warn: conn.insecure || conn.loosens || conn.drops_password,
+  }),
 };
 const SAME = {
-  s3: '같은 이름·주소의 S3 접속 정보는 덮어씁니다. ',
+  s3: '같은 이름·주소의 S3 접속 정보는 덮어씁니다(여러 개면 키가 같은 것만). ',
   ssh: '같은 계정(주소·포트·사용자 이름)의 SSH 서버는 덮어씁니다. ',
   db: '같은 이름·서버·계정의 DB 접속 정보는 덮어씁니다. ',
+  opensearch: '같은 이름·주소·사용자의 OpenSearch 접속 정보는 덮어씁니다. ',
 };
 
 /**
- * 접속 정보 한 종류(`kind`: 's3'·'ssh'·'db') 가져오기: 암호화된 파일(또는 붙여 넣은 텍스트)과 암호화 토큰을 받아 열고, 무엇이 들어올지 보여 준 뒤
+ * 접속 정보 한 종류(`kind`: 's3'·'ssh'·'db'·'opensearch') 가져오기: 암호화된 파일(또는 붙여 넣은 텍스트)과 암호화 토큰을 받아 열고, 무엇이 들어올지 보여 준 뒤
  * [가져오기]를 누르면 저장한다. 창이 닫힐 때 끝나는 약속을 돌려준다: 가져왔으면 참, 아니면 거짓,
  * 닫히기 전에 다른 창이 그 자리를 차지했으면 null(부른 쪽은 제 창을 다시 열지 않는다).
  */

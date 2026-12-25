@@ -1,4 +1,4 @@
-// DB 항목: Oracle·MySQL에 접속해 SQL을 돌리고 결과를 본다.
+// DB 항목: Oracle·MySQL·SQLite에 접속해 SQL을 돌리고 결과를 본다.
 //
 // - 왼쪽에 접근할 수 있는 스키마(Oracle)·데이터베이스(MySQL)와 그 테이블·뷰·열이 목록으로 보인다(펼칠 때만 읽는다).
 //   테이블을 두 번 누르면 조회 문장(SELECT * FROM …;)을 편집기에 넣기만 한다: 실행은 사용자가 한다.
@@ -41,7 +41,7 @@ function installText(progress) {
   return '릴리스를 확인하는 중…';
 }
 
-const KIND_NAMES = { oracle: 'Oracle', mysql: 'MySQL' };
+const KIND_NAMES = { oracle: 'Oracle', mysql: 'MySQL', sqlite: 'SQLite' };
 /** 정하지 않았을 때의 세션 시간대(앱의 기본값과 같다). */
 const DEFAULT_ZONE = 'Asia/Seoul';
 /** 시간대 칸이 권하는 값. 다른 이름(IANA 시간대)이나 시차(+09:00)도 직접 적을 수 있다. */
@@ -68,13 +68,16 @@ const headOf = (sql, max = 60) => {
   const flat = sql.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
+/** 비밀번호를 물어야 접속할 수 있는지(SQLite는 이 PC의 파일이라 계정이 없다). */
+const asksPassword = (conn) => conn.kind !== 'sqlite' && !conn.has_password;
 const placeText = (conn) => {
+  if (conn.kind === 'sqlite') return conn.database;
   if (conn.url) return conn.url;
   const port = conn.port || DEFAULT_PORT[conn.kind];
   if (conn.kind === 'oracle') return `${conn.user}@${conn.host}:${port}${conn.sid ? ':' : '/'}${conn.service}`;
   return `${conn.user}@${conn.host}:${port}${conn.database ? `/${conn.database}` : ''}`;
 };
-const labelOf = (conn) => conn.name || (conn.host ? `${conn.user}@${conn.host}` : conn.user) || 'DB';
+const labelOf = (conn) => conn.name || (conn.kind === 'sqlite' && String(conn.database || '').split(/[\\/]/).pop()) || (conn.host ? `${conn.user}@${conn.host}` : conn.user) || 'DB';
 
 // ───────────────────────── SQL 강조 ─────────────────────────
 
@@ -89,7 +92,9 @@ async function keywordsOf(kind) {
 }
 
 /** SQL 글을 강조한 HTML로 바꾼다: 주석, 문자열, 숫자, 예약어. 글자는 하나도 더하거나 빼지 않는다(편집 칸과 겹쳐 보이므로). */
-export function paintSql(text, words, mysql) {
+export function paintSql(text, words, kind) {
+  const mysql = kind === 'mysql';
+  const sqlite = kind === 'sqlite';
   let out = '';
   let plain = '';
   const flush = () => { if (plain) { out += escapeHtml(plain); plain = ''; } };
@@ -109,7 +114,12 @@ export function paintSql(text, words, mysql) {
       end = end < 0 ? size : end + 2;
       span('t-com', text.slice(i, end));
       i = end;
-    } else if (c === "'" || c === '"' || (mysql && c === '`')) {
+    } else if (sqlite && c === '[') {
+      let end = text.indexOf(']', i);
+      end = end < 0 ? size : end + 1;
+      span('t-attr', text.slice(i, end));
+      i = end;
+    } else if (c === "'" || c === '"' || ((mysql || sqlite) && c === '`')) {
       let end = i + 1;
       while (end < size) {
         if (mysql && c !== '`' && text[end] === '\\') { end += 2; continue; }
@@ -121,7 +131,7 @@ export function paintSql(text, words, mysql) {
         end += 1;
       }
       end = Math.min(end, size);
-      // 큰따옴표는 Oracle에서 이름이고 MySQL에서는 문자열이다. 백틱은 이름이다.
+      // 큰따옴표는 Oracle·SQLite에서 이름이고 MySQL에서는 문자열이다. 백틱은 이름이다.
       span(c === "'" || (mysql && c === '"') ? 't-str' : 't-attr', text.slice(i, end));
       i = end;
     } else if (c >= '0' && c <= '9') {
@@ -208,11 +218,29 @@ export async function showDbConnForm(fill, done) {
   }
   $kind.value = fill?.kind || 'oracle';
   const $name = input('(선택) 예: 주문 개발 DB', fill?.name);
+  // SQLite: 서버 대신 이 PC의 DB 파일을 고른다.
+  const $file = input('C:\\자료\\app.db', fill?.kind === 'sqlite' ? fill.database : '', 'DB 파일의 전체 경로');
+  const pickFile = async (create) => {
+    problem.textContent = '';
+    try {
+      const path = await invoke('db_file_pick', { create });
+      if (path && form.isConnected) { $file.value = path; stale(); }
+    } catch (err) {
+      problem.textContent = String(err);
+    }
+  };
+  const $browse = make('button', '', '찾아보기…');
+  $browse.onclick = () => pickFile(false);
+  const $create = make('button', '', '새로 만들기…');
+  $create.title = '빈 DB 파일을 만듭니다';
+  $create.onclick = () => pickFile(true);
+  const fileRow = make('div', 'ssh-field');
+  fileRow.append(make('span', '', 'DB 파일'), $file, $browse, $create);
   const $host = input('서버 이름이나 IP', fill?.host);
   const $port = input('', fill?.port ? String(fill.port) : '', '비우면 기본 포트');
   const $service = input('', fill?.service);
   const $sid = check('SID로 접속', fill?.sid, '서비스 이름 대신 SID를 씁니다(옛 방식).');
-  const $database = input('(선택) 접속하면 고를 데이터베이스', fill?.database);
+  const $database = input('(선택) 접속하면 고를 데이터베이스', fill?.kind === 'sqlite' ? '' : fill?.database);
   const $user = input('', fill?.user);
   const $password = input(editing && fill.has_password ? '(그대로 두려면 비움)' : '', '', '', 'password');
   const $keep = check('비밀번호 저장', fill ? fill.has_password : true, '암호화해 이 PC에만 저장합니다. 끄면 접속할 때마다 묻습니다.');
@@ -229,14 +257,27 @@ export async function showDbConnForm(fill, done) {
   Object.assign($props, { placeholder: '(선택) 이름=값 을 한 줄에 하나씩', value: fill?.props || '', spellcheck: false, rows: 3, title: 'JDBC 드라이버에 넘길 속성' });
   const serviceRow = row('서비스 이름', $service);
   const databaseRow = row('데이터베이스', $database);
+  const urlRow = row('접속 주소', $url);
+  const zoneRow = row('시간대', $zone);
+  /** 서버에 접속하는 DB에만 있는 칸들. */
+  const serverRows = [row('주소', $host), row('포트', $port), row('사용자 이름', $user), row('비밀번호', $password)];
   const advanced = make('details', 'db-advanced');
-  advanced.append(make('summary', '', '고급 설정'), row('접속 주소', $url), row('추가 속성', $props));
+  advanced.append(make('summary', '', '고급 설정'), urlRow, row('추가 속성', $props));
   advanced.open = !!(fill?.url || fill?.props);
   const problem = make('p', 'form-problem', runtime.ready ? '' : runtime.problem);
 
   const drawKind = () => {
     const kind = $kind.value;
-    $port.placeholder = String(DEFAULT_PORT[kind]);
+    const file = kind === 'sqlite';
+    fileRow.hidden = !file;
+    for (const el of [...serverRows, $keep.row, zoneRow, urlRow]) el.hidden = file;
+    note.textContent = file
+      ? 'DB 파일이 있는 자리만 저장합니다. 파일을 옮기면 다시 선택하세요.'
+      : '비밀번호는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). 주소나 사용자 이름을 고치면 저장해 둔 비밀번호는 지워집니다.';
+    go.textContent = file ? '저장하고 열기' : '저장하고 접속';
+    $test.textContent = testLabel();
+    $test.title = file ? '저장하지 않고 이 파일을 열어 봅니다' : '저장하지 않고 이 설정으로 접속해 봅니다';
+    $port.placeholder = String(DEFAULT_PORT[kind] ?? '');
     serviceRow.hidden = kind !== 'oracle';
     $sid.row.hidden = kind !== 'oracle';
     databaseRow.hidden = kind !== 'mysql';
@@ -260,12 +301,17 @@ export async function showDbConnForm(fill, done) {
     }
     $driver.value = chosen;
   };
-  $kind.onchange = drawKind;
-  $sid.input.onchange = drawKind;
-  drawKind();
+  const testLabel = () => ($kind.value === 'sqlite' ? '열어 보기' : '접속 테스트');
 
   const read = () => {
     problem.textContent = '';
+    if ($kind.value === 'sqlite') {
+      if (!$file.value.trim()) { problem.textContent = 'DB 파일을 선택해 주세요.'; $file.focus(); return null; }
+      return {
+        id: fill?.id || null, name: $name.value, kind: 'sqlite', database: $file.value, password: '', forget_password: true,
+        driver: $driver.value, read_only: $readOnly.input.checked, props: $props.value,
+      };
+    }
     const port = $port.value.trim();
     if (port && !/^\d{1,5}$/.test(port)) { problem.textContent = '포트는 숫자로 적습니다.'; $port.focus(); return null; }
     if (!$url.value.trim() && !$host.value.trim()) { problem.textContent = '접속할 주소를 적어 주세요.'; $host.focus(); return null; }
@@ -284,8 +330,7 @@ export async function showDbConnForm(fill, done) {
   // ── 접속 테스트: 적은 그대로(저장하지 않고) 한 번 접속해 보고 바로 끊는다 ──
   const $result = make('div', 's3-test-result');
   $result.hidden = true;
-  const $test = make('button', 's3-test', '접속 테스트');
-  $test.title = '저장하지 않고 이 설정으로 접속해 봅니다';
+  const $test = make('button', 's3-test');
   let testing = false;
   let edits = 0;
   $test.onclick = async () => {
@@ -306,7 +351,7 @@ export async function showDbConnForm(fill, done) {
     }
     testing = false;
     $test.disabled = false;
-    $test.textContent = '접속 테스트';
+    $test.textContent = testLabel();
     if (!form.isConnected) return;
     if (edits !== asked) { problem.textContent = '테스트 중에 내용이 바뀌었습니다. 다시 눌러 주세요.'; return; }
     $result.className = `s3-test-result ${ok ? 'ok' : 'bad'}`;
@@ -319,7 +364,7 @@ export async function showDbConnForm(fill, done) {
     const conn = read();
     if (!conn || saving) return;
     // 저장하지 않기로 한 비밀번호는 파일에 적지 않고, 바로 접속할 때 한 번만 쓴다.
-    const once = $keep.input.checked ? null : conn.password;
+    const once = $keep.input.checked || conn.kind === 'sqlite' ? null : conn.password;
     if (!$keep.input.checked) { conn.password = ''; conn.forget_password = true; }
     saving = true;
     try {
@@ -334,7 +379,7 @@ export async function showDbConnForm(fill, done) {
       saving = false;
     }
   };
-  const go = make('button', 'ssh-go', '저장하고 접속');
+  const go = make('button', 'ssh-go');
   go.onclick = () => save(true);
   const only = make('button', '', '저장만');
   only.onclick = () => save(false);
@@ -344,9 +389,13 @@ export async function showDbConnForm(fill, done) {
   checks.append($keep.row, $readOnly.row);
   const form = make('div', 'ssh-form db-form');
   form.append(
-    row('종류', $kind), row('이름', $name), row('주소', $host), row('포트', $port), serviceRow, $sid.row, databaseRow,
-    row('사용자 이름', $user), row('비밀번호', $password), checks, row('드라이버', $driver), row('시간대', $zone), zones, advanced, $result, problem, buttons,
+    row('종류', $kind), row('이름', $name), fileRow, serverRows[0], serverRows[1], serviceRow, $sid.row, databaseRow,
+    serverRows[2], serverRows[3], checks, row('드라이버', $driver), zoneRow, zones, advanced, $result, problem, buttons,
   );
+  const note = make('p', 'note');
+  $kind.onchange = drawKind;
+  $sid.input.onchange = drawKind;
+  drawKind();
   form.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'checkbox') { ev.preventDefault(); go.click(); }
   });
@@ -355,7 +404,7 @@ export async function showDbConnForm(fill, done) {
   form.addEventListener('change', stale);
   const close = openPopup(editing ? `DB 접속 정보 편집 — ${labelOf(fill)}` : 'DB 접속 정보 추가', [
     form,
-    make('p', 'note', '비밀번호는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). 주소나 사용자 이름을 고치면 저장해 둔 비밀번호는 지워집니다.'),
+    note,
   ]);
   // 저장하지 않고 닫아도 칸에 적어 둔 비밀번호가 창 안에 남지 않게 지운다.
   const dialog = document.getElementById('popup');
@@ -364,7 +413,7 @@ export async function showDbConnForm(fill, done) {
     $password.value = '';
   };
   dialog.addEventListener('close', wipe, { once: true });
-  (editing ? $name : $host).focus();
+  (editing ? $name : $kind.value === 'sqlite' ? $file : $host).focus();
 }
 
 // ───────────────────────── 항목 ─────────────────────────
@@ -373,7 +422,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   const { invoke, make, openPopup, ask, setStatus, showMenu } = api;
   /** 고른 접속 정보. 아직 고르지 않았으면 null. */
   let conn = typeof saved.conn === 'string' && saved.conn
-    ? { id: saved.conn, name: typeof saved.name === 'string' ? saved.name : '', kind: saved.kind === 'mysql' ? 'mysql' : 'oracle' }
+    ? { id: saved.conn, name: typeof saved.name === 'string' ? saved.name : '', kind: KIND_NAMES[saved.kind] ? saved.kind : 'oracle' }
     : null;
   let known = [];
   let knownLoaded = false;
@@ -382,7 +431,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   let handle = null;              // 접속해 있으면 접속 번호
   let session = null;             // 접속했을 때 받은 것 { info, product, driver, user, schema }
   let status = { dirty: false, autocommit: false, lost: false };
-  let connecting = false;
+  let connecting = null;          // 접속하는 중이면 그 시도. 그만두면 null로 바꾸고, 늦게 온 접속은 끊는다
   let gateProblem = '';
   let running = false;            // 문장을 돌리는 중(또는 커밋·롤백·내보내기 중)
   let disposed = false;
@@ -578,9 +627,10 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       box.append(make('div', 'empty-title', `⛃ ${labelOf(conn)}`), make('div', 'empty-hint', `${KIND_NAMES[conn.kind] || ''} · ${placeText(conn)}${conn.read_only ? ' · 읽기 전용' : ''}`));
       const row = make('div', 'empty-actions');
       let password = null;
-      const go = make('button', 's3-go', connecting ? '접속 중…' : '접속');
-      go.disabled = connecting || !runtime.ready;
-      if (!conn.has_password) {
+      const file = conn.kind === 'sqlite';
+      const go = make('button', 's3-go', file ? (connecting ? '여는 중…' : '열기') : connecting ? '접속 중…' : '접속');
+      go.disabled = !!connecting || !runtime.ready;
+      if (asksPassword(conn)) {
         password = make('input', 'empty-path s3-password');
         Object.assign(password, { type: 'password', placeholder: '비밀번호', autocomplete: 'off' });
         password.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); go.click(); } });
@@ -597,21 +647,21 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       if (gateProblem) box.append(make('div', 's3-problem', gateProblem));
       const others = make('div', 'empty-actions');
       others.append(
-        button('접속 정보 편집…', '', () => showDbConnForm(conn, afterForm)),
-        button('다른 접속 정보…', '', () => { conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
+        button('접속 정보 편집…', '', () => { giveUp(); showDbConnForm(conn, afterForm); }),
+        button('다른 접속 정보…', '', () => { giveUp(); conn = null; gateProblem = ''; drawGate(); drawBar(); onChange(); loadKnown(); }),
       );
-      box.append(others, make('div', 'empty-hint s3-quiet', '[접속]을 누를 때만 DB에 연결합니다. 자동 커밋은 꺼져 있습니다.'));
+      box.append(others, make('div', 'empty-hint s3-quiet', `${file ? '[열기]를 누를 때만 파일을 엽니다.' : '[접속]을 누를 때만 DB에 연결합니다.'} 자동 커밋은 꺼져 있습니다.`));
     } else {
-      box.append(make('div', 'empty-title', 'DB 클라이언트 (Oracle · MySQL)'));
+      box.append(make('div', 'empty-title', 'DB 클라이언트 (Oracle · MySQL · SQLite)'));
       box.append(make('div', 'empty-hint', conn ? '접속 정보가 삭제되었습니다. 다른 접속 정보를 선택하세요.' : '접속할 DB를 선택하세요.'));
       if (knownError) box.append(make('div', 's3-problem', knownError));
       const list = make('div', 's3-conns');
       for (const other of known) {
         const line = make('div', 'row');
         const use = make('button', 'row-title', `⛃ ${labelOf(other)}`);
-        use.append(make('span', 'template-summary', `${KIND_NAMES[other.kind] || other.kind} · ${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${other.has_password ? '' : ' · 비밀번호 물음'}`));
+        use.append(make('span', 'template-summary', `${KIND_NAMES[other.kind] || other.kind} · ${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${asksPassword(other) ? ' · 비밀번호 물음' : ''}`));
         use.title = placeText(other);
-        use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (other.has_password && runtime.ready) connect(null); else drawGate(); };
+        use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (!asksPassword(other) && runtime.ready) connect(null); else drawGate(); };
         const edit = make('button', 'close', '✎');
         edit.title = '편집';
         edit.onclick = () => showDbConnForm(other, (info, thenConnect, once) => {
@@ -641,24 +691,34 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     $gate.replaceChildren(box);
   }
 
+  /** 접속하는 중에 다른 접속 정보를 고르거나 고치면 그 접속은 그만둔다(고른 것과 다른 DB에 접속되지 않게). */
+  function giveUp() {
+    if (!connecting) return;
+    connecting = null;
+    setStatus('접속을 그만두었습니다.');
+    drawGate();
+  }
+
   /** 접속 정보 창에서 저장한 뒤: 그 접속 정보를 고르고, 바로 접속하기로 했으면 접속한다. */
   function afterForm(info, thenConnect, once) {
+    giveUp();
     conn = info;
     gateProblem = '';
     onChange();
     // 목록을 다시 읽는 사이에 다른 접속 정보를 골랐으면 접속하지 않는다(이번에 적은 비밀번호가 다른 서버로 가면 안 된다).
-    loadKnown().then(() => { if (thenConnect && conn?.id === info.id && (once || info.has_password)) connect(once); });
+    loadKnown().then(() => { if (thenConnect && conn?.id === info.id && (once || !asksPassword(info))) connect(once); });
   }
 
   /** 접속한다(사용자가 눌렀을 때만 부른다). */
   async function connect(password = null) {
     if (!conn || connected() || connecting) return false;
-    connecting = true;
+    const own = {};
+    connecting = own;
     gateProblem = '';
     drawGate();
     try {
       const made = await invoke('db_connect', { id: conn.id, password });
-      if (disposed) { invoke('db_disconnect', { handle: made.handle }).catch(() => {}); return false; }
+      if (disposed || connecting !== own) { invoke('db_disconnect', { handle: made.handle }).catch(() => {}); return false; }
       handle = made.handle;
       session = made;
       conn = made.info;
@@ -670,15 +730,16 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       words = await keywordsOf(made.info.kind);
       schemas = [];
       treeError = '';
-      setStatus(`DB에 접속했습니다: ${made.product} · 시간대 ${made.zone}`);
+      setStatus(made.info.kind === 'sqlite' ? `DB 파일을 열었습니다: ${made.info.database}` : `DB에 접속했습니다: ${made.product} · 시간대 ${made.zone}`);
       if (made.zone_note && current) {
         addLog(current, 'warn', made.zone_note);
         current.shown = 'log';
       }
     } catch (err) {
+      if (connecting !== own) return false;
       gateProblem = String(err);
     } finally {
-      connecting = false;
+      if (connecting === own) connecting = null;
     }
     if (disposed) return false;
     drawGate();
@@ -716,7 +777,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     if (holdsChanges() || !mayDrop('접속을 끊고 다시 접속할까요?')) return false;
     await disconnect(true);
     if (disposed || connected() || !conn) return false;
-    if (!conn.has_password) {
+    if (asksPassword(conn)) {
       setStatus('비밀번호를 입력하고 [접속]을 누르세요.');
       $gate.querySelector('input')?.focus();
       return false;
@@ -836,7 +897,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     for (const el of [$run, $runAll, $format, $commit, $rollback, $stop, $reconnect, $disconnect]) el.hidden = !on;
     // 커밋하지 않은 변경이 있으면 끊지 못한다.
     const held = on && status.dirty;
-    $reconnect.disabled = connecting || held;
+    $reconnect.disabled = !!connecting || held;
     $disconnect.disabled = held;
     $reconnect.title = held ? '커밋하거나 롤백한 뒤에 다시 접속할 수 있습니다' : '접속을 끊고 새로 접속';
     $disconnect.title = held ? '커밋하거나 롤백한 뒤에 끊을 수 있습니다' : '접속을 끊음';
@@ -853,14 +914,14 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     $txn.textContent = !on ? '' : status.dirty ? '● 커밋하지 않은 변경이 있습니다' : status.autocommit ? '자동 커밋 켜짐' : '';
     $txn.className = `db-txn${status.dirty ? ' dirty' : ''}`;
     $server.textContent = on ? `${session.info.read_only ? '읽기 전용 · ' : ''}${session.product}` : '';
-    $server.title = on ? `${session.product}\n사용자 ${session.user} · 드라이버 ${session.driver} · 시간대 ${session.zone}` : '';
+    $server.title = !on ? '' : kindOf() === 'sqlite' ? `${session.info.database}\n드라이버 ${session.driver}` : `${session.product}\n사용자 ${session.user} · 드라이버 ${session.driver} · 시간대 ${session.zone}`;
   }
 
   function connMenu(ev) {
     const items = [];
     if (connected()) {
       items.push(
-        { caption: `${session.product} · 드라이버 ${session.driver} · 시간대 ${session.zone}` },
+        { caption: `${session.product} · 드라이버 ${session.driver}${session.zone ? ` · 시간대 ${session.zone}` : ''}` },
         { caption: `${count(session.idle_minutes)}분 동안 쓰지 않으면 접속을 끊습니다(커밋하지 않은 변경이 있으면 끊지 않음)` },
         { label: '접속 끊기', action: () => disconnect() },
         { label: '다시 접속', action: () => reconnect() },
@@ -1031,7 +1092,9 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
    * ALTER SESSION SET CURRENT_SCHEMA를 실행했으면 "지금 스키마"가 목록이 아는 것과 달라, 이름만 적으면 다른 테이블을 본다.
    */
   async function qualified(schema, object) {
-    const names = [schema.name, object.name];
+    // SQLite의 main은 연 파일 자신이라 적지 않는다. 임시 테이블이 있으면 같은 이름이 그쪽을 가리킬 수 있으므로 적는다.
+    const plain = kindOf() === 'sqlite' && schema.name === 'main' && !schemas.some((other) => other.name === 'temp');
+    const names = plain ? [object.name] : [schema.name, object.name];
     const quoted = await invoke('db_quote', { names, kind: kindOf() });
     return quoted.join('.');
   }
@@ -1171,7 +1234,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     if (plain) { $paint.textContent = ''; painted = null; return; }
     if (painted === text) return;
     // 끝의 줄 바꿈 뒤에도 한 줄이 있어야 높이가 편집 칸과 같다.
-    $paint.innerHTML = `${paintSql(text, words, kindOf() === 'mysql')}\n `;
+    $paint.innerHTML = `${paintSql(text, words, kindOf())}\n `;
     painted = text;
   }
 
@@ -1292,7 +1355,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     if (ev.key === 'Enter' && ev.ctrlKey) {
       ev.preventDefault();
       ev.stopPropagation();
-      run(ev.shiftKey ? 'all' : 'current');
+      // 누르고 있으면 짧은 문장이 거듭 실행된다: 반복해서 온 글쇠로는 실행하지 않는다.
+      if (!ev.repeat) run(ev.shiftKey ? 'all' : 'current');
     } else if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey) {
       ev.preventDefault();
       const { selectionStart: from, selectionEnd: to, value } = $text;
@@ -1727,7 +1791,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   root.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && ev.ctrlKey && connected() && ev.target !== $text) {
       ev.preventDefault();
-      run(ev.shiftKey ? 'all' : 'current');
+      if (!ev.repeat) run(ev.shiftKey ? 'all' : 'current');
     }
   });
 

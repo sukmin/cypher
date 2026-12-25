@@ -646,6 +646,10 @@ fn copy_resources(root: &Path, found: &Layout, classes: &Path) -> Result<(), Str
                 return;
             }
             let target = classes.join(relative.replace('/', "\\"));
+            // 소스 폴더 여럿에 같은 자원이 있으면 앞 폴더의 것을 쓴다(Eclipse와 같다. 산출물 폴더는 실행마다 비우므로 옛 것이 아니다).
+            if target.exists() {
+                return;
+            }
             let done = target.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::copy(path, &target));
             failed = done.err().map(|e| format!("자원 파일을 베끼지 못했습니다({}): {e}", path.display()));
         });
@@ -884,6 +888,31 @@ mod tests {
         let out = Temp::new("resources-out");
         copy_resources(&t.0, &layout_of(&t.0), &out.0).unwrap();
         assert_eq!(fs::read_dir(&out.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>(), ["hello.properties"]);
+    }
+
+    #[test]
+    fn 같은_자원이_둘이면_앞_소스_폴더의_것을_쓴다() {
+        let t = Temp::new("resources-twice");
+        t.put(".project", b"<projectDescription><name>two</name></projectDescription>");
+        t.put(".classpath", br#"<classpath><classpathentry kind="src" path="src"/><classpathentry kind="src" path="conf"/></classpath>"#);
+        t.put("src/Main.java", b"class Main {}");
+        t.put("src/db.properties", b"first");
+        t.put("conf/db.properties", b"second");
+        t.put("conf/only.properties", b"x");
+        // 읽기 전용 속성까지 베껴지므로, 덮어쓰려 하면 실행이 실패하기도 한다.
+        let first = t.0.join("src/db.properties");
+        let mut mode = fs::metadata(&first).unwrap().permissions();
+        mode.set_readonly(true);
+        fs::set_permissions(&first, mode.clone()).unwrap();
+        let out = t.0.join("out");
+        copy_resources(&t.0, &layout_of(&t.0), &out).unwrap();
+        assert_eq!(fs::read(out.join("db.properties")).unwrap(), b"first");
+        assert!(out.join("only.properties").is_file());
+        #[allow(clippy::permissions_set_readonly_false)]
+        mode.set_readonly(false);
+        for path in [first, out.join("db.properties")] {
+            fs::set_permissions(path, mode.clone()).unwrap();
+        }
     }
 
     #[test]

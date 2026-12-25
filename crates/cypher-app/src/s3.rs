@@ -2051,7 +2051,12 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
 #[tauri::command]
 pub fn s3_copy(app: AppHandle, handle: u32, plan: CopyPlan) -> Result<u32, String> {
     let client = client(handle)?;
-    let title = if plan.rename.is_some() { "이름 바꾸기" } else if plan.remove { "옮기기" } else { "복사" };
+    // 같은 폴더에 붙여넣은 복사도 새 이름(`rename`)을 준다: 원본이 남으면 복사다.
+    let title = match (plan.remove, plan.rename.is_some()) {
+        (false, _) => "복사",
+        (true, true) => "이름 바꾸기",
+        (true, false) => "옮기기",
+    };
     Ok(start_job(handle, title, sink_of(app), move |run| copy(&client, &plan, run)))
 }
 

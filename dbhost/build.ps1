@@ -68,6 +68,10 @@ foreach ($db in $spec.drivers.PSObject.Properties) {
             Get-Verified ($spec.maven + $file.path) $local $file.sha256
             $jars += [pscustomobject]@{ Db = $db.Name; Version = $driver.version; Name = $name; Local = $local }
         }
+        # 네이티브 라이브러리가 따로 든 드라이버(SQLite)는 그 묶음도 받는다. 아래에서 이 PC의 것만 꺼낸다.
+        if ($driver.native) {
+            Get-Verified ($spec.maven + $driver.native.path) (Join-Path $cache (Split-Path -Leaf $driver.native.path)) $driver.native.sha256
+        }
     }
 }
 
@@ -123,7 +127,7 @@ foreach ($db in $spec.drivers.PSObject.Properties) {
             # jar 안에 든 라이선스 글을 꺼내 둔다.
             $zip = [IO.Compression.ZipFile]::OpenRead($jar.Local)
             try {
-                foreach ($inside in @('LICENSE', 'META-INF/LICENSE', 'META-INF/license.txt')) {
+                foreach ($inside in @('LICENSE', 'META-INF/LICENSE', 'META-INF/license.txt', 'META-INF/maven/org.xerial/sqlite-jdbc/LICENSE')) {
                     $entry = $zip.GetEntry($inside)
                     if ($entry) {
                         $to = Join-Path $licenses ([IO.Path]::GetFileNameWithoutExtension($jar.Name) + '-LICENSE.txt')
@@ -131,6 +135,25 @@ foreach ($db in $spec.drivers.PSObject.Properties) {
                         break
                     }
                 }
+                # SQLite 드라이버의 바탕이 된 zentus sqlitejdbc의 라이선스
+                $entry = $zip.GetEntry('META-INF/maven/org.xerial/sqlite-jdbc/LICENSE.zentus')
+                if ($entry) {
+                    $to = Join-Path $licenses ([IO.Path]::GetFileNameWithoutExtension($jar.Name) + '-LICENSE-zentus.txt')
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $to, $true)
+                }
+            } finally {
+                $zip.Dispose()
+            }
+        }
+        if ($driver.native) {
+            # 드라이버가 켤 때마다 DLL을 임시 폴더에 풀지 않게 꺼내 둔다(Session.sqliteLibrary가 이 폴더를 알려 준다).
+            $native = Join-Path $folder 'native'
+            New-Item -ItemType Directory -Force $native | Out-Null
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $cache (Split-Path -Leaf $driver.native.path)))
+            try {
+                $entry = $zip.GetEntry($driver.native.entry)
+                if (-not $entry) { throw "$($driver.native.path) 안에 $($driver.native.entry) 이(가) 없습니다" }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $native (Split-Path -Leaf $driver.native.entry)), $true)
             } finally {
                 $zip.Dispose()
             }

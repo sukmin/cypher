@@ -28,6 +28,7 @@ import { createState } from './rust-editor.js';
 
 /** 코드 액션 전구를 묻기 전에 커서가 멈춰 있어야 하는 시간. */
 const BULB_DELAY = 600;
+const NOT_YET = '아직 분석하는 중입니다. 끝난 뒤에 다시 해 보세요.';
 
 export const EDIT_CAPABILITIES = {
   workspace: {
@@ -179,6 +180,18 @@ export function createEdit(ide) {
     return ops.filter((op) => op.kind !== 'edit' || op.edits.length);
   }
 
+  const CHANGED = '그사이 문서가 바뀌어 적용하지 않았습니다. 다시 해 주세요.';
+  /** 서버에 연 탭들의 지금 판(주소 → 판). */
+  const versions = (lsp) => new Map(ide.tabs().map((tab) => [tab.uri, lsp.version(tab.uri)]));
+
+  /**
+   * 묻는 창(새 이름, 코드 액션)으로 초점이 가면 자동 저장이 돌고, "저장할 때 포맷"을 켰으면 글이 바뀌어 받아 둔 위치가 낡는다:
+   * 창을 띄우기 전에 저장을 먼저 끝낸다. 저장하지 못했어도 이어 간다(포맷은 끝났으므로 다시 저장해도 글이 바뀌지 않는다).
+   */
+  async function settle(tab) {
+    if (ide.options.formatOnSave && ide.autosave()) await ide.autosaveTab(tab);
+  }
+
   /** 이 편집(ops[index])이 받은 때의 어느 파일에 대한 것인지: 앞선 이름 바꾸기를 거꾸로 따라간다. 이 편집 안에서 만든 파일이면 created. */
   function originOf(ops, index) {
     let path = ops[index].path;
@@ -196,7 +209,7 @@ export function createEdit(ide) {
    *   disk: 받은 때의 경로(소문자) → 디스크의 표(stamp). 이 편집 안에서 만든 파일은 만들 때 받은 표를 넣는다.
    * 분석하지 않는 열린 탭(Cargo.toml, 큰 파일 등)은 서버가 디스크로 셌으므로 디스크와 같을 때만 받는다(고친 상태·충돌이면 거절).
    */
-  async function snapshot(ops) {
+  async function snapshot(ops, seen) {
     const lsp = ide.lsp();
     const tabs = new Map(), disk = new Map();
     const diskPaths = [], sameAsDisk = [];
@@ -216,7 +229,8 @@ export function createEdit(ide) {
         if (tab.readonly) throw new Error(`읽기 전용 파일입니다: ${ide.relative(tab.path)}`);
         if (known) {
           const now = lsp.version(tab.uri);
-          if (op.version != null && now != null && op.version !== now) throw new StaleError();
+          const counted = op.version ?? seen?.get(tab.uri);
+          if (counted != null && now != null && counted !== now) throw new StaleError();
         } else if (!tabs.has(tab)) {
           if (tab.dirty || tab.conflict || tab.deleted) throw new Error(`${ide.relative(tab.path)}: 저장하지 않은 변경이 있어 적용하지 않았습니다(분석 서버는 디스크의 글로 위치를 셌습니다). 저장한 뒤 다시 해 주세요.`);
           sameAsDisk.push(tab);
@@ -304,8 +318,9 @@ export function createEdit(ide) {
   /**
    * WorkspaceEdit을 적용한다. 돌려주는 것: { applied, failureReason }(workspace/applyEdit의 답 모양).
    *   title — 확인 창의 제목, name — 이름 바꾸기면 새 이름(확인 창에서 바뀌는 곳을 센다)
+   *   seen — 서버에 묻기 전의 판(versions()). 편집에 판 번호가 없을 때(jdtls) 그사이 바뀐 탭을 이것으로 알아본다
    */
-  async function applyWorkspaceEdit(edit, { title = '고치기', name = '' } = {}) {
+  async function applyWorkspaceEdit(edit, { title = '고치기', name = '', seen = null } = {}) {
     // 한 번에 하나만: 확인 창이 떠 있거나 적용하는 중에 온 것은 거절한다(같은 고침이 두 번 들어가지 않게).
     if (applying) {
       const reason = '다른 고치기를 적용하는 중입니다. 끝난 뒤에 다시 해 주세요.';
@@ -314,13 +329,13 @@ export function createEdit(ide) {
     }
     applying = true;
     try {
-      return await applyNow(edit, title, name);
+      return await applyNow(edit, title, name, seen);
     } finally {
       applying = false;
     }
   }
 
-  async function applyNow(edit, title, name) {
+  async function applyNow(edit, title, name, seen) {
     const root = ide.root();
     let ops, guards;
     try {
@@ -332,9 +347,9 @@ export function createEdit(ide) {
           if (!ide.within(root, path) || ide.lower(path) === ide.lower(root)) throw new Error(`프로젝트 밖의 파일은 고칠 수 없습니다: ${path}`);
         }
       }
-      guards = await snapshot(ops);
+      guards = await snapshot(ops, seen);
     } catch (err) {
-      const reason = err instanceof StaleError ? '그사이 문서가 바뀌어 적용하지 않았습니다. 다시 해 주세요.' : String(err?.message || err);
+      const reason = err instanceof StaleError ? CHANGED : String(err?.message || err);
       status(reason);
       return { applied: false, failureReason: reason };
     }
@@ -388,8 +403,8 @@ export function createEdit(ide) {
     return `적용하지 않았습니다 — ${rel}: ${err.message} 아무 파일도 바꾸지 않았습니다.`;
   }
 
-  /** 새로 만드는 파일의 인코딩·줄 끝: 빈 파일을 읽은 것과 같게(rust_file_read가 빈 글에 주는 값). */
-  const NEW_FILE = { encoding: 'UTF-8', eol: 'CRLF' };
+  /** 새로 만드는 파일의 인코딩·줄 끝(줄 끝은 나무에서 만든 새 파일과 같은 규칙). */
+  const newFile = () => ({ encoding: 'UTF-8', eol: ide.newEol() });
 
   /**
    * (가) 준비: 아무것도 바꾸지 않고 모든 일을 검사하고 넣을 것을 미리 만든다. 어긋나면 Refused를 던진다.
@@ -524,7 +539,7 @@ export function createEdit(ide) {
           if (!op.options.overwrite) throw new Refused(op.path, '이미 있는 파일입니다.');
         }
         const key = `new:${index}`;
-        files.set(key, { text: '', ...NEW_FILE, stamp: null });
+        files.set(key, { text: '', ...newFile(), stamp: null });
         steps.push({ kind: here ? 'overwrite' : 'create', path: op.path, key });
         events.push({ kind: 'here', path: op.path, key });
         continue;
@@ -643,7 +658,7 @@ export function createEdit(ide) {
       return;
     }
     if (step.kind === 'overwrite') {
-      expect.set(step.key, await ide.invoke('rust_file_write', { root, path: step.path, text: '', ...NEW_FILE, expected: null }));
+      expect.set(step.key, await ide.invoke('rust_file_write', { root, path: step.path, text: '', ...newFile(), expected: null }));
       ide.fileWritten(step.path);
       note(rel);
       return;
@@ -669,15 +684,15 @@ export function createEdit(ide) {
 
   // ───────── 명령(서버가 시킨 것) ─────────
 
-  /** 아는 명령만 한다. 했으면 참. */
-  function runCommand(view, command) {
+  /** 아는 명령만 한다. 했으면 참. seen: 명령을 받기 전의 판(명령이 품은 편집을 적용할 때 견준다). */
+  function runCommand(view, command, seen = null) {
     const name = typeof command?.command === 'string' ? command.command : '';
     if (!name) return false;
     // 시그니처 도움말 열기: rust-analyzer는 함수 완성 항목에 rust-analyzer.triggerParameterHints를 붙인다
     // (클라이언트가 experimental.commands에 그 이름을 밝혔을 때만 — rust-complete.js).
     if (name === 'rust-analyzer.triggerParameterHints' || name === 'editor.action.triggerParameterHints') { if (view) ide.signatureHelp?.(view); return true; }
     // 언어마다 아는 명령(Java: java.apply.workspaceEdit, 서버가 밝힌 명령은 workspace/executeCommand로)
-    if (ide.serverCommand?.(view, command, { applyWorkspaceEdit })) return true;
+    if (ide.serverCommand?.(view, command, { applyWorkspaceEdit: (edit, opts) => applyWorkspaceEdit(edit, { ...opts, seen }) })) return true;
     status(`분석 서버의 명령은 실행하지 않았습니다: ${name.slice(0, 80)}`);
     return false;
   }
@@ -690,6 +705,8 @@ export function createEdit(ide) {
     if (!lsp || !tab || !lsp.isOpen(tab.uri)) { status('분석 서버가 준비되지 않았습니다.'); return; }
     if (tab.readonly) { status('읽기 전용 파일입니다.'); return; }
     if (!caps().renameProvider) { status('분석 서버가 이름 바꾸기를 지원하지 않습니다.'); return; }
+    await settle(tab);
+    if (tab.view !== view || view.composing) return;
     const pos = view.state.selection.main.head;
     const position = toPosition(view.state.doc, pos);
     let from = null, to = null, placeholder = '';
@@ -698,10 +715,10 @@ export function createEdit(ide) {
       try {
         prep = await lsp.requestFor(tab.uri, 'textDocument/prepareRename', { textDocument: { uri: tab.uri }, position }, { timeout: 8000 });
       } catch (err) {
-        if (!(err instanceof StaleError)) status(`이름을 바꿀 수 없습니다: ${firstLine(err?.message || err)}`);
+        if (!(err instanceof StaleError)) status(ide.analyzing() ? NOT_YET : `이름을 바꿀 수 없습니다: ${firstLine(err?.message || err)}`);
         return;
       }
-      if (!prep) { status('여기서는 이름을 바꿀 수 없습니다.'); return; }
+      if (!prep) { status(ide.analyzing() ? NOT_YET : '여기서는 이름을 바꿀 수 없습니다.'); return; }
       const range = prep.range || (prep.start ? prep : null);
       if (range) { from = toOffset(view.state.doc, range.start); to = toOffset(view.state.doc, range.end); }
       if (typeof prep.placeholder === 'string') placeholder = prep.placeholder;
@@ -718,6 +735,7 @@ export function createEdit(ide) {
     const live = ide.lsp();
     if (!live || live.version(tab.uri) !== version) { status('그사이 문서가 바뀌었습니다. 다시 해 주세요.'); return; }
     let edit;
+    const seen = versions(live);
     try {
       status(`이름을 바꾸는 중… (${placeholder} → ${name})`);
       edit = await live.requestFor(tab.uri, 'textDocument/rename', { textDocument: { uri: tab.uri }, position, newName: name }, { timeout: 60000 });
@@ -727,7 +745,7 @@ export function createEdit(ide) {
       return;
     }
     if (!edit) { status('바꿀 곳이 없습니다.'); return; }
-    const result = await applyWorkspaceEdit(edit, { title: `이름 바꾸기: ${placeholder} → ${name}`, name });
+    const result = await applyWorkspaceEdit(edit, { title: `이름 바꾸기: ${placeholder} → ${name}`, name, seen });
     if (result.applied) status(`이름을 바꿨습니다: ${placeholder} → ${name}`);
   }
 
@@ -752,6 +770,10 @@ export function createEdit(ide) {
     if (view.composing) return;
     const tab = ide.tabOf(view);
     if (!ide.lsp() || !tab) { status('분석 서버가 준비되지 않았습니다.'); return; }
+    await settle(tab);
+    if (tab.view !== view || view.composing) return;
+    const lsp = ide.lsp();
+    const seen = lsp ? versions(lsp) : null;
     let actions;
     try {
       actions = await fetchActions(view);
@@ -760,7 +782,7 @@ export function createEdit(ide) {
       return;
     }
     if (!actions) { status('분석 서버가 준비되지 않았습니다.'); return; }
-    if (!actions.length) { status('여기서 할 수 있는 코드 액션이 없습니다.'); return; }
+    if (!actions.length) { status(ide.analyzing() ? NOT_YET : '여기서 할 수 있는 코드 액션이 없습니다.'); return; }
     const host = ide.pickHost();
     const head = view.state.selection.main.head;
     const coords = view.coordsAtPos(head);
@@ -780,30 +802,34 @@ export function createEdit(ide) {
         disabled: !!action.disabled,
         tip: action.disabled?.reason ? `할 수 없음: ${action.disabled.reason}` : '',
       }),
-      choose: (action) => runAction(view, action),
+      choose: (action) => runAction(view, action, seen),
     });
   }
 
-  async function runAction(view, given) {
+  /** seen: 목록을 묻기 전의 판(versions()). */
+  async function runAction(view, given, seen) {
     const lsp = ide.lsp();
-    if (!lsp) { status('분석 서버가 준비되지 않았습니다.'); return; }
+    const tab = ide.tabOf(view);
+    if (!lsp || !tab) { status('분석 서버가 준비되지 않았습니다.'); return; }
+    if (lsp.version(tab.uri) !== seen?.get(tab.uri)) { status(CHANGED); return; }
     // 코드 액션이 아니라 명령 하나만 온 것(Command)
-    if (typeof given.command === 'string') { runCommand(view, given); return; }
+    if (typeof given.command === 'string') { runCommand(view, given, seen); return; }
     let action = given;
     if (!action.edit && caps().codeActionProvider?.resolveProvider) {
       try {
-        action = (await lsp.request('codeAction/resolve', action, { timeout: 20000 })) || action;
+        action = (await lsp.requestFor(tab.uri, 'codeAction/resolve', action, { timeout: 20000 })) || action;
       } catch (err) {
-        status(`코드 액션을 준비하지 못했습니다: ${firstLine(err?.message || err)}`);
+        status(err instanceof StaleError ? CHANGED : `코드 액션을 준비하지 못했습니다: ${firstLine(err?.message || err)}`);
         return;
       }
     }
     if (action.edit) {
-      const result = await applyWorkspaceEdit(action.edit, { title: action.title });
+      const result = await applyWorkspaceEdit(action.edit, { title: action.title, seen });
       if (!result.applied) return;
       status(`적용했습니다: ${action.title}`);
     }
-    if (action.command) runCommand(view, action.command);
+    // 방금 넣은 편집으로 판이 올랐으면 앞의 판과 견주지 않는다.
+    if (action.command) runCommand(view, action.command, action.edit ? null : seen);
     if (!action.edit && !action.command) status(`적용할 것이 없습니다: ${action.title}`);
   }
 

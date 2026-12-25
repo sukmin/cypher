@@ -112,7 +112,7 @@ fn io_cause<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a std:
 }
 
 /// 응답을 받지 못한 까닭을 짧은 말로. 주소는 넣지 않는다(목록에 이미 보인다).
-fn transport_text(error: &ureq::Transport, timeout: Duration) -> String {
+pub(crate) fn transport_text(error: &ureq::Transport, timeout: Duration) -> String {
     use std::error::Error as _;
     use ureq::ErrorKind;
     let io = error.source().and_then(io_cause);

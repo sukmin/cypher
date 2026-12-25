@@ -1,6 +1,8 @@
 // 부가 화면: 떠 있는 창(자주 쓰는 지시·도움말), 오른쪽 클릭 메뉴, 변경 내용 옆 창.
 // main.js가 initExtras()로 필요한 함수들을 넘겨준다.
 
+import { saveLocal } from './closed.js';
+
 const $ = (id) => document.getElementById(id);
 let api = null; // { invoke, make, ask, setStatus, getActive, getFolder, focusActive, newSession, pasteText, label }
 
@@ -55,7 +57,7 @@ function loadSnippets() {
 }
 
 function saveSnippets(list) {
-  localStorage.setItem(SNIPPET_KEY, JSON.stringify(list));
+  if (!saveLocal(SNIPPET_KEY, JSON.stringify(list))) api.setStatus('저장 공간이 가득 차 자주 쓰는 프롬프트를 저장하지 못했습니다.');
 }
 
 /** 저장해 둔 지시를 보여 준다. 누르면 활성 세션 입력창에 넣는다(보내지는 않는다). */
@@ -126,8 +128,9 @@ const HELP = [
   ['SSH 세션', '이름 줄의 + → "+ SSH 세션…": 저장한 서버나 ~/.ssh/config의 호스트에 접속(사용자 이름·비밀번호도 저장 가능) · 탭 오른쪽 클릭: 세션 닫기·세션 복제 · 탭을 화면 가장자리로 드래그: 나눠 보기 · 다른 SSH 창의 탭 줄로 드래그: 그 창으로 옮기기 · [가−]/[가+](Ctrl+휠): 글자 크기(크기 숫자 클릭: 기본으로)'],
   ['SSH 동시 입력', '[≫ 동시 입력]: 나란히 보이는 SSH 창에 함께 입력 · [☐ 선택]: 누른 창끼리만 함께 입력(다시 누르면 빼기)'],
   ['S3 저장소', '줄 더블클릭: 폴더 열기·내용 보기 · 파일을 창에 끌어다 놓기: 업로드 · 줄을 탐색기나 바탕 화면으로 끌어다 놓기: 그 자리에 다운로드 · F5: 새로 고침 · Ctrl+L: 주소 편집'],
-  ['DB 클라이언트', 'Ctrl+Enter: 커서가 놓인 문장(고른 부분) 실행 · F5·Ctrl+Shift+Enter: 전체 실행 · Alt+Shift+F: SQL 포맷 · 왼쪽 목록의 테이블 더블클릭: 앞부분 조회 · 자동 커밋은 꺼져 있음: 변경하면 창 색이 바뀌고 [커밋]·[롤백]으로 끝냄'],
-  ['접속 정보 내보내기·가져오기', '설정 → 접속 정보…(S3·SSH·DB를 종류별로 보고 따로 옮김) · [내보내기…]: 암호화된 파일(또는 텍스트)과 암호화 토큰으로 · [가져오기…]: 그 파일(텍스트)과 토큰을 함께 입력'],
+  ['DB 클라이언트', 'Ctrl+Enter: 커서가 놓인 문장(고른 부분) 실행 · F5·Ctrl+Shift+Enter: 전체 실행 · Alt+Shift+F: SQL 포맷 · 왼쪽 목록의 테이블 더블클릭: 조회 문장 넣기 · 자동 커밋은 꺼져 있음: 변경하면 창 색이 바뀌고 [커밋]·[롤백]으로 끝냄'],
+  ['OpenSearch', 'Ctrl+Enter: Dev Tools에서 커서가 놓인 요청(고른 부분의 요청들) 보내기 · Ctrl+Space: 자동 완성 · Alt+Shift+F: 본문 포맷 · F5: 보고 있는 현황 다시 읽기'],
+  ['접속 정보 내보내기·가져오기', '설정 → 접속 정보…(S3·SSH·DB·OpenSearch를 종류별로 보고 따로 옮김) · [내보내기…]: 암호화된 파일(또는 텍스트)과 암호화 토큰으로 · [가져오기…]: 그 파일(텍스트)과 토큰을 함께 입력'],
   ['출력 기록', 'SSH 창의 [● 출력 기록] 또는 셸 세션 오른쪽 클릭 → 출력을 파일로 기록…: 이후 출력을 파일에 기록 · 끄기: 오른쪽 클릭 → 출력 기록 끄기'],
   ['헥사', '0~F: 덮어쓰기 · Tab: 16진수 칸 ↔ 텍스트 칸 · Shift+방향키: 선택 · Ctrl+Z/Y: 되돌리기 · Ctrl+S: 저장(Ctrl+Shift+S: 다른 이름으로) · Ctrl+F, F3: 찾기 · Ctrl+G: 오프셋으로 이동 · Ctrl+C/V: 복사·붙여넣기 · 오른쪽 칸 누르기: 그 바이트로'],
   ['타이머·알람', '사이드바 아래 [타이머]: 몇 분 뒤나 정한 시각에 알림 (24시간 이내)'],

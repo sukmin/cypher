@@ -606,6 +606,11 @@ const MIN_ZOOM = 0.03, MAX_ZOOM = 3;
 const DRAW_MS = 200;          // 치는 동안 그림을 다시 그리기까지 기다리는 시간
 const SAVE_MS = 600;          // 자동 저장까지 기다리는 시간
 const SAVE_RETRY_MS = 5000;   // 자동 저장에 실패했을 때 다시 해 보기까지의 시간
+// Claude의 쓰기가 한글 조합이 끝나기를 기다리는 시간. 마지막 글자를 조합한 채 손을 멈추면 끝나지 않는데, 앱은 20초 뒤 Claude에게
+// 실패로 답한다. 그보다 먼저 그만둬야 실패로 알려진 쓰기가 뒤늦게 들어가지 않는다.
+const WRITE_WAIT_MS = 10000;
+/** 그 시간 안에 끝났는지. */
+const endsWithin = (work, ms) => Promise.race([work.then(() => true), new Promise((go) => setTimeout(go, ms, false))]);
 
 /** 새 ERD 항목의 처음 내용. 표기를 한눈에 볼 수 있는 작은 예시다. */
 const SAMPLE = `erDiagram
@@ -665,7 +670,12 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
   let view = { x: 0, y: 0, k: 1 }; // 그림의 이동·배율
   let auto = true;             // 사용자가 그림을 옮기거나 확대하지 않았다(다시 그리거나 창 크기가 바뀌면 다시 맞춘다)
   let drawTimer = 0, saveTimer = 0;
+  let saveQueue = Promise.resolve();
   let disposed = false;
+  let composing = false;       // 코드 칸에서 한글을 조합하는 중인지
+  const afterCompose = [];     // 조합이 끝나기를 기다리는 일(Claude의 쓰기, 바뀐 저장소 읽기)
+  /** 코드 칸에서 조합 중이면 끝날 때까지 기다린다(조합 중에 값을 바꾸면 조합이 깨진다). */
+  const codeIdle = async () => { while (composing && !disposed) await new Promise((go) => afterCompose.push(go)); };
   let codeShown = saved.code !== false;
   let drag = null;
 
@@ -840,7 +850,13 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     }
     // 밖에서 바꾸는 것은 코드 칸의 되돌리기에 남지 않으므로 바꾸기 전 글을 따로 둔다.
     if (!typed && $code.value && $code.value !== text) previous = $code.value;
-    if (!typed || $code.value !== text) $code.value = text;
+    if (!typed || $code.value !== text) {
+      // 코드 칸에서 치는 중일 수 있다: 커서와 보던 자리는 그대로 둔다.
+      const from = $code.selectionStart, to = $code.selectionEnd, top = $code.scrollTop, left = $code.scrollLeft;
+      $code.value = text;
+      $code.setSelectionRange(from, to);
+      Object.assign($code, { scrollTop: top, scrollLeft: left });
+    }
     auto = true;
     changed();
   }
@@ -858,10 +874,17 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
   }
 
   /** 자동 저장. 저장소를 읽지 못한 채로는 적지 않는다(읽지 못한 내용을 덮어쓰지 않게). */
-  async function flush() {
+  function flush() {
     clearTimeout(saveTimer);
     saveTimer = 0;
-    if (unread) return;
+    // 저장은 한 번에 하나씩: 앞의 답이 오기 전에 또 보내면 옛 글을 base로 넘겨, 방금 쓴 것을 밖에서 바뀐 것으로 잘못 본다.
+    const done = saveQueue.then(flushNow);
+    saveQueue = done.catch(() => {});
+    return done;
+  }
+  async function flushNow() {
+    // 기다리는 사이에 닫힌 항목은 적지 않는다(닫을 때 보관 폴더로 옮긴 저장 파일이 제자리에 다시 생기지 않게).
+    if (unread || disposed) return;
     const now = $code.value;
     if (now === stored) return;
     try {
@@ -900,6 +923,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     if (!unread && $code.value !== base) return; // 여기서 고치는 중인 글은 덮어쓰지 않는다.
     let found = null;
     try { found = await invoke('erd_read', { id }); } catch { return; }
+    await codeIdle();
     if (disposed) return;
     if (found == null) {
       // 저장소에 파일이 없다. 처음 읽기에 실패해 저장을 막아 두었던 것이면, 덮어쓸 것이 없으니 저장을 푼다
@@ -950,6 +974,10 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
   const title = () => clip(model.title.trim(), 40) || 'ERD';
 
   // ── 코드 칸 ──
+  const composed = () => { composing = false; setTimeout(() => afterCompose.splice(0).forEach((go) => go())); };
+  $code.addEventListener('compositionstart', () => { composing = true; });
+  $code.addEventListener('compositionend', composed);
+  $code.addEventListener('blur', () => { if (composing) composed(); });
   $code.addEventListener('input', () => { drawSoon(); scheduleSave(); });
   $code.addEventListener('keydown', (ev) => {
     if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey) {
@@ -1051,7 +1079,8 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     text: () => $code.value,
     /** 내용을 통째로 바꾼다. 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다(초점을 옮기지 않는다). */
     /** 통째로 바꾼다(Claude의 erd_write). 사용자가 코드 칸에서 치고 있고 아직 저장하지 않은 글이 있으면 바꾸지 않고 false. */
-    setText: (source) => {
+    setText: async (source) => {
+      if (!(await endsWithin(codeIdle(), WRITE_WAIT_MS)) || disposed) return false;
       if (!unread && document.activeElement === $code && $code.value !== stored) return false;
       unread = false;
       replaceText(String(source ?? ''));

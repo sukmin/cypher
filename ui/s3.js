@@ -1392,28 +1392,48 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     pumpAsks();
   }
 
+  /**
+   * 작업 하나의 줄을 만든다. 줄과 버튼은 작업마다 한 번만 만들고 뒤에는 글과 값만 바꾼다(drawJobs): 진행 알림은 1초에 여러 번 와서,
+   * 그때마다 새로 만들면 누르고 떼는 사이에 버튼이 사라져 [취소]가 먹히지 않는다.
+   */
+  function jobLine(id) {
+    const line = { row: make('div'), text: make('span', 's3-job-text'), bar: make('progress'), act: button('취소', '', () => invoke('s3_job_cancel', { job: id }).catch(() => {})), ended: false };
+    line.row.append(line.text, line.bar, line.act);
+    return line;
+  }
+
   function drawJobs() {
     $jobs.hidden = !jobs.size;
-    $jobs.replaceChildren(...[...jobs].filter(([, job]) => job.event).map(([id, job]) => {
+    const list = [...jobs].filter(([, job]) => job.event);
+    const kept = new Set(list.map(([, job]) => job.line?.row));
+    for (const row of [...$jobs.children]) if (!kept.has(row)) row.remove();
+    // 남은 줄은 떼었다 붙이지 않는다(누르고 있던 버튼의 클릭이 사라진다): 새 줄만 제자리에 끼운다.
+    let spot = $jobs.firstElementChild;
+    for (const [id, job] of list) {
       const event = job.event;
-      const row = make('div', `s3-job ${event.state}`);
+      const line = job.line ||= jobLine(id);
+      if (line.row === spot) spot = spot.nextElementSibling; else $jobs.insertBefore(line.row, spot);
+      const { row, text, bar } = line;
       const ended = ENDED.includes(event.state);
+      row.className = `s3-job ${event.state}`;
       const ratio = event.bytes_total ? event.bytes / event.bytes_total : event.total ? event.done / event.total : 0;
-      const bar = make('progress');
-      if (ended) { bar.max = 1; bar.value = event.state === 'done' ? 1 : ratio; } else if (event.total || event.bytes_total) { bar.max = 1; bar.value = Math.min(1, ratio); }
+      if (ended) bar.value = event.state === 'done' ? 1 : ratio; else if (event.total || event.bytes_total) bar.value = Math.min(1, ratio);
       const state = event.state === 'conflict' ? '확인을 기다리는 중'
         : event.state === 'done' ? `완료${event.failed_count ? ` · 실패 ${count(event.failed_count)}개` : ''}${event.skipped ? ` · 건너뜀 ${count(event.skipped)}개` : ''}`
           : event.state === 'failed' ? `실패: ${event.error}`
             : event.state === 'canceled' ? '취소함'
               : `${count(event.done)}${event.total ? `/${count(event.total)}` : ''}개${event.bytes_total ? ` · ${sizeText(event.bytes)}/${sizeText(event.bytes_total)}` : ''}`;
-      const text = make('span', 's3-job-text', `${event.title} · ${state}${!ended && event.current ? ` · ${event.current}` : ''}`);
-      text.title = [text.textContent, ...event.failed].join('\n');
-      const act = ended
-        ? button('닫기', '목록에서 지우기', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); })
-        : button('취소', '', () => invoke('s3_job_cancel', { job: id }).catch(() => {}));
-      row.append(text, bar, act);
-      return row;
-    }));
+      const label = `${event.title} · ${state}${!ended && event.current ? ` · ${event.current}` : ''}`;
+      if (text.textContent !== label) text.textContent = label;
+      text.title = [label, ...event.failed].join('\n');
+      // 버튼은 끝났을 때 한 번만 갈아 끼운다: [취소]를 누르는 사이에 끝난 작업의 줄(실패한 까닭)이 그 클릭으로 닫히지 않게.
+      if (ended && !line.ended) {
+        line.ended = true;
+        const close = button('닫기', '목록에서 지우기', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); });
+        line.act.replaceWith(close);
+        line.act = close;
+      }
+    }
   }
 
   /**

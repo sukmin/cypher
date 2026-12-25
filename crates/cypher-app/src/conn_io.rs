@@ -1,6 +1,6 @@
-//! 접속 정보 내보내기·가져오기: S3 접속 정보, SSH 서버, DB 접속 정보를 다른 PC로 옮긴다.
+//! 접속 정보 내보내기·가져오기: S3 접속 정보, SSH 서버, DB 접속 정보, OpenSearch 접속 정보를 다른 PC로 옮긴다.
 //!
-//! 세 종류는 따로 내보내고 따로 가져온다(사용자가 정한 방식: 한 번에 한 종류). 파일 하나에는 한 종류만 담고, 가져올 때도 고른 종류만
+//! 종류마다 따로 내보내고 따로 가져온다(사용자가 정한 방식: 한 번에 한 종류). 파일 하나에는 한 종류만 담고, 가져올 때도 고른 종류만
 //! 넣는다. 예전 판(0.26~0.29)이 S3와 SSH를 함께 담아 만든 파일도 열리며, 그때도 고른 종류만 가져온다.
 //!
 //! 내보내기는 두 가지를 만든다(사용자가 정한 방식: 옮기는 동안 키와 비밀번호를 지킨다).
@@ -15,11 +15,12 @@
 //! - 이 PC의 Windows 계정 잠금(DPAPI)은 다른 PC에서 풀리지 않으므로 내보낼 때 풀어서 토큰으로 다시 잠근다. 잠금 비밀번호로 잠근
 //!   S3 접속 정보는 화면이 그 비밀번호를 받아 넘겨야 키를 풀어 넣는다(받지 못한 것은 키 없이 내보내고 알린다).
 //! - 가져오면 키와 비밀번호를 이 PC의 Windows 계정으로 다시 암호화해 저장한다. 같은 것(S3는 이름과 주소, SSH는 주소·포트·사용자 이름,
-//!   DB는 이름과 서버·계정)이 있으면 그것을 고치고, 없으면 더한다. 그 종류의 줄을 먼저 모두 확인해 잘못된 줄이 하나라도 있으면
+//!   DB와 OpenSearch는 이름과 서버·계정)이 있으면 그것을 고치고, 없으면 더한다. 그 종류의 줄을 먼저 모두 확인해 잘못된 줄이 하나라도 있으면
 //!   아무것도 가져오지 않는다.
 //! - 이 PC의 파일만 읽고 쓴다(저장소나 서버에는 아무것도 보내지 않는다).
 
 use crate::db_vault::{self, DbPreview, PlainDb};
+use crate::opensearch_vault::{self, PlainSearch, SearchPreview};
 use crate::s3_vault::{self, ConnPreview, PlainConn};
 use crate::ssh_vault::{self, HostPreview, PlainHost};
 use base64::Engine;
@@ -32,8 +33,10 @@ use zeroize::{Zeroize, Zeroizing};
 /// 암호화된 파일의 종류와 판.
 const FORMAT: &str = "cypher-connections-sealed";
 /// 읽을 수 있는 가장 새 판. DB 접속 정보가 든 파일은 2로 적는다: DB를 모르는 예전 판(0.29 이하)이 "업데이트한 뒤 가져오라"고 알리게.
-/// S3·SSH만 든 파일은 1로 적어 예전 판에서도 가져올 수 있게 둔다(암호화 방식은 두 판이 같다).
-const VERSION: u32 = 2;
+/// S3·SSH만 든 파일은 1로 적어 예전 판에서도 가져올 수 있게 둔다(암호화 방식은 모든 판이 같다).
+/// SQLite 접속 정보나 OpenSearch 접속 정보가 든 파일은 3이다(0.35 이하는 읽지 못한다).
+const VERSION: u32 = 3;
+const VERSION_NEW_KINDS: u32 = 3;
 const VERSION_WITH_DB: u32 = 2;
 const VERSION_BASE: u32 = 1;
 /// 암호화한 안쪽 글(접속 정보)의 종류.
@@ -70,6 +73,8 @@ struct ConnFile {
     ssh: Option<Vec<PlainHost>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     db: Option<Vec<PlainDb>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opensearch: Option<Vec<PlainSearch>>,
 }
 
 /// 내보내고 가져오는 종류. 한 번에 하나만 다룬다.
@@ -79,6 +84,7 @@ pub enum Kind {
     S3,
     Ssh,
     Db,
+    OpenSearch,
 }
 
 impl Kind {
@@ -88,6 +94,7 @@ impl Kind {
             Kind::S3 => "S3 접속 정보",
             Kind::Ssh => "SSH 서버",
             Kind::Db => "DB 접속 정보",
+            Kind::OpenSearch => "OpenSearch 접속 정보",
         }
     }
 
@@ -97,6 +104,7 @@ impl Kind {
             Kind::S3 => "s3",
             Kind::Ssh => "ssh",
             Kind::Db => "db",
+            Kind::OpenSearch => "opensearch",
         }
     }
 }
@@ -107,12 +115,13 @@ impl ConnFile {
             Kind::S3 => self.s3.as_ref().map_or(0, Vec::len),
             Kind::Ssh => self.ssh.as_ref().map_or(0, Vec::len),
             Kind::Db => self.db.as_ref().map_or(0, Vec::len),
+            Kind::OpenSearch => self.opensearch.as_ref().map_or(0, Vec::len),
         }
     }
 
     /// 파일에 든 것 가운데 `kind`가 아닌 것("S3 접속 정보 2개" 같은 글).
     fn others(&self, kind: Kind) -> Vec<String> {
-        [Kind::S3, Kind::Ssh, Kind::Db].into_iter().filter(|other| *other != kind && self.count(*other) > 0).map(|other| format!("{} {}개", other.label(), self.count(other))).collect()
+        [Kind::S3, Kind::Ssh, Kind::Db, Kind::OpenSearch].into_iter().filter(|other| *other != kind && self.count(*other) > 0).map(|other| format!("{} {}개", other.label(), self.count(other))).collect()
     }
 }
 
@@ -136,11 +145,12 @@ struct Vaults {
     s3: PathBuf,
     ssh: PathBuf,
     db: PathBuf,
+    opensearch: PathBuf,
 }
 
 impl Vaults {
     fn system() -> Vaults {
-        Vaults { s3: s3_vault::vault_path(), ssh: ssh_vault::vault_path(), db: db_vault::vault_path() }
+        Vaults { s3: s3_vault::vault_path(), ssh: ssh_vault::vault_path(), db: db_vault::vault_path(), opensearch: opensearch_vault::vault_path() }
     }
 }
 
@@ -428,7 +438,7 @@ impl Drop for ExportDone {
 
 /// 내보낼 것을 모은다(키와 비밀번호는 풀어서). 잠금 비밀번호가 틀리면 Err.
 fn gather(vaults: &Vaults, kind: Kind, unlock: &HashMap<String, String>) -> Result<(ConnFile, Vec<String>), String> {
-    let mut file = ConnFile { format: INNER.into(), version: VERSION_BASE, exported_at: crate::http::now_text(), s3: None, ssh: None, db: None };
+    let mut file = ConnFile { format: INNER.into(), version: VERSION_BASE, exported_at: crate::http::now_text(), s3: None, ssh: None, db: None, opensearch: None };
     let missing = match kind {
         Kind::S3 => {
             let (list, lost) = s3_vault::export_at(&vaults.s3, unlock)?;
@@ -443,8 +453,14 @@ fn gather(vaults: &Vaults, kind: Kind, unlock: &HashMap<String, String>) -> Resu
         Kind::Db => {
             let (list, lost) = db_vault::export_at(&vaults.db)?;
             file.db = Some(list);
-            file.version = VERSION_WITH_DB;
+            file.version = if db_vault::has_sqlite(file.db.as_deref().unwrap_or_default()) { VERSION_NEW_KINDS } else { VERSION_WITH_DB };
             lost.into_iter().map(|name| format!("DB \"{name}\": 비밀번호 없이 내보냄")).collect()
+        }
+        Kind::OpenSearch => {
+            let (list, lost) = opensearch_vault::export_at(&vaults.opensearch)?;
+            file.opensearch = Some(list);
+            file.version = VERSION_NEW_KINDS;
+            lost.into_iter().map(|name| format!("OpenSearch \"{name}\": 비밀번호 없이 내보냄")).collect()
         }
     };
     if file.count(kind) == 0 {
@@ -464,7 +480,7 @@ fn default_name(kind: Kind) -> String {
     format!("cypher-{}-접속정보-{today}.json", kind.word())
 }
 
-/// 저장한 접속 정보 한 종류(`kind`: "s3"·"ssh"·"db")를 암호화해 내보내고, 그것을 여는 암호화 토큰을 돌려준다.
+/// 저장한 접속 정보 한 종류(`kind`: "s3"·"ssh"·"db"·"opensearch")를 암호화해 내보내고, 그것을 여는 암호화 토큰을 돌려준다.
 /// `text`가 참이면 파일을 쓰지 않고 암호화된 텍스트를 돌려준다(화면이 보여 주고 복사하게 한다).
 /// 아니면 키와 비밀번호를 먼저 풀어 본 뒤(잠금 비밀번호가 틀리면 여기서 끝난다) 저장할 곳을 묻는다. 취소하면 None.
 /// `unlock`은 잠금 비밀번호로 잠근 S3 접속 정보의 번호 → 잠금 비밀번호다(S3를 내보낼 때만 쓴다).
@@ -533,6 +549,7 @@ pub struct ImportPreview {
     pub s3: Vec<ConnPreview>,
     pub ssh: Vec<HostPreview>,
     pub db: Vec<DbPreview>,
+    pub opensearch: Vec<SearchPreview>,
     /// 파일에 함께 든 다른 종류("S3 접속 정보 2개" 같은 글). 이번에는 가져오지 않는다.
     pub others: Vec<String>,
 }
@@ -560,12 +577,14 @@ fn preview(vaults: &Vaults, bytes: &[u8], token: &str, kind: Kind) -> Result<Imp
         s3: Vec::new(),
         ssh: Vec::new(),
         db: Vec::new(),
+        opensearch: Vec::new(),
         others: file.others(kind),
     };
     match kind {
         Kind::S3 => seen.s3 = s3_vault::preview_at(&vaults.s3, file.s3.as_deref().unwrap_or_default())?,
         Kind::Ssh => seen.ssh = ssh_vault::preview_at(&vaults.ssh, file.ssh.as_deref().unwrap_or_default())?,
         Kind::Db => seen.db = db_vault::preview_at(&vaults.db, file.db.as_deref().unwrap_or_default())?,
+        Kind::OpenSearch => seen.opensearch = opensearch_vault::preview_at(&vaults.opensearch, file.opensearch.as_deref().unwrap_or_default())?,
     }
     Ok(seen)
 }
@@ -615,6 +634,13 @@ fn apply(vaults: &Vaults, bytes: &[u8], digest: &str, token: &str, kind: Kind) -
             db_vault::validate(list)?;
             db_vault::import_at(&vaults.db, list)?
         }
+        Kind::OpenSearch => {
+            let list = file.opensearch.as_deref().unwrap_or_default();
+            let new = opensearch_vault::preview_at(&vaults.opensearch, list)?.iter().filter(|p| !p.replaces).count();
+            room(kind, opensearch_vault::list_at(&vaults.opensearch)?.len(), new, opensearch_vault::MAX_CONNECTIONS)?;
+            opensearch_vault::validate(list)?;
+            opensearch_vault::import_at(&vaults.opensearch, list)?
+        }
     };
     Ok(ImportDone { kind, added, replaced })
 }
@@ -661,7 +687,7 @@ mod tests {
         let dir = std::env::current_exe().unwrap().parent().unwrap().join("test-files").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Vaults { s3: dir.join("s3.json"), ssh: dir.join("ssh.json"), db: dir.join("db.json") }
+        Vaults { s3: dir.join("s3.json"), ssh: dir.join("ssh.json"), db: dir.join("db.json"), opensearch: dir.join("opensearch.json") }
     }
 
     #[test]
@@ -807,6 +833,40 @@ mod tests {
         assert!(gather(&to, Kind::S3, &HashMap::new()).err().unwrap().contains("내보낼 S3 접속 정보"));
         clean(&from);
         clean(&to);
+    }
+
+    #[test]
+    fn opensearch_접속_정보도_토큰이_있어야_가져온다() {
+        let from = vaults("conn-io-os");
+        let input = opensearch_vault::ConnInput {
+            id: None, name: "로그".into(), url: "https://search:9200".into(), user: "admin".into(), password: "os-pw".into(), forget_password: false, insecure: true, read_only: true, timeout: 0,
+        };
+        opensearch_vault::save_at(&from.opensearch, &input).unwrap();
+        let (file, missing) = gather(&from, Kind::OpenSearch, &HashMap::new()).unwrap();
+        assert!(missing.is_empty() && file.version == VERSION_NEW_KINDS);
+        let (sealed, token) = seal_text(&file).unwrap();
+        let to = vaults("conn-io-os-to");
+        let seen = super::preview(&to, sealed.as_bytes(), &token, Kind::OpenSearch).unwrap();
+        assert!(seen.opensearch[0].password && seen.opensearch[0].insecure && !seen.opensearch[0].replaces);
+        assert!(super::preview(&to, sealed.as_bytes(), &token, Kind::Db).unwrap_err().contains("OpenSearch 접속 정보 1개"));
+        assert_eq!(super::apply(&to, sealed.as_bytes(), &seen.digest, &token, Kind::OpenSearch).unwrap(), ImportDone { kind: Kind::OpenSearch, added: 1, replaced: 0 });
+        let id = opensearch_vault::list_at(&to.opensearch).unwrap()[0].id.clone();
+        assert_eq!(opensearch_vault::open_at(&to.opensearch, &id).unwrap().password.unwrap().as_str(), "os-pw");
+        assert_eq!(serde_json::to_string(&Kind::OpenSearch).unwrap(), "\"opensearch\"");
+        clean(&from);
+        clean(&to);
+    }
+
+    #[test]
+    fn sqlite가_든_파일은_예전_판이_읽지_못하게_적는다() {
+        let from = filled("conn-io-sqlite");
+        assert_eq!(gather(&from, Kind::Db, &HashMap::new()).unwrap().0.version, VERSION_WITH_DB);
+        let mut lite = db_input();
+        (lite.kind, lite.database, lite.password, lite.props) = ("sqlite".into(), "C:\\a.db".into(), String::new(), String::new());
+        db_vault::save_at(&from.db, &lite).unwrap();
+        let (file, _) = gather(&from, Kind::Db, &HashMap::new()).unwrap();
+        assert_eq!((file.version, file.count(Kind::Db)), (VERSION_NEW_KINDS, 2));
+        clean(&from);
     }
 
     #[test]

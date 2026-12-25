@@ -195,7 +195,9 @@ function tick() {
   wakeForNext();
   if (running || now < holdUntil) return;
   if (!activeOf(load()).length) return;
-  if (now - loadState().ran < PERIOD_MS) return;
+  // 시계가 뒤로 고쳐졌으면 지난번 확인이 앞날의 일이 된다: 시계가 따라잡을 때까지 멈추지 않게 다시 확인한다.
+  const passed = now - loadState().ran;
+  if (passed >= 0 && passed < PERIOD_MS) return;
   runAll();
 }
 

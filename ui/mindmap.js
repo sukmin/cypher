@@ -571,6 +571,11 @@ const newId = () => `b${Date.now().toString(36)}${Math.random().toString(36).sli
 const MIN_ZOOM = 0.2, MAX_ZOOM = 3;
 const MAX_UNDO = 200;
 const SAVE_RETRY_MS = 5000;       // 자동 저장에 실패했을 때 다시 해 보기까지의 시간
+// Claude의 쓰기가 한글 조합이 끝나기를 기다리는 시간. 마지막 글자를 조합한 채 손을 멈추면 끝나지 않는데, 앱은 20초 뒤 Claude에게
+// 실패로 답한다. 그보다 먼저 그만둬야 실패로 알려진 쓰기가 뒤늦게 들어가지 않는다.
+const WRITE_WAIT_MS = 10000;
+/** 그 시간 안에 끝났는지. */
+const endsWithin = (work, ms) => Promise.race([work.then(() => true), new Promise((go) => setTimeout(go, ms, false))]);
 const MAX_PDF_SIDE = 190 * 96;    // PDF 한 쪽의 한 변 한도(CSS 픽셀). mindmap.rs의 MAX_PAGE_INCHES와 같다.
 
 /**
@@ -594,6 +599,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   let spaceUsed = false;           // Space를 누른 채 그림을 끌었다(떼어도 글 고치기를 시작하지 않는다)
   let editing = null;              // 글을 고치고 있는 가지
   let pristine = false;            // 글자를 쳐서 고치기 시작했지만 아직 글자가 하나도 들어오지 않았다
+  let touched = false;             // 고치는 칸을 연 뒤 글을 쳤다
   let seq = 0;
   let view = { x: 0, y: 0, k: 1 }; // 그림의 이동·배율
   let fitted = false;
@@ -601,12 +607,17 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   let fitMax = 1;
   const undo = [], redo = [];
   let saveTimer = 0, codeTimer = 0;
+  let saveQueue = Promise.resolve();
   let disposed = false;
   let codeMode = false;            // 코드 화면을 보고 있다
   let codeApplied = '';            // 그림에 반영된 마지막 코드(코드 칸의 글이 이것과 다르면 오류가 있어 아직 반영하지 못한 것이다)
   let codeErrors = [];             // 지금 코드의 오류
   let codeUndo = false;            // 코드 화면에 들어온 뒤 되돌리기를 남겼다(한 번만 남긴다)
   let codeChanged = false;         // 코드 화면에서 내용을 바꿨다(그림으로 돌아가면 다시 맞춘다)
+  let codeComposing = false;       // 코드 칸에서 한글을 조합하는 중인지
+  const afterCompose = [];         // 조합이 끝나기를 기다리는 일(Claude의 쓰기, 바뀐 저장소 읽기)
+  /** 코드 칸에서 조합 중이면 끝날 때까지 기다린다(조합 중에 값을 바꾸면 조합이 깨진다). */
+  const codeIdle = async () => { while (codeComposing && !disposed) await new Promise((go) => afterCompose.push(go)); };
 
   const button = (text, tip, action) => {
     const b = make('button', '', text);
@@ -854,9 +865,9 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (!state) return;
     // 파일 열기를 되돌리면(다시 하면) 연결된 파일도 그때의 것으로 돌린다. 내용만 돌아오고 연결이 남으면,
     // 다음 Ctrl+S가 묻지 않고 그 파일을 되돌린 내용으로 덮어쓴다.
-    to.push(state.link ? { ...snapshot(), link: { path, fileText } } : snapshot());
+    to.push(state.link ? { ...snapshot(), link: { path, fileText, fileStamp } } : snapshot());
     load(state.text, state.at);
-    if (state.link) { ({ path, fileText } = state.link); fileStamp = null; }
+    if (state.link) ({ path, fileText, fileStamp } = state.link);
     changed();
     reveal(selected);
   }
@@ -865,8 +876,14 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 400);
   }
-  async function flush() {
+  /** 저장은 한 번에 하나씩: 앞의 것이 실패했는데 뒤의 것이 이미 나갔으면, 저장소와 어긋난 글을 넘겨 밖에서 바뀐 것으로 잘못 본다. */
+  function flush() {
     clearTimeout(saveTimer);
+    const done = saveQueue.then(flushNow);
+    saveQueue = done.catch(() => {});
+    return done;
+  }
+  async function flushNow() {
     const now = text();
     if (disposed || unread || now === stored) return;
     const base = stored;
@@ -1077,6 +1094,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     editing = node;
     editing.fresh = fresh;
     pristine = typed && !keep;
+    touched = false;
     render();
     reveal(node);
     if (!keep) $edit.value = typed ? '' : node.text;
@@ -1147,7 +1165,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     }
   }
 
-  $edit.addEventListener('input', () => { pristine = false; growEditor(); });
+  $edit.addEventListener('input', () => { pristine = false; touched = true; growEditor(); });
   $edit.addEventListener('compositionstart', () => {
     // 그림의 키를 받던 중에 입력기가 조합을 시작했다(한글을 바로 쳤다): 고른 가지의 글을 이 글로 바꾸며 고치기 시작한다.
     if (!editing && !codeMode) beginEdit(selected || root, { typed: true, keep: true });
@@ -1610,8 +1628,13 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   /** 그림 쪽에서 내용이 바뀌었으면(열기, 밖에서 쓰기 등) 코드 칸을 그 내용으로 다시 채운다. */
   function syncCode() {
     clearTimeout(codeTimer);
+    // 코드 화면에서 치는 중일 수 있다: 커서와 보던 자리는 그대로 둔다.
+    const from = $codeText.selectionStart, to = $codeText.selectionEnd, top = $codeText.scrollTop, left = $codeText.scrollLeft;
     $codeText.value = text();
+    $codeText.setSelectionRange(from, to);
+    Object.assign($codeText, { scrollTop: top, scrollLeft: left });
     codeApplied = $codeText.value;
+    codeUndo = false; // 이 뒤로 코드에서 고치는 것은 따로 되돌린다.
     codeErrors = readCode(codeApplied).errors; // 그림이 만든 글은 늘 통과해야 한다. 그렇지 않다면 숨기지 않고 보여 준다.
     showProblems();
   }
@@ -1725,6 +1748,10 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     clearTimeout(codeTimer);
     codeTimer = setTimeout(checkCode, 200);
   });
+  const composed = () => { codeComposing = false; setTimeout(() => afterCompose.splice(0).forEach((go) => go())); };
+  $codeText.addEventListener('compositionstart', () => { codeComposing = true; });
+  $codeText.addEventListener('compositionend', composed);
+  $codeText.addEventListener('blur', () => { if (codeComposing) composed(); });
   $codeText.addEventListener('scroll', () => { $gutter.scrollTop = $codeText.scrollTop; });
   $codeText.addEventListener('keydown', (ev) => {
     if (ev.ctrlKey && ev.shiftKey) return; // Ctrl+Shift+… 는 앱 단축키
@@ -1748,7 +1775,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     try {
       const file = await invoke('text_open', { path: given || null, start: startDir(), kind: 'mindmap' });
       if (!file) return;
-      undo.push({ ...snapshot(), link: { path, fileText } }); // 되돌리면 연결된 파일도 지금 것으로 돌아간다
+      undo.push({ ...snapshot(), link: { path, fileText, fileStamp } }); // 되돌리면 연결된 파일도 지금 것으로 돌아간다
       redo.length = 0;
       unread = false; // 내용을 통째로 바꾸므로, 읽지 못한 저장소의 내용을 기다리지 않는다.
       load(file.text);
@@ -1774,8 +1801,9 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       });
       let written;
       try {
-        // 연결된 파일에 쓸 때는 마지막으로 본 판의 시각을 보낸다: 그사이 다른 곳(Claude 세션 등)에서 고쳤으면 말없이 덮지 않는다.
-        written = await write(!askName && path && fileStamp != null ? fileStamp : null);
+        // 연결된 파일에 쓸 때는 마지막으로 본 판의 시각을 보낸다: 그사이 다른 곳(Claude 세션 등)에서 고쳤으면 말없이 덮지 않는다
+        // (본 적이 없으면 0: 파일이 이미 있으면 묻는다).
+        written = await write(!askName && path ? (fileStamp ?? 0) : null);
       } catch (err) {
         if (!String(err).startsWith('changed-on-disk')) throw err;
         if (!confirm(`"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다(Claude 세션이 고쳤을 수 있습니다).\n이 마인드맵의 내용으로 덮어쓸까요?`)) {
@@ -1863,14 +1891,16 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     const later = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, SAVE_RETRY_MS); };
     if (busy()) return later();
     const found = await invoke('mindmap_read', { id }).catch(() => undefined);
+    await codeIdle();
     if (disposed) return;
     if (found === undefined || busy()) return later();
+    if ((found ?? '') === stored) return scheduleSave(); // 조합이 끝나기를 기다리는 사이 먼저 온 것이 이미 읽어 들였다.
     undo.push(snapshot());
     redo.length = 0;
     load(found ?? '');
     stored = found ?? '';
     changed();
-    setStatus('마인드맵 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 Ctrl+Z로 되찾을 수 있습니다.');
+    setStatus(`마인드맵 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 ${codeMode ? '맵 화면에서 ' : ''}Ctrl+Z로 되찾을 수 있습니다.`);
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션 등) 저장소의 내용을 바꿨으면 그 내용을 읽어 들인다. */
@@ -1881,6 +1911,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (codeMode && $codeText.value !== codeApplied) return; // 코드 화면에서 고치는 중인 글은 덮어쓰지 않는다.
     const base = stored;
     const found = await invoke('mindmap_read', { id }).catch(() => null);
+    await codeIdle();
     // 읽는 사이에 여기서 고쳤으면(저장했든 아니든) 읽어 온 옛 내용으로 덮어쓰지 않는다.
     if (found == null || disposed || editing || found === base || stored !== base || text() !== base) return;
     if (codeMode && $codeText.value !== codeApplied) return;
@@ -1899,6 +1930,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (codeMode && $codeText.value !== codeApplied) return;
     let found = null;
     try { found = await invoke('mindmap_read', { id }); } catch { return; }
+    await codeIdle();
     if (disposed || editing || !unread) return;
     if (codeMode && $codeText.value !== codeApplied) return;
     unread = false;
@@ -1936,9 +1968,18 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       if (typeof saved.draft === 'string' && saved.draft !== codeApplied) { $codeText.value = saved.draft; checkCode(); }
     }
     if (path) {
-      // 연결된 파일과 내용이 같은지 알아 둔다(다르면 제목에 * 표시).
-      const file = await invoke('text_open', { path, start: null, kind: 'mindmap' }).catch(() => null);
-      if (file) { const parsed = parseOutline(file.text); fileText = toOutline(parsed.root, parsed.logic); fileStamp = file.modified ?? null; } else path = '';
+      // 지난번에 본 판의 고친 시각. 꺼져 있는 사이 파일이 바뀌었거나 지금 읽지 못하더라도 저장할 때 이것과 견준다.
+      fileStamp = typeof saved.stamp === 'number' ? saved.stamp : null;
+      try {
+        // 연결된 파일과 내용이 같은지 알아 둔다(다르면 제목에 * 표시). 같으면 덮어도 잃을 것이 없으니 지금 판을 본 것으로 친다.
+        const file = await invoke('text_open', { path, start: null, kind: 'mindmap' });
+        const parsed = parseOutline(file.text);
+        fileText = toOutline(parsed.root, parsed.logic);
+        if (fileText === text()) fileStamp = file.modified ?? null;
+      } catch (err) {
+        // 드라이브가 잠깐 없을 수 있다: 연결은 그대로 둔다.
+        setStatus(`연결된 파일을 읽지 못했습니다: ${err}`);
+      }
     }
     render();
     fit(1);
@@ -1951,7 +1992,8 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     focus: () => { if (codeMode) $codeText.focus(); else if (!editing) $stage.focus(); if (!fitted) fit(1); reload(); },
     /** 사이드바에 보일 기본 이름: 중심 주제. */
     title: () => clip(root.text.split('\n')[0].trim(), 40) || '마인드맵',
-    state: () => ({ map: id, path, code: codeMode, ...(codeMode && $codeText.value !== codeApplied ? { draft: $codeText.value } : {}) }),
+    /** `stamp`는 연결된 파일을 마지막으로 본 때의 고친 시각이다(다시 켠 뒤에도 그 뒤로 바뀌었는지 견준다). */
+    state: () => ({ map: id, path, stamp: fileStamp, code: codeMode, ...(codeMode && $codeText.value !== codeApplied ? { draft: $codeText.value } : {}) }),
     /** 그림 ↔ 코드 화면을 바꾼다. 코드에 오류가 있어 그림으로 바꾸지 못했으면 false. */
     setMode: (code) => setMode(!!code),
     /** 지금 코드의 오류: [{ line, message, fix }] */
@@ -1960,17 +2002,27 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     flush: () => { if (editing) commitEdit(); return flush(); },
     /** 개요 글. */
     text,
-    /** 내용을 통째로 바꾼다(되돌릴 수 있다). 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다. */
-    setText: (source) => {
-      // 코드 화면에 오류가 있어 반영하지 못한 글이 있으면 덮어쓰지 않는다(고치던 글이 사라진다). 바꾸지 못했으면 false.
+    /** 내용을 통째로 바꾼다(되돌릴 수 있다). 같은 워크스페이스의 Claude 세션이 고칠 때 쓴다. 사용자가 고치는 중이라 바꾸지 못했으면 false. */
+    setText: async (source) => {
+      if (!(await endsWithin(codeIdle(), WRITE_WAIT_MS)) || disposed) return false;
+      // 가지 글을 치는 중이면 바꾸지 않는다: 그 칸이 사라져 이어서 치는 글자가 새 맵의 중심 주제를 바꿔 버린다.
+      // 칸만 열어 두고 아무것도 치지 않았으면 받는다(열어 둔 채 자리를 비워도 막히지 않게).
+      if (editing && touched) return false;
+      // 코드 화면에 오류가 있어 반영하지 못한 글이 있으면 덮어쓰지 않는다(고치던 글이 사라진다).
       if (codeMode) checkCode(); // 방금 쳐서 아직 검사하지 않은 올바른 글은 먼저 반영한다(오류로 잘못 보지 않게).
       if (codeMode && $codeText.value !== codeApplied) return false;
-      // 고치던 가지 글은 버리지 않고 넣어 둔다: 그 글까지 든 모습이 되돌리기 목록에 남는다.
-      if (editing) commitEdit();
+      if (editing) { commitEdit(); $edit.blur(); } // 이제 치는 글자가 중심 주제로 들어가지 않게 초점도 뺀다.
       undo.push(snapshot());
       redo.length = 0;
       unread = false; // 내용을 통째로 바꾸므로, 읽지 못한 저장소의 내용을 기다리지 않는다.
-      load(source);
+      // 고른 가지가 새 맵에도 그 자리에 있으면 그대로 고른다. 없으면 초점을 뺀다(이어서 치는 글자가 중심 주제를 바꾸지 않게).
+      const picked = selected && selected !== root ? { at: pathOf(selected), text: selected.text } : null;
+      load(source, picked?.at);
+      if (picked && selected.text !== picked.text) {
+        selected = root;
+        render();
+        if (stageHasKeys()) document.activeElement.blur();
+      }
       changed();
       fit(1);
       return true;

@@ -4,6 +4,8 @@
 // 보는 방식(창에 맞춤 / 실제 크기 / 커서 기준 확대·축소 / 끌어서 이동)은 이미지 뷰어 Aspartame의
 // viewport.rs 계산을 그대로 옮긴 것이다.
 
+import { saveLocal } from './closed.js';
+
 let api = null; // { invoke, make, setStatus, showMenu, addImages, siblings, show, toClaude, baseName }
 
 export function initImage(given) {
@@ -327,7 +329,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
 
   function toggleInfo() {
     showInfo = !showInfo;
-    localStorage.setItem(INFO_KEY, showInfo ? 'on' : 'off');
+    saveLocal(INFO_KEY, showInfo ? 'on' : 'off');
     layout();
   }
 

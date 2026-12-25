@@ -204,7 +204,10 @@ export async function showSsh(opts = {}, fill = null) {
     return cleanSpec({ target: address.target, port: address.port, name: name.input.value, user: account });
   };
   /** 적은 것을 저장한다(편집 중이면 그 줄을). 저장했으면 저장한 서버, 아니면 null. */
+  let storing = false;
   const store = async (spec) => {
+    if (storing) return null; // 저장하는 중에 또 눌렀다(접속이 둘 생기지 않게)
+    storing = true;
     try {
       const saved = await invoke('ssh_saved_save', {
         host: {
@@ -218,6 +221,8 @@ export async function showSsh(opts = {}, fill = null) {
     } catch (err) {
       problem.textContent = String(err);
       return null;
+    } finally {
+      storing = false;
     }
   };
 

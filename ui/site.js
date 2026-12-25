@@ -4,6 +4,8 @@
 // 여기서는 그 웹뷰가 놓일 자리(빈 칸)만 만들고, 자리의 위치·크기를 앱에 알려 웹뷰를 그 위에 겹쳐 놓게 한다.
 // 웹뷰는 화면 요소보다 항상 위에 그려지므로, 메뉴·대화상자가 열리거나 무언가를 끄는 동안에는 잠시 숨긴다.
 
+import { saveLocal } from './closed.js';
+
 // { invoke, listen, make, setStatus, showMenu, captured(찍은 그림, 이 항목), zoom(), claudes(항목), controller(항목), handoff(항목, 세션),
 //   profile(항목) → 그 항목의 워크스페이스가 쓰는 브라우저 프로필의 번호(워크스페이스가 없으면 빈 글) }
 //
@@ -172,7 +174,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
   }
   function bookmarkMenu(ev) {
     const list = bookmarks();
-    const save = (next) => { localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(next)); refresh(); };
+    const save = (next) => { if (!saveLocal(BOOKMARKS_KEY, JSON.stringify(next))) setStatus('저장 공간이 가득 차 즐겨찾기를 저장하지 못했습니다.'); refresh(); };
     const here = list.find((b) => b.url === url);
     const items = [];
     if (url) {

@@ -405,15 +405,19 @@ export function createComplete(ide) {
       const order = [...new Set(items.map((item) => item.sortText ?? item.label))].sort();
       const rank = new Map(order.map((key, index) => [key, index]));
       const span = Math.max(1, order.length - 1);
+      // 점수까지 같으면 이름순인데, 편집기는 `_`를 `!`보다 앞에 두어 assert_eq!가 assert!보다 먼저 온다. 차례를 글자값으로 정해 준다.
+      const plainOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+      const turn = new Map([...items].sort((a, b) => plainOrder(a.sortText ?? a.label, b.sortText ?? b.label) || plainOrder(a.label, b.label)).map((item, index) => [item, String(index).padStart(6, '0')]));
       const options = items.map((item) => {
         const label = String(item.label);
         const detail = item.labelDetails?.description || (typeof item.detail === 'string' ? item.detail : '');
         const boost = item.preselect ? 99 : Math.round(98 - (rank.get(item.sortText ?? item.label) / span) * 196);
-        const filterText = String(item.filterText ?? label);
+        // 매크로는 `!`를 뺀 이름으로 견준다: 이름을 다 쳤을 때 같은 이름의 함수(std::fmt::format)에 밀리지 않게.
+        const filterText = String(item.filterText ?? label).replace(/^([\p{L}\p{N}_]+)!.*$/su, '$1');
         return {
           label: filterText,
-          // 보이는 이름이 거르는 글과 같으면 displayLabel을 두지 않는다(그래야 친 글자와 맞는 부분이 강조된다).
           displayLabel: label !== filterText ? label : undefined,
+          sortText: turn.get(item),
           // 이름 뒤의 짧은 설명(예: "(use std::collections::HashMap)")은 따로 흐리게 그린다.
           labelDetail: typeof item.labelDetails?.detail === 'string' ? item.labelDetails.detail.slice(0, 120) : '',
           detail: detail.length > 80 ? `${detail.slice(0, 80)}…` : detail,
@@ -425,7 +429,9 @@ export function createComplete(ide) {
           lsp: item,
         };
       });
-      return { from, options, validFor: incomplete ? undefined : /^[\p{L}\p{N}_]*$/u, filter: true };
+      // 보이는 이름이 거르는 글로 시작하면 친 글자와 맞는 부분을 그대로 강조한다.
+      const getMatch = (completion, matched) => (completion.displayLabel.startsWith(completion.label) ? matched ?? [] : []);
+      return { from, options, getMatch, validFor: incomplete ? undefined : /^[\p{L}\p{N}_]*$/u, filter: true };
     };
   }
 

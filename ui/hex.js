@@ -283,7 +283,10 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
 
   function drawHead() {
     const head = make('div', 'hx-row');
-    head.append(make('span', 'hx-off', '오프셋'.padEnd(offsetWidth(), ' ')));
+    // 한글은 두 칸을 차지하므로 칸 수를 공백으로 맞추지 않고 너비로 정한다(아래 줄의 오프셋과 같은 너비).
+    const off = make('span', 'hx-off', '오프셋');
+    off.style.width = `${offsetWidth()}ch`;
+    head.append(off);
     const bytes = make('span', 'hx-bytes');
     for (let i = 0; i < COLS; i++) {
       if (i === 8) bytes.append(make('span', 'hx-gap'));

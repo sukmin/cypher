@@ -12,7 +12,7 @@ import { initMindmap, createMindmap } from './mindmap.js';
 import { initErd, createErd } from './erd.js';
 import { initLook, showLook, setLook, currentLook } from './look.js';
 import { initPalette, showPalette } from './palette.js';
-import { initClosed, rememberClosed, reopenLast, showClosed, closedCount } from './closed.js';
+import { initClosed, rememberClosed, reopenLast, showClosed, closedCount, saveLocal, renameClosedGroup } from './closed.js';
 import { initReader, createReader } from './reader.js';
 import { initNotices, recordNotice, markRead, showNotices, unreadCount } from './notices.js';
 import { initTemplate, saveTemplate, showTemplates } from './template.js';
@@ -31,6 +31,7 @@ import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
 import { initDb, createDb } from './db.js';
+import { initOpensearch, createOpensearch } from './opensearch.js';
 import { initRust, createRust, createJava } from './rust.js';
 import { steadyComposition, settleComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
@@ -97,9 +98,11 @@ const KINDS = {
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
   // 접속은 사용자가 [접속]을 눌렀을 때만 한다(다시 켠 뒤에는 접속하지 않은 채로 되살아난다).
   s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소 탐색기', create: createS3 },
-  // DB 클라이언트(Oracle·MySQL): 접속 정보는 앱이 암호화해 저장하고, 접속은 사용자가 [접속]을 눌렀을 때만 한다.
+  // DB 클라이언트(Oracle·MySQL·SQLite): 접속 정보는 앱이 암호화해 저장하고, 접속은 사용자가 [접속]을 눌렀을 때만 한다.
   // 자동 커밋은 꺼져 있고, 커밋하지 않은 변경이 있으면 창의 색이 바뀐다.
-  db: { label: 'DB 클라이언트', icon: '⛃', hint: 'Oracle·MySQL 접속, SQL 실행', create: createDb },
+  db: { label: 'DB 클라이언트', icon: '⛃', hint: 'Oracle·MySQL·SQLite 접속, SQL 실행', create: createDb },
+  // OpenSearch: 클러스터의 현황을 버튼으로 보고, Dev Tools에서 요청을 보낸다. 접속은 사용자가 [접속]을 눌렀을 때만 한다.
+  opensearch: { label: 'OpenSearch', icon: '⌕', hint: '클러스터 현황, Dev Tools', create: createOpensearch },
   // 메모리 관리: 워크스페이스의 폴더에서 Claude Code가 읽는 메모리(CLAUDE.md 계층, 규칙, 자동 메모리)를 보고 점검한다.
   // 워크스페이스마다 하나만 둔다(이미 있으면 새로 만들지 않고 그것을 보여 준다 — newItem).
   memory: { label: '메모리 관리', icon: '◈', hint: 'Claude 메모리 보기·점검', create: createMemory },
@@ -233,6 +236,8 @@ try { searchOptions = { ...searchOptions, ...JSON.parse(localStorage.getItem('cy
 // ───────────────────────── 시작 ─────────────────────────
 
 async function init() {
+  // 화면이 죽어 다시 떴으면 앞의 화면이 띄운 세션이 주인 없이 남아 있다. 새 세션을 띄우기 전에 끝낸다.
+  await invoke('session_reset').catch(() => {});
   const loaded = await invoke('app_config');
   config = loaded.config;
   setPty(loaded.pty); // 터미널이 글자 칸 수와 크기 변경을 세션의 가상 터미널에 맞추는 데 쓴다.
@@ -303,7 +308,12 @@ async function init() {
   initPalette({ make, openPopup, entries: paletteEntries });
   initClosed({
     invoke, make, openPopup, setStatus, notice, baseName,
-    revive: (record) => revive(record),
+    revive: async (record) => {
+      const s = await revive(record);
+      // 지운 워크스페이스에 있던 항목이면 그 워크스페이스의 폴더도 되돌린다.
+      if (s?.group && s.group === record.group && record.groupFolder && !groupFolderOf(s.group)) setGroupFolder(s.group, record.groupFolder);
+      return s;
+    },
     // 같은 프로젝트를 연 프로젝트 항목(Rust·Java)이 이미 있으면 다시 만들지 않는다(분석 서버가 둘 뜬다).
     twinOf: (record) => (isProject(record) ? projectOpenAt(record.saved?.root, null, record.kind) : null),
     show: (s) => activate(s),
@@ -335,6 +345,7 @@ async function init() {
     pickFolder: (title) => invoke('pick_folder', { start: startFolderHint(), title }).catch(() => null),
   });
   initDb({ invoke, listen, make, openPopup, ask, setStatus, showMenu });
+  initOpensearch({ invoke, make, openPopup, setStatus, showMenu });
   initRust({
     invoke, listen, make, ask, setStatus, showMenu, Channel, openElsewhere: openRustElsewhere,
     toClaude: textToClaude, look: currentLook, scrollback: config.session.scrollback, finished: runFinished,
@@ -342,7 +353,7 @@ async function init() {
   initCode({ invoke, make, setStatus, showMenu, baseName, toClaude: textToClaude, openRust: openRustProject, openJava: (from, root) => openProjectItem(from, root, 'java') });
   initMemory({ invoke, make, setStatus, showMenu, openDoc: openAsDoc });
   initNotices({ make, openPopup, setStatus, jump: jumpToNotice, onChange: renderNoticeButton });
-  // 접속 정보(S3·SSH·DB) 보기·내보내기·가져오기. 설정 → "접속 정보…"와 S3 화면, SSH 접속 창, DB 화면이 함께 쓴다.
+  // 접속 정보(S3·SSH·DB·OpenSearch) 보기·내보내기·가져오기. 설정 → "접속 정보…"와 S3 화면, SSH 접속 창, DB 화면, OpenSearch 화면이 함께 쓴다.
   initConns({ invoke, make, openPopup, setStatus });
   // SSH 접속 창에서 고르거나 적은 곳으로 세션을 연다.
   initSsh({ invoke, make, openPopup, setStatus, connect: (spec, opts) => newSession(SSH, { ...opts, ssh: spec }) });
@@ -445,6 +456,19 @@ async function init() {
     closing = false;
     writeState();
     closing = true;
+  });
+  // Windows가 끝나려 한다(종료·다시 시작·로그오프). 창 닫기 알림은 오지 않고 세션의 프로그램이 앱보다 먼저 끝날 수 있어,
+  // 끝난 세션이 목록에서 빠지기 전에 지금 배치를 적고 더 적지 않는다. 종료가 취소되면 다시 적기 시작한다.
+  let ending = false;
+  listen('session-ending', ({ payload }) => {
+    if (payload && !closing) {
+      writeState();
+      ending = closing = true;
+      for (const s of sessions.values()) try { s.view?.flush?.(); } catch { /* 다른 항목은 저장한다 */ }
+    } else if (!payload && ending) {
+      ending = closing = false;
+      saveState();
+    }
   });
   listen('app-closing', async (ev) => {
     // 커밋하지 않은 DB 변경이 있으면 먼저 묻는다(닫으면 되돌려진다). 그만두면 닫지 않는다.
@@ -632,7 +656,7 @@ function setGroupFolder(name, path, { replaceMissing = false } = {}) {
     return false;
   }
   groupFolders[name] = path;
-  localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
+  saveLocal('cypher.groupFolders', JSON.stringify(groupFolders));
   render(); // 묶음 머리의 폴더 줄과 풍선말을 맞춘다.
   setStatus(`워크스페이스 "${name}"의 폴더: ${path}`);
   return true;
@@ -700,7 +724,7 @@ function groupFolderMenu(ev, name) {
 /** 세션을 시작한 폴더를 최근 폴더 목록 맨 앞에 올린다. */
 function rememberFolder(path) {
   recentFolders = [path, ...recentFolders.filter((other) => other.toLowerCase() !== path.toLowerCase())].slice(0, MAX_FOLDERS);
-  localStorage.setItem('cypher.folders', JSON.stringify(recentFolders));
+  saveLocal('cypher.folders', JSON.stringify(recentFolders));
 }
 
 // 셸에 넣는 경로: 영문 글자·숫자·`_`·`.`·`:`·`\`·`/`·`-`만 있으면 그대로, 아니면 따옴표로 감싼다. 공백만 보고 감싸면
@@ -884,18 +908,52 @@ function takeOncePassword(s) {
   return password;
 }
 
+// ── 터미널의 WebGL 그리기 ──
+// 웹뷰가 한 번에 살려 두는 WebGL은 16개까지다. 넘으면 가장 오래된 것부터 끊겨, 그 세션의 출력이 열 배 넘게 느려진다.
+// 그래서 보이는 세션에만 붙이고, 자리가 모자라면 가려진 세션 가운데 가장 오래 보지 않은 것에서 뗀다.
+const WEBGL_MAX = 12;
+const WEBGL_REST = 10000;    // 붙이지 못했거나 끊긴 뒤 다시 해 보기까지의 시간(ms)
+const webgls = new Map();    // 붙여 둔 세션 → 그리기 모듈. 오래전에 본 것이 앞에 온다.
+let webglAfter = 0;
+
+function useWebgl(s) {
+  const own = webgls.get(s);
+  if (own) { webgls.delete(s); webgls.set(s, own); return; }
+  if (performance.now() < webglAfter) return;
+  for (const other of [...webgls.keys()]) {
+    if (webgls.size < WEBGL_MAX) break;
+    if (!visible.includes(other)) dropWebgl(other);
+  }
+  if (webgls.size >= WEBGL_MAX) return;
+  // 그래픽 드라이버가 다시 시작하는 등으로 끊기면 기본 그리기로 바꾸고, 조금 뒤 다시 붙여 본다.
+  const rest = () => {
+    webglAfter = performance.now() + WEBGL_REST;
+    setTimeout(() => { visible.filter(isTerm).forEach(useWebgl); fitVisible(); }, WEBGL_REST + 100);
+  };
+  const gl = new WebglAddon.WebglAddon();
+  try {
+    gl.onContextLoss(() => { dropWebgl(s); rest(); });
+    s.term.loadAddon(gl);
+    webgls.set(s, gl);
+  } catch {
+    webglAfter = performance.now() + 60000; // WebGL을 쓸 수 없으면 기본 그리기로 동작한다(그래픽이 잠깐 멈춘 것일 수 있어 나중에 다시 해 본다).
+  }
+}
+
+/** 그리기 모듈을 떼고 WebGL을 바로 놓는다(그냥 버리면 한참 뒤에야 놓여, 세션을 여닫는 사이 한도가 찬다). */
+function dropWebgl(s) {
+  const gl = webgls.get(s);
+  if (!gl) return;
+  webgls.delete(s);
+  const contexts = [...(s.term.element?.querySelectorAll('.xterm-screen canvas:not(.xterm-link-layer)') ?? [])].map((canvas) => canvas.getContext('webgl2'));
+  gl.dispose();
+  for (const context of contexts) context?.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
 /** 세션의 프로세스를 띄워 터미널에 잇는다. Claude 세션은 이어갈 대화가 있으면 그 대화를 잇는다. */
 async function startProcess(s, worktree = null) {
   const { term } = s;
-  // 재개에 실패한 세션은 같은 터미널로 다시 재개해 본다. 그리기 모듈은 한 번만 붙인다.
-  if (!s.webgl) {
-    s.webgl = true;
-    try {
-      const gl = new WebglAddon.WebglAddon();
-      gl.onContextLoss(() => gl.dispose());
-      term.loadAddon(gl);
-    } catch { /* WebGL을 못 쓰면 기본 그리기로 동작한다 */ }
-  }
+  if (visible.includes(s)) useWebgl(s); // 그리기 모듈에 따라 글자 칸의 크기가 조금 달라지므로 크기를 재기 전에 붙인다.
   fitVisible(); // 띄우기 전에 실제 크기를 재 둔다.
   const channel = new Channel();
   const flow = receipts(invoke);
@@ -1621,6 +1679,7 @@ function layout() {
     focused.focus({ preventScroll: true });
   }
   requestAnimationFrame(() => {
+    visible.filter(isTerm).forEach(useWebgl);
     fitVisible();
     visible.filter(isTerm).forEach(resyncScroll);
     // 명령 항목처럼 자기 터미널을 가진 항목도 스크롤 막대를 다시 맞춘다.
@@ -1873,10 +1932,12 @@ function closedRecord(s) {
   // 메모리 관리는 보는 화면일 뿐이라 다시 열 것을 남기지 않는다(+ 메뉴로 다시 만들면 된다).
   if (s.kind === 'memory') return null;
   try {
-    const record = { ...describe(s), label: label(s) };
+    const record = { ...describe(s), label: label(s), groupFolder: groupFolderOf(s.group) || undefined };
     // 프로젝트 항목(Rust·Java)의 초안(저장하지 않은 글, 최대 256KB)은 닫은 항목 기록에 넣지 않는다(기록이 localStorage를 채운다).
     // 닫기 전에 저장하거나 버리기로 이미 답했다.
     if (isProject(s) && record.saved && typeof record.saved === 'object') record.saved = { ...record.saved, drafts: undefined };
+    // OpenSearch의 보낸 요청 이력도 같은 까닭으로 뺀다(Dev Tools에 적어 둔 글은 남긴다).
+    if (s.kind === 'opensearch' && record.saved && typeof record.saved === 'object') record.saved = { ...record.saved, history: undefined };
     return record;
   } catch {
     return null;
@@ -1902,6 +1963,7 @@ async function closeSession(s, { forget = false, still = false } = {}) {
     clearTimeout(s.heldFilesTimer);
     s.heldFiles?.clear();
     if (s.id != null && !s.exited) invoke('session_close', { id: s.id });
+    dropWebgl(s);
     s.term.dispose();
   }
   if (!sessions.has(s.key)) return; // 기다리는 사이 이미 닫혔다.
@@ -2007,7 +2069,7 @@ function jumpToMark(digit) {
   const s = markedItem(digit);
   if (!s) { setStatus(`북마크 ${digit}이(가) 없습니다. Ctrl+Shift+${digit}로 지정하세요.`); return false; }
   collapsed.delete(groupKey(s)); // 접어 둔 묶음 안에 있으면 펴서 사이드바에서도 보이게 한다.
-  localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+  saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
   activate(s);
   rowOf(s)?.scrollIntoView({ block: 'nearest' });
   return true;
@@ -2156,6 +2218,7 @@ function setSshFont(size) {
   // 한도에 걸려 크기가 그대로면 아무것도 바꾸지 않는다(앱의 크기를 따르던 것을 "따로 정한 크기"로 적지 않는다).
   if (next && next === before && next !== Math.round(size)) return setStatus(`SSH 글자 크기는 ${SSH_FONT_MIN}~${SSH_FONT_MAX} 사이로 정합니다 (지금 ${before}).`);
   sshFontSize = next;
+  const ends = atEnd().filter((s) => s.ssh);
   try {
     if (next) localStorage.setItem(SSH_FONT_KEY, String(next)); else localStorage.removeItem(SSH_FONT_KEY);
   } catch { /* 저장 공간 문제는 무시 */ }
@@ -2166,7 +2229,7 @@ function setSshFont(size) {
   }
   // 글자 크기가 바뀌면 줄·칸 수가 달라진다: 보이는 창을 다시 맞춰 서버에 새 크기를 알린다.
   let done = false;
-  const refit = () => { if (!done) { done = true; fitVisible(); } };
+  const refit = () => { if (!done) { done = true; fitVisible(); toEnd(ends); } };
   requestAnimationFrame(refit);
   setTimeout(refit, 120); // 창이 가려져 그리기 신호가 오지 않을 때를 대비한다.
   const now = sshFontNow(look);
@@ -3112,10 +3175,10 @@ function onUsage({ sessions: perSession }) {
 
 const groupKey = (s) => (s.group ? `g:${s.group}` : `d:${s.startCwd}`);
 function saveGroups() {
-  localStorage.setItem('cypher.groups', JSON.stringify(groupList));
+  saveLocal('cypher.groups', JSON.stringify(groupList));
 }
 
-const saveProfiles = () => localStorage.setItem('cypher.profiles', JSON.stringify(groupProfiles));
+const saveProfiles = () => saveLocal('cypher.profiles', JSON.stringify(groupProfiles));
 
 /**
  * 그 항목의 워크스페이스가 쓰는 브라우저 프로필의 번호. 브라우저의 로그인 상태는 프로필마다 따로라서, 한 워크스페이스에서 로그인해 둔
@@ -3156,7 +3219,7 @@ function createGroup(name, path = '') {
   if (!given) return '';
   ensureGroup(given);
   collapsed.delete(`g:${given}`);
-  localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+  saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
   if (path) setGroupFolder(given, path); else render();
   return given;
 }
@@ -3256,10 +3319,13 @@ async function renameGroup(group) {
   if (own && !(merging && groupFolderOf(name))) groupFolders[name] = own;
   else if (!merging) delete groupFolders[name];
   delete groupFolders[group.name];
-  localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
+  saveLocal('cypher.groupFolders', JSON.stringify(groupFolders));
   // 접어 둔 상태도 이름을 따라간다(합치는 것이면 그쪽의 상태를 따른다).
   if (collapsed.delete(`g:${group.name}`) && !merging) collapsed.add(`g:${name}`);
-  localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+  saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
+  // 닫은 기록과 되살리지 못해 남겨 둔 기록도 새 이름을 따라간다(다시 열 때 옛 이름의 워크스페이스가 생기지 않게).
+  renameClosedGroup(group.name, name);
+  for (const item of unrestored) if (item.group === group.name) item.group = name;
   moveToGroup(membersOf(group.name), name);
 }
 
@@ -3297,9 +3363,9 @@ async function deleteGroup(group) {
   groupList = groupList.filter((g) => g !== group.name);
   saveGroups();
   delete groupFolders[group.name];
-  localStorage.setItem('cypher.groupFolders', JSON.stringify(groupFolders));
+  saveLocal('cypher.groupFolders', JSON.stringify(groupFolders));
   // 접어 둔 상태도 지운다(같은 이름으로 다시 만들면 접힌 채로 나타나 옮긴 항목이 보이지 않는다).
-  if (collapsed.delete(`g:${group.name}`)) localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+  if (collapsed.delete(`g:${group.name}`)) saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
   rooms.delete(group.name);
   render();
   const where = kept ? ' · 기록: 도구 → 삭제한 워크스페이스 기록' : '';
@@ -3434,6 +3500,8 @@ function templateItem(s) {
     case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path, bucket: state.bucket } } : null;
     // DB 클라이언트는 접속 정보의 번호·이름·종류와 적어 둔 SQL을 담는다(비밀번호·주소는 담지 않는다).
     case 'db': return { ...base, saved: { conn: state.conn, name: state.name, kind: state.kind, tabs: state.tabs } };
+    // OpenSearch도 같다: 접속 정보의 번호·이름과 Dev Tools에 적어 둔 글을 담는다(보낸 요청의 이력은 담지 않는다).
+    case 'opensearch': return { ...base, saved: { conn: state.conn, name: state.name, view: state.view, text: state.text } };
     // 코드 보기는 프로젝트 폴더만 담는다(열어 둔 파일은 담지 않는다).
     case 'code': return { ...base, saved: { root: state.root } };
     // 메모리 관리는 볼 폴더만 담는다.
@@ -3488,6 +3556,10 @@ function templateSaved(kind, saved) {
     case 'db': return {
       ...(typeof from.conn === 'string' && /^d[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('kind') } : {}),
       ...(Array.isArray(from.tabs) ? { tabs: from.tabs.filter((tab) => tab && typeof tab.text === 'string').slice(0, 8).map((tab) => ({ title: typeof tab.title === 'string' ? tab.title : '', text: tab.text })) } : {}),
+    };
+    case 'opensearch': return {
+      ...(typeof from.conn === 'string' && /^o[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name') } : {}),
+      ...text('view'), ...text('text'),
     };
     // 폴더를 보는 항목은 펼치자마자 그 폴더를 읽는다: 공유 폴더(`\\서버\…`) 경로는 받지 않는다(받은 틀이 남의 서버에 접속하게 하지 않게).
     case 'code': return { ...local('root') };
@@ -3912,7 +3984,7 @@ function render() {
     head.onclick = () => {
       if (performance.now() - draggedAt < 300) return; // 끌다가 제자리에 놓은 것
       if (folded) collapsed.delete(group.key); else collapsed.add(group.key);
-      localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+      saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
       render();
     };
     head.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(group, ev); };
@@ -4108,7 +4180,12 @@ function initSidebarKeys() {
 }
 
 /** 테마·글꼴·글자 크기가 바뀌면 열려 있는 터미널과 항목 화면을 맞춘다. */
+/** 맨 아래를 보고 있는 터미널들. 글자 크기를 바꾸면 스크롤이 밀려 새 출력을 따라가지 않으므로, 바꾼 뒤 `toEnd`로 되돌린다. */
+function atEnd() { return [...sessions.values()].filter((s) => s.term && s.term.buffer.active.viewportY >= s.term.buffer.active.baseY); }
+function toEnd(list) { for (const s of list) if (sessions.has(s.key)) s.term.scrollToBottom(); }
+
 function applyLook(look) {
+  const ends = atEnd();
   for (const s of sessions.values()) {
     if (!s.term) continue;
     Object.assign(s.term.options, {
@@ -4117,7 +4194,7 @@ function applyLook(look) {
     if (s.ssh) paintSshButtons(s); // 따로 정하지 않은 SSH 글자 크기는 앱의 크기를 따른다: 위쪽의 숫자도 맞춘다
   }
   window.dispatchEvent(new Event('cypher-look')); // 마인드맵 그림처럼 색을 직접 칠하는 화면이 다시 그린다.
-  requestAnimationFrame(() => { fitVisible(); syncSites(); });
+  requestAnimationFrame(() => { fitVisible(); toEnd(ends); syncSites(); });
 }
 
 /** 분할을 풀고 이 세션 하나만 화면에 남긴다. 다른 세션은 닫지 않는다. */
@@ -4151,7 +4228,7 @@ function sidebarMenu(ev) {
       label: allFolded ? '워크스페이스 모두 펼치기' : '워크스페이스 모두 접기',
       action: () => {
         collapsed = allFolded ? new Set() : new Set(keys);
-        localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+        saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
         render();
       },
     });
@@ -4215,7 +4292,7 @@ function paletteEntries() {
       : []),
     command('프롬프트 편집기로 가기', focusComposer, '명령 · Ctrl+Shift+E'),
     ...(visible.length > 1 && active ? [command('분할 해제', () => showOnly(active))] : []),
-    command('접속 정보: 보기·내보내기·가져오기…', showConnections, '설정 · S3·SSH·DB'),
+    command('접속 정보: 보기·내보내기·가져오기…', showConnections, '설정 · S3·SSH·DB·OpenSearch'),
     command('모양: 테마·글꼴·글자 크기', showLook, '설정'),
     command(`드래그로 선택한 텍스트 바로 복사 ${copyOnSelect ? '끄기' : '켜기'}`, () => setCopyOnSelect(!copyOnSelect), `설정 · 지금: ${copyOnSelect ? '켬' : '끔'}`),
     ...(active?.ssh ? [
@@ -4507,7 +4584,7 @@ async function handoffSite(item, target) {
   // 화면은 나누지 않는다(창 분할은 사용자가 끌어다 놓을 때만): 세션을 지금 창 자리에 보인다. 브라우저는 사이드바에 있다.
   activate(target);
   const url = item.view.url();
-  target.term.paste(`Cypher 브라우저 "${label(item)}"${url ? `(${url})` : ''}에서 이어서 작업해줘: `);
+  pasteText(target.term, `Cypher 브라우저 "${label(item)}"${url ? `(${url})` : ''}에서 이어서 작업해줘: `);
   syncSites();
 }
 
@@ -4601,6 +4678,7 @@ function groupItemsText(s) {
     if (other.kind === 'table') return `- ${head} 표 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (표로 보여 주는 화면. 파일을 고치면 스스로 다시 읽는다)`;
     if (other.kind === 's3') return `- ${head} S3 저장소 탐색기 ${name} — ${other.view.connected() ? `보고 있는 곳: ${other.view.address()}` : '접속하지 않음'} (사용자가 직접 다루는 화면. Cypher 도구로는 다룰 수 없고, 접속·올리기·삭제는 사용자가 한다)`;
     if (other.kind === 'db') return `- ${head} DB 클라이언트 ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 SQL을 실행하는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 조회 결과도 볼 수 없다)`;
+    if (other.kind === 'opensearch') return `- ${head} OpenSearch ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 클러스터 현황을 보고 요청을 보내는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 답도 볼 수 없다)`;
     if (other.kind === 'hex') return `- ${head} 헥사 에디터 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (바이트를 보고 고치는 화면. 사용자가 저장하기 전에는 파일이 바뀌지 않는다)`;
     if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
     if (isProject(other)) {
@@ -4628,8 +4706,8 @@ async function mindmapWrite(s, { item, title, text }) {
     let target = itemInGroup(s, item, 'mindmap');
     await target.view.ready;
     target = itemInGroup(s, item, 'mindmap'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
-    if (target.view.setText(text) === false) {
-      throw new Error(`마인드맵 #${target.key}은(는) 사용자가 코드 화면에서 고치는 중이라 바꾸지 않았습니다(오류가 있어 아직 반영되지 않은 글이 있습니다). 사용자에게 알리고, 사용자가 고친 뒤에 다시 시도하세요.`);
+    if ((await target.view.setText(text)) === false) {
+      throw new Error(`마인드맵 #${target.key}은(는) 사용자가 고치는 중이라 바꾸지 않았습니다(가지 글을 치고 있거나, 코드 화면에 아직 반영되지 않은 글이 있습니다). 사용자에게 알리고, 사용자가 고친 뒤에 다시 시도하세요.`);
     }
     if (name) target.name = name;
     reveal([target]);
@@ -4655,7 +4733,7 @@ async function erdWrite(s, { item, title, text }) {
     let target = itemInGroup(s, item, 'erd');
     await target.view.ready;
     target = itemInGroup(s, item, 'erd'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
-    if (target.view.setText(text) === false) {
+    if ((await target.view.setText(text)) === false) {
       throw new Error(`ERD #${target.key}은(는) 사용자가 코드를 고치는 중이라 바꾸지 않았습니다(아직 저장하지 않은 글이 있습니다). 잠시 뒤에 다시 시도하세요.`);
     }
     if (name) target.name = name;
@@ -4764,7 +4842,10 @@ async function todoWrite(s, { item, title, text, replace }) {
     await target.view.ready;
     target = itemInGroup(s, item, 'todo'); // 기다리는 사이에 닫혔거나 다른 워크스페이스로 옮겨졌으면 여기서 거절된다.
     // 사용자가 텍스트 화면에서 한글을 조합하는 중이면 끝날 때까지 기다렸다가 넣는다.
-    if (replace) await target.view.setText(text); else await target.view.append(text);
+    if (!replace) await target.view.append(text);
+    else if ((await target.view.setText(text)) === false) {
+      throw new Error(`TODO #${target.key}은(는) 사용자가 할 일이나 노트를 고치는 중이라 바꾸지 않았습니다. 잠시 뒤에 다시 시도하세요.`);
+    }
     if (name) target.name = name;
     saveState();
     announce(target, s, replace ? 'TODO를 바꿨습니다' : '할 일을 추가했습니다');
@@ -5205,7 +5286,7 @@ async function handoffChrome(fresh) {
     if (!target || target.exited || !sessions.has(target.key)) return notice('브라우저', '새 Claude 세션을 열지 못했습니다.');
   }
   activate(target);
-  target.term.paste(`Cypher 브라우저에 열려 있는 페이지(${url})에서 이어서 작업해줘: `);
+  pasteText(target.term, `Cypher 브라우저에 열려 있는 페이지(${url})에서 이어서 작업해줘: `);
 }
 
 // ───────────────────────── 이미지 항목 ─────────────────────────
@@ -5245,7 +5326,7 @@ function reveal(items) {
     if (!visible.includes(s)) s.attention = true;
     collapsed.delete(groupKey(s));
   }
-  localStorage.setItem('cypher.collapsed', JSON.stringify([...collapsed]));
+  saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
   render();
   rowOf(fresh[fresh.length - 1])?.scrollIntoView({ block: 'nearest' });
 }
@@ -5300,7 +5381,7 @@ function textToClaude(item, text, ev) {
   if (!claudes.length) return setStatus('열려 있는 Claude 세션이 없습니다. 먼저 Claude 세션을 여세요.');
   const give = (target) => {
     activate(target);
-    target.term.paste(text);
+    pasteText(target.term, text);
   };
   const same = claudes.filter((s) => groupKey(s) === groupKey(item));
   const pool = same.length ? same : claudes;
@@ -5350,7 +5431,7 @@ function initSidebarGrip() {
       document.removeEventListener('mouseup', stop);
       grip.classList.remove('active');
       document.body.classList.remove('resizing-row');
-      if (width) localStorage.setItem('cypher.sidebar', String(width));
+      if (width) saveLocal('cypher.sidebar', String(width));
       fitVisible();
     };
     document.addEventListener('mousemove', move);
@@ -5358,7 +5439,7 @@ function initSidebarGrip() {
   };
   grip.ondblclick = () => {
     if (sidebarMini) return setSidebarMini(false); // 줄여 둔 띠의 가장자리를 두 번 누르면 편다
-    localStorage.setItem('cypher.sidebar', String(apply(SIDEBAR_WIDTH)));
+    saveLocal('cypher.sidebar', String(apply(SIDEBAR_WIDTH)));
     fitVisible();
   };
 }
@@ -5373,7 +5454,7 @@ let sidebarMini = localStorage.getItem('cypher.sidebar.mini') === '1';
 function setSidebarMini(on, { quiet = false } = {}) {
   sidebarMini = !!on;
   document.body.classList.toggle('sidebar-mini', sidebarMini);
-  localStorage.setItem('cypher.sidebar.mini', sidebarMini ? '1' : '0');
+  saveLocal('cypher.sidebar.mini', sidebarMini ? '1' : '0');
   const button = $('sidebar-mini');
   button.textContent = sidebarMini ? '»' : '«';
   button.title = sidebarMini ? '사이드바 펴기 (Ctrl+Shift+J)' : '사이드바 줄이기 (Ctrl+Shift+J)';
@@ -5448,7 +5529,7 @@ function initComposer() {
   // "바로 전송"은 기본으로 켜져 있다: 한 번도 건드리지 않았으면(저장값 없음) 켜고, 사용자가 일부러 끈 것('0', 예전 판의 '')은 끈 채로 둔다.
   const sendNow = localStorage.getItem('cypher.composer.enter');
   $('composer-enter').checked = sendNow == null || sendNow === '1';
-  $('composer-enter').onchange = (ev) => localStorage.setItem('cypher.composer.enter', ev.target.checked ? '1' : '0');
+  $('composer-enter').onchange = (ev) => saveLocal('cypher.composer.enter', ev.target.checked ? '1' : '0');
   $('composer-send').onclick = () => sendPrompt();
   $('composer-history').onclick = promptMenu;
   $text.addEventListener('input', () => {
@@ -5619,7 +5700,7 @@ function sendPrompt() {
   if (s.exited) return setStatus('이 세션은 종료됐습니다. 쓰던 글은 편집기에 남아 있습니다.');
   // 재개하지 못해 쉬고 있는 세션에는 받을 프로세스가 없다(보내면 글만 사라진다).
   if (s.dormant) return setStatus('일시 중지된 세션입니다. 사이드바에서 눌러 재개한 뒤 보내세요.');
-  s.term.paste(text); // 여러 줄도 한 번의 붙여넣기로 들어간다.
+  pasteText(s.term, text); // 여러 줄도 한 번의 붙여넣기로 들어간다.
   rememberPrompt(text);
   promptAt = -1;
   if ($('composer-enter').checked) setTimeout(() => send(s, '\r'), 200);
@@ -5642,6 +5723,9 @@ function saveState() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(writeState, 300);
 }
+
+/** 저장 공간이 차서 적지 못한 배치의 길이. 적었으면 0(알림은 한 번만). */
+let stateUnsaved = 0;
 
 /** 열린 세션과 배치를 적어 둔다. 다시 시작하면 restore()가 되살린다. */
 function writeState() {
@@ -5669,7 +5753,14 @@ function writeState() {
     // 어느 탭을 남길지 고르는 데만 쓴다(sshDropped: 창에 보이던 탭이 먼저다).
     rooms: [...rooms].map(([group, inner]) => ({ group, layout: pack(inner) })),
   };
-  try { localStorage.setItem('cypher.state', JSON.stringify(state)); } catch { /* 저장 공간 문제는 무시 */ }
+  const text = JSON.stringify(state);
+  // 앞서 자리를 다 만들어도 모자랐으면, 그보다 짧아졌을 때만 다시 자리를 만들어 본다(저장할 때마다 큰 기록을 고쳐 쓰지 않게).
+  if (saveLocal('cypher.state', text, !stateUnsaved || text.length < stateUnsaved)) {
+    stateUnsaved = 0;
+    return;
+  }
+  if (!stateUnsaved) notice('화면 배치를 저장하지 못했습니다', '저장 공간이 가득 찼습니다. 긴 글이 든 항목을 닫아 주세요.');
+  stateUnsaved = stateUnsaved ? Math.min(stateUnsaved, text.length) : text.length;
 }
 
 /**
@@ -5822,9 +5913,9 @@ async function restore({ docsOnly = false } = {}) {
 
 // ───────────────────────── 입력 ─────────────────────────
 
-/** 키 입력을 순서대로 보낸다. 동시 입력이 켜져 있으면 나란히 보이는 모든 세션에 보낸다. */
-function send(s, data) {
-  const casting = castTargets();
+/** 키 입력을 순서대로 보낸다. 동시 입력이 켜져 있으면 나란히 보이는 모든 세션에 보낸다. `own`이면 그 세션에만 보낸다. */
+function send(s, data, own = false) {
+  const casting = own ? [] : castTargets();
   const targets = casting.includes(s) ? casting : [s];
   const interrupts = data === '\x1b' || data === '\x03'; // Esc, Ctrl+C
   for (const t of targets) {
@@ -6209,13 +6300,31 @@ function syncSize(s, again = false) {
 function sendAfterComposition(s, data) {
   // xterm.js에 조합을 지금 마무리하게 하는 공개 기능이 없어 안쪽 것을 직접 부른다(term-ime.js).
   // 안쪽 구조가 달라졌으면 한 박자 미뤄 보낸다(xterm.js가 먼저 걸어 둔 "확정 글자 보내기" 뒤에 나간다).
-  if (settleComposition(s.term)) send(s, data); else setTimeout(() => send(s, data), 0);
+  if (settleComposition(s.term)) sendTyped(s, data); else setTimeout(() => sendTyped(s, data), 0);
 }
+
+/** 사용자가 친 것을 보낸다. 붙여넣기가 클립보드를 읽는 동안이면 붙인 글 뒤에 보낸다(먼저 보내면 붙이고 바로 친 Enter가 먼저 실행된다). */
+function sendTyped(s, data) {
+  if (s.pasteWait) s.pasteHeld = (s.pasteHeld || '') + data; else send(s, data);
+}
+
+/** 마우스 보고(`ESC [ <` · `ESC [ M`)인지. 글쇠로는 나오지 않는 신호다. */
+const isMouseReport = (data) => data.startsWith('\x1b[<') || data.startsWith('\x1b[M');
 
 function wireTerminal(s) {
   const { term } = s;
-  // 붙여넣기가 클립보드를 읽는 동안 친 글은 붙인 글 뒤에 보낸다(먼저 보내면 순서가 뒤집혀, 붙이고 바로 친 Enter가 먼저 실행된다).
-  term.onData((data) => { if (s.pasteWait) s.pasteHeld = (s.pasteHeld || '') + data; else send(s, data); });
+  // onData에는 사용자가 친 것 말고도 xterm.js가 스스로 낸 답(단말 종류·커서 위치를 묻는 신호의 답, 초점 신호)이 섞여 온다.
+  // 그런 답과 창마다 좌표가 다른 마우스 보고는 그 세션에만 보낸다: 동시 입력으로 다른 세션에 넣으면 묻지 않은 답이 글로 찍힌다.
+  // 사용자가 친 것이면 onData 바로 앞에 onUserInput이 온다(공개 기능이 아니라, 안쪽 구조가 달라졌으면 모두 친 것으로 본다).
+  const core = term._core?.coreService;
+  let typed = typeof core?.onUserInput !== 'function';
+  const always = typed;
+  if (!always) core.onUserInput(() => { typed = true; });
+  term.onData((data) => {
+    const byUser = typed;
+    typed = always;
+    if (byUser && !isMouseReport(data)) sendTyped(s, data); else send(s, data, true);
+  });
   term.onResize(() => syncSize(s));
   // 이 터미널로 돌아올 때 크기를 한 번 더 알린다. 세션 안의 프로그램이 콘솔 크기를 바꿔 놓았어도(`mode con …`) 제 크기로 돌아오고,
   // 가상 터미널이 화면을 통째로 다시 그려 보내므로 어긋나 있던 화면도 바로잡힌다.
@@ -6332,8 +6441,11 @@ function wireTerminal(s) {
 
 function copy(s) {
   const text = s.term.getSelection();
-  if (text) invoke('clipboard_write', { text });
-  s.term.clearSelection();
+  if (!text) return;
+  // 다른 프로그램이 클립보드를 잡고 있으면 실패한다: 고른 것을 남겨 두고 알린다.
+  invoke('clipboard_write', { text })
+    .then(() => { if (s.term?.getSelection() === text) s.term.clearSelection(); })
+    .catch((err) => setStatus(`복사 실패: ${err}`));
 }
 
 /**
@@ -6477,7 +6589,7 @@ function closeSearch() {
 function setSearchOption(key) {
   if (key) {
     searchOptions[key] = !searchOptions[key];
-    localStorage.setItem('cypher.search', JSON.stringify(searchOptions));
+    saveLocal('cypher.search', JSON.stringify(searchOptions));
   }
   $('search-case').classList.toggle('on', !!searchOptions.caseSensitive);
   $('search-regex').classList.toggle('on', !!searchOptions.regex);
@@ -6648,10 +6760,13 @@ window.addEventListener('keydown', (ev) => {
   else if ((key === 'f5' || (ev.ctrlKey && key === 'r')) && !ev.target.closest?.('.term, .memo')) {
     // 본창을 새로 읽는 것은 막는다. S3 저장소 창에서 누른 F5는 그 폴더의 목록을 다시 읽으라는 것이다.
     const pane = ev.target.closest?.('.pane');
-    const item = pane && key === 'f5' ? [...sessions.values()].find((s) => s.pane === pane) : null;
+    // 누르고 있어 되풀이된 것은 막기만 한다(같은 SQL·요청·실행이 여러 번 나가지 않게).
+    const item = pane && key === 'f5' && !ev.repeat ? [...sessions.values()].find((s) => s.pane === pane) : null;
     if (item?.kind === 's3') item.view.refresh();
     // DB 클라이언트에서 누른 F5는 편집기의 SQL을 모두 실행하라는 것이다.
     else if (item?.kind === 'db') item.view.run('all');
+    // OpenSearch에서 누른 F5는 보고 있는 현황을 다시 읽으라는 것이다(Dev Tools에서는 아무것도 보내지 않는다).
+    else if (item?.kind === 'opensearch') item.view.refresh();
     // 메모리 관리에서 누른 F5는 파일을 다시 읽고 점검하라는 것이다.
     else if (item?.kind === 'memory') item.view.reload();
     // 프로젝트 항목에서 누른 F5는 고른 실행 구성으로 실행하라는 것이다(Rust는 cargo, Java는 Maven. Shift+F5는 멈춤).

@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
@@ -36,7 +37,9 @@ pub const fn flow_cost(len: usize) -> usize {
 pub struct PtySession {
     /// 프로세스가 끝나면 None으로 바뀐다(ConPTY를 닫아야 읽기 스레드가 끝난다).
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// 프로그램에 무언가 써 보냈다(화면은 시작할 때의 커서 위치 질의에 가장 먼저 답한다).
+    answered: Arc<AtomicBool>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// 읽기 스레드를 멈춰 세우는 문(화면이 출력을 못 따라갈 때의 흐름 제어).
     gate: Arc<(Mutex<Gate>, Condvar)>,
@@ -258,7 +261,8 @@ impl PtySession {
         drop(pair.slave);
 
         let mut reader = pair.master.try_clone_reader().context("출력 통로를 열지 못했습니다")?;
-        let writer = pair.master.take_writer().context("입력 통로를 열지 못했습니다")?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().context("입력 통로를 열지 못했습니다")?));
+        let answered = Arc::new(AtomicBool::new(false));
         let killer = child.clone_killer();
         let pid = child.process_id();
         let master = Arc::new(Mutex::new(Some(pair.master)));
@@ -287,8 +291,14 @@ impl PtySession {
 
         let master_for_wait = master.clone();
         let gate_for_wait = gate.clone();
+        let (writer_for_wait, answered_for_wait) = (writer.clone(), answered.clone());
         thread::spawn(move || {
             let code = child.wait().ok().map(|status| status.exit_code());
+            // 띄우자마자 닫으면 시작할 때의 커서 위치 질의에 답할 화면이 없다. 답이 없으면 아래의 닫기가 끝나지 않으므로 대신 답한다
+            // (아무것도 쓴 적이 없는 통로라 쓰기가 막히지 않는다. 프로그램은 끝났으니 이 글을 읽을 것도 없다).
+            if !answered_for_wait.swap(true, Ordering::SeqCst) {
+                let _ = writer_for_wait.lock().unwrap().write_all(b"\x1b[1;1R");
+            }
             // 멈춰 둔 읽기를 풀어야 남은 출력을 비우고 끝낼 수 있다.
             end_gate(&gate_for_wait);
             // Windows에서는 자식이 끝나도 ConPTY를 닫기 전까지 읽기가 끝나지 않는다.
@@ -300,7 +310,7 @@ impl PtySession {
             on_exit(code);
         });
 
-        Ok(Self { master, writer: Mutex::new(writer), killer: Mutex::new(killer), gate, pid })
+        Ok(Self { master, writer, answered, killer: Mutex::new(killer), gate, pid })
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -321,6 +331,7 @@ impl PtySession {
     }
 
     pub fn write(&self, data: &[u8]) -> Result<()> {
+        self.answered.store(true, Ordering::SeqCst);
         let mut writer = self.writer.lock().unwrap();
         writer.write_all(data)?;
         writer.flush()?;
@@ -358,6 +369,36 @@ mod tests {
             cols: 80,
             rows: 24,
         }
+    }
+
+    #[test]
+    fn 띄우자마자_닫아도_끝났다고_알린다() {
+        // 커서 위치 질의에 답할 화면이 이미 없다(세션을 만들자마자 닫았다).
+        let (tell, ended) = mpsc::channel();
+        let sessions: Vec<PtySession> = (0..8)
+            .map(|at| {
+                let tell = tell.clone();
+                let session = PtySession::spawn(
+                    options("cmd.exe", &["/k"]),
+                    |_| {},
+                    move |_| {
+                        let _ = tell.send(at);
+                    },
+                )
+                .unwrap();
+                thread::sleep(Duration::from_millis(at * 10));
+                session.kill();
+                session
+            })
+            .collect();
+        let mut done = 0;
+        while ended.recv_timeout(Duration::from_secs(5)).is_ok() {
+            done += 1;
+            if done == sessions.len() {
+                break;
+            }
+        }
+        assert_eq!(done, sessions.len());
     }
 
     /// 프로그램을 띄워 끝날 때까지 기다린다. (세션, 종료 코드, 출력)

@@ -8,6 +8,7 @@
 //! - 예전 판은 서버 목록을 화면의 저장 공간(localStorage)에 두었다. 이 파일이 아직 없으면 화면이 그 목록을 한 번 옮겨 온다(`migrate_at`).
 
 use base64::Engine;
+use crate::s3_vault::{pair_rows, secret_tie};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -443,17 +444,32 @@ fn checked(list: &[PlainHost]) -> Result<Vec<(String, String, u16, String)>, Str
     Ok(out)
 }
 
+/// 가져올 것마다 고칠 줄(`pair_rows`). 미리 보기와 가져오기가 함께 쓴다.
+/// 예전 목록에서 옮겨 온 것에는 사용자 이름이 없어 같은 주소에 이름만 다른 줄이 있을 수 있다: 그때는 이름까지 같아야 틀림없는 짝이다.
+fn pairs(existing: &[Stored], rows: &[(String, String, u16, String)], list: &[PlainHost]) -> Vec<Option<usize>> {
+    let same = |stored: &Stored, (_, target, port, user): &(String, String, u16, String)| same_account(stored, target, *port, user);
+    let held: Vec<Option<Zeroizing<String>>> = existing
+        .iter()
+        .map(|stored| rows.iter().any(|row| same(stored, row)).then(|| open(&stored.id, &stored.password).ok()).flatten())
+        .collect();
+    pair_rows(existing.len(), rows.len(), |old, new| {
+        same(&existing[old], &rows[new]).then(|| (existing[old].name == rows[new].0, secret_tie(held[old].as_ref().map(|p| p.as_str()), &list[new].password)))
+    })
+}
+
 pub fn preview_at(path: &Path, list: &[PlainHost]) -> Result<Vec<HostPreview>, String> {
     let rows = checked(list)?;
     let existing = {
         let _guard = guard();
         load(path)?.unwrap_or_default().hosts
     };
+    let pairs = pairs(&existing, &rows, list);
     Ok(rows
         .into_iter()
         .zip(list)
-        .map(|((name, target, port, user), plain)| HostPreview {
-            replaces: existing.iter().any(|h| same_account(h, &target, port, &user)),
+        .zip(pairs)
+        .map(|(((name, target, port, user), plain), at)| HostPreview {
+            replaces: at.is_some(),
             name,
             host: target,
             port,
@@ -475,8 +491,9 @@ pub fn import_at(path: &Path, list: &[PlainHost]) -> Result<(usize, usize), Stri
     let _guard = guard();
     let mut vault = load(path)?.unwrap_or_default();
     let (mut added, mut replaced) = (0, 0);
-    for ((name, target, port, user), plain) in rows.into_iter().zip(list) {
-        match vault.hosts.iter().position(|h| same_account(h, &target, port, &user)) {
+    let pairs = pairs(&vault.hosts, &rows, list);
+    for (((name, target, port, user), plain), at) in rows.into_iter().zip(list).zip(pairs) {
+        match at {
             Some(at) => {
                 let host = &mut vault.hosts[at];
                 if !name.is_empty() {
@@ -670,5 +687,35 @@ mod tests {
         let bad = vec![PlainHost { name: String::new(), host: "a b".into(), port: 0, user: String::new(), password: String::new() }];
         assert!(import_at(&path, &bad).unwrap_err().contains("1번째"));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn 주소가_같고_이름만_다른_줄은_가져와도_합쳐지지_않는다() {
+        let from = test_file("ssh-vault-twins");
+        let legacy: Vec<LegacyHost> = ["웹 1", "웹 2"].iter().map(|name| LegacyHost { target: "web".into(), port: Some(22), name: (*name).into() }).collect();
+        migrate_at(&from, &legacy).unwrap();
+        let (list, _) = export_at(&from).unwrap();
+        let reversed: Vec<PlainHost> = list.iter().rev().cloned().collect();
+        let rows = |path: &Path| list_at(path).unwrap().hosts.into_iter().map(|h| (h.id, h.name)).collect::<Vec<_>>();
+        let replaces = |path: &Path, list: &[PlainHost]| preview_at(path, list).unwrap().iter().map(|p| p.replaces).collect::<Vec<_>>();
+        // 빈 금고: 둘 다 더한다.
+        let to = test_file("ssh-vault-twins-to");
+        assert_eq!(replaces(&to, &list), [false, false]);
+        assert_eq!(import_at(&to, &list).unwrap(), (2, 0));
+        let before = rows(&to);
+        assert_eq!(before.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), ["웹 1", "웹 2"]);
+        // 되가져오면(순서가 바뀌었어도) 저마다 제 줄을 고친다.
+        for list in [&list, &reversed] {
+            assert_eq!(replaces(&to, list), [true, true]);
+            assert_eq!(import_at(&to, list).unwrap(), (0, 2));
+            assert_eq!(rows(&to), before);
+        }
+        // 양쪽에 하나뿐이면 이름이 달라도 그 줄을 고친다.
+        remove_at(&to, &before[0].0).unwrap();
+        assert_eq!(import_at(&to, &list[..1]).unwrap(), (0, 1));
+        assert_eq!(rows(&to), [(before[1].0.clone(), "웹 1".to_string())]);
+        for path in [&from, &to] {
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 }

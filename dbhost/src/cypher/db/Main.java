@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Main {
     /** 앱과 주고받는 말의 판 번호. 앱이 아는 번호와 다르면(앱만 또는 이 프로그램만 새것이면) 앱이 접속을 거절한다. */
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
     /** 접속하는 중인 번호와, 그 가운데 앱이 기다리기를 그만둔 번호. 둘 다 OPENING을 잠그고 만진다. */
     private static final java.util.Set<String> OPENING = new java.util.HashSet<>();
@@ -114,12 +114,16 @@ public final class Main {
         switch (op) {
             // 취소와 강제 끊기는 요청을 읽는 스레드에서 하지 않는다: 드라이버가 따로 접속해 문장을 죽이느라
             // (서버가 답하지 않으면 오래) 기다리는 동안 다른 접속의 요청까지 읽히지 않는다.
-            case "cancel":
+            case "cancel": {
+                // 무엇을 취소할지는 받은 차례대로 여기서 정한다: 뒤에 받은 일은 취소하지 않는다.
+                long upto = session.stop();
                 SIDE.execute(() -> {
-                    session.cancel();
+                    session.cancel(upto);
                     reply(id, new LinkedHashMap<>());
+                    session.cancelAgain(upto);
                 });
                 return;
+            }
             case "abort":
                 SESSIONS.remove(key);
                 SIDE.execute(() -> {
@@ -161,12 +165,16 @@ public final class Main {
                     return answer;
                 });
                 return;
-            case "exec":
-                run(id, session, () -> session.exec(request));
+            case "exec": {
+                long turn = session.issue();
+                run(id, session, () -> session.exec(request, turn));
                 return;
-            case "fetch":
-                run(id, session, () -> session.fetch(request));
+            }
+            case "fetch": {
+                long turn = session.issue();
+                run(id, session, () -> session.fetch(request, turn));
                 return;
+            }
             case "closeCursor":
                 run(id, session, () -> {
                     session.closeCursor(Json.number(request, "cursor", 0));
@@ -185,9 +193,11 @@ public final class Main {
                     return new LinkedHashMap<>();
                 });
                 return;
-            case "export":
-                run(id, session, () -> session.export(request));
+            case "export": {
+                long turn = session.issue();
+                run(id, session, () -> session.export(request, turn));
                 return;
+            }
             default:
                 throw new IllegalArgumentException("모르는 요청입니다: " + op);
         }
@@ -284,7 +294,7 @@ public final class Main {
         Map<String, Object> error = new LinkedHashMap<>();
         if (err instanceof SQLException sql) {
             error.put("kind", "sql");
-            error.put("message", messages(sql));
+            error.put("message", Session.plainSqlite(messages(sql)));
             error.put("code", sql.getErrorCode());
             error.put("state", sql.getSQLState());
             Integer position = position(sql);

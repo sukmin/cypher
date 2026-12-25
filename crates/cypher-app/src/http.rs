@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use cypher_core::http::{self, HttpRequest};
 
@@ -414,7 +414,7 @@ fn send(request: &HttpRequest, headers: &[(String, String)], payload: Option<&[u
 
 /// git 명령을 창 없이(콘솔 창이 깜빡이지 않게) 실행한다. git이 없으면 None.
 fn git(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    Command::new("git")
+    crate::extras::git_command()
         .arg("-C")
         .arg(dir)
         .args(["-c", "core.quotepath=false"])
@@ -481,6 +481,11 @@ fn exclude_locally(dir: &Path) {
         .and_then(|mut file| file.write_all(format!("{gap}{rule}\n").as_bytes()));
 }
 
+/// 들여쓰는 깊이의 한도. 겹마다 들여쓰기가 늘어, 수만 겹인 응답은 들여쓰면 크기가 제곱으로 커진다(수십 KB가 수 GB).
+const MAX_DEPTH: usize = 200;
+/// 들여쓴 글의 크기 한도(바이트). 깊이가 한도 안이어도 원소가 아주 많으면 받은 것의 수백 배가 된다.
+const MAX_PRETTY: usize = 64 << 20;
+
 /// 보기 좋게: JSON(객체·배열)이면 들여쓴다. 값으로 풀었다가 다시 적지 않고 글자만 옮긴다. 다시 적으면 키가 이름순으로
 /// 바뀌고 숫자 표기가 달라져(`1.10` → `1.1`, 큰 정수 → 지수 표기) 서버가 준 것과 다른 글이 된다.
 fn pretty(body: &str) -> String {
@@ -497,6 +502,9 @@ fn pretty(body: &str) -> String {
     let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
     let mut chars = json.chars().peekable();
     while let Some(c) = chars.next() {
+        if out.len() > MAX_PRETTY {
+            return body.to_string();
+        }
         if quoted {
             out.push(c);
             match c {
@@ -518,6 +526,7 @@ fn pretty(body: &str) -> String {
                 // 빈 객체·배열은 한 줄로 둔다.
                 match chars.next_if(|&next| next == '}' || next == ']') {
                     Some(close) => out.push(close),
+                    None if depth >= MAX_DEPTH => return body.to_string(),
                     None => {
                         depth += 1;
                         line(&mut out, depth);
@@ -1069,6 +1078,13 @@ mod tests {
         for plain in ["{\"a\":", "<html>{}</html>", "\"글\"", "12", "", "{\"a\":1} 꼬리"] {
             assert_eq!(pretty(plain), plain);
         }
+        // 끝없이 겹친 응답은 받은 그대로 둔다.
+        let nested = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(pretty(&nested(MAX_DEPTH)).lines().count(), MAX_DEPTH * 2 + 1);
+        assert_eq!(pretty(&nested(20_000)), nested(20_000));
+        // 깊은 곳에 원소가 아주 많은 응답도 그대로 둔다.
+        let wide = format!("{}{}1{}", "[".repeat(MAX_DEPTH), "1,".repeat(200_000), "]".repeat(MAX_DEPTH));
+        assert!(pretty(&wide) == wide);
     }
 
     #[test]

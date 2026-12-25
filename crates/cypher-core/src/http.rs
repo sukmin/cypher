@@ -763,7 +763,7 @@ pub fn record(
     }
     out.push('\n');
     for (key, value) in response_headers {
-        out.push_str(&format!("# {key}: {}\n", masked_header(key, value)));
+        out.push_str(&format!("# {key}: {}\n", masked_header(key, &request.masked(value))));
     }
     out.push_str("#\n");
     let shown: String = response_body.chars().take(MAX_RECORD_BODY).collect();
@@ -1017,8 +1017,10 @@ mod tests {
         std::env::set_var("CYPHER_TEST_SECRET", "s3cr3t-value");
         let request = parse("GET https://a.example/x?api_key={{$env CYPHER_TEST_SECRET}}\nX-Auth-Token: {{$env CYPHER_TEST_SECRET}}\n").remove(0);
         assert!(request.url.contains("s3cr3t-value")); // 실제 전송에는 들어간다.
-        let text = record(&request, "2026-11-12 08:00:00", "200 OK", 1, None, &[], "echo s3cr3t-value");
-        assert!(!text.contains("s3cr3t-value"), "{text}");
+        // 서버가 주소를 되돌려주는 헤더(Link, Location)에 든 것도 가린다.
+        let link = ("link".to_string(), "<https://a.example/x?api_key=s3cr3t-value&page=2>; rel=\"next\"".to_string());
+        let text = record(&request, "2026-11-12 08:00:00", "200 OK", 1, None, &[link], "echo s3cr3t-value");
+        assert!(!text.contains("s3cr3t-value") && text.contains("# link: <https://a.example/x?api_key=***&page=2>"), "{text}");
         // 리다이렉트를 따라간 최종 주소는 상태 줄에 남고, 거기 든 비밀 값도 가린다. 다시 읽어도 요청은 하나다.
         let moved = "https://b.example/x?api_key=s3cr3t-value";
         let text = record(&request, "2026-11-12 08:00:00", "200 OK", 1, Some(moved), &[], "");

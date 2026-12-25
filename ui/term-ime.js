@@ -28,6 +28,13 @@ export function steadyComposition(term) {
     || typeof core.coreService?.triggerDataEvent !== 'function') return false;
 
   const emit = (data) => { if (data) core.coreService.triggerDataEvent(data, true); };
+  // 브라우저가 스스로 붙여넣는 것(Shift+Insert)도 아래 pasteText를 거치게 한다.
+  term.element?.addEventListener('paste', (ev) => {
+    if (!ev.clipboardData) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    pasteText(term, ev.clipboardData.getData('text/plain'));
+  }, true);
   // 조합이 끝나기 전에 먼저 보낸 글(아래 early). 뒤따르는 확정 사건에서 같은 글을 또 보내지 않는다.
   let sentEarly = null;
   // 마지막으로 누른 글쇠를 입력기가 받았는지(keyCode 229). 조합 없이 입력기가 바로 넣는 글자를 가려내는 데 쓴다.
@@ -128,13 +135,18 @@ export function settleComposition(term) {
 /**
  * 터미널에 글을 붙여넣는다. 한글을 조합하는 중이면 xterm.js의 붙여넣기(입력칸을 비운다)를 쓰지 않고 같은 가공만 해서 보낸다:
  * 조합 중에 입력칸을 비우면 조합이 깨진다(클립보드를 읽는 사이에 사용자가 한글을 치기 시작한 경우).
+ *
+ * 붙인 글의 앞뒤를 표시로 감싸는 프로그램(bash·Claude Code 등)에는 글 속의 ESC를 보이는 글자로 바꿔 보낸다: 글에 끝 표시(ESC[201~)가
+ * 숨어 있으면 거기서 붙여넣기가 끝난 것으로 읽혀, 뒤의 글이 친 것처럼 바로 실행된다.
  */
 export function pasteText(term, text) {
   const core = term?._core;
   const composing = core?._compositionHelper?._isComposing;
+  const bracketed = !!term?.modes?.bracketedPasteMode && term.options?.ignoreBracketedPasteMode !== true;
+  if (bracketed) text = String(text ?? '').replaceAll('\x1b', '\u241b');
   if (!composing || typeof core?.coreService?.triggerDataEvent !== 'function') return term.paste(text);
   let data = String(text ?? '').replace(/\r?\n/g, '\r');
-  if (term.modes?.bracketedPasteMode && term.options?.ignoreBracketedPasteMode !== true) data = `\x1b[200~${data}\x1b[201~`;
+  if (bracketed) data = `\x1b[200~${data}\x1b[201~`;
   core.coreService.triggerDataEvent(data, true);
 }
 

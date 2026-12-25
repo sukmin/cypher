@@ -78,6 +78,21 @@
           { "path": "mysql/mysql-connector-java/5.1.49/mysql-connector-java-5.1.49.jar", "sha256": "5bba9ff50e5e637a0996a730619dee19ccae274883a4d28c890d945252bb0e12" }
         ]
       }
+    ],
+    "sqlite": [
+      {
+        "version": "3.55.0",
+        "note": "SQLite 3",
+        "class": "org.sqlite.JDBC",
+        "files": [
+          { "path": "org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0-without-natives.jar", "sha256": "e73fd9c6274f97cdc57b32cc9258b7ccc138468b038cae6877bfb34afc39f757" }
+        ],
+        "native": {
+          "path": "org/xerial/sqlite-jdbc/3.55.0.0/sqlite-jdbc-3.55.0.0-natives-windows.jar",
+          "sha256": "df87c331479f7ca3512780e1cfc1339bd3ad7e2a3b888f4e31ffd2acabf1947e",
+          "entry": "org/sqlite/native/Windows/x86_64/sqlitejdbc.dll"
+        }
+      }
     ]
   }
 }

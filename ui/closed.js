@@ -8,6 +8,8 @@
 
 const KEY = 'cypher.closed';
 const MAX = 30;
+/** 기록 전체의 길이 한도(글자). 화면의 저장 공간은 앱 전체가 500만 자를 나눠 쓰고, 차면 배치 저장까지 막힌다. */
+const MAX_CHARS = 1_500_000;
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** 내용을 저장소에 두는 종류: 되살리기 전에 보관해 둔 파일을 제자리로 되돌려야 한다. */
 const STORED = {
@@ -33,8 +35,52 @@ function load() {
   return Array.isArray(list) ? list.filter((record) => record && record.at > limit) : [];
 }
 
+/** 목록을 적는다. 한도를 넘거나 저장 공간이 모자라면 오래된 것부터 뺀다. */
 function save(list) {
-  try { localStorage.setItem(KEY, JSON.stringify(list.slice(0, MAX))); } catch { /* 저장 공간 문제는 무시 */ }
+  const kept = [];
+  let size = 2;
+  for (const record of list.slice(0, MAX)) {
+    const text = JSON.stringify(record);
+    size += text.length + 1;
+    if (kept.length && size > MAX_CHARS) break;
+    kept.push(text);
+  }
+  for (;;) {
+    try { localStorage.setItem(KEY, `[${kept.join(',')}]`); return; } catch { /* 저장 공간이 찼다 */ }
+    if (!kept.length) return;
+    kept.length = Math.floor(kept.length / 2);
+  }
+}
+
+/** 저장 공간이 모자랄 때 오래된 기록 절반을 버린다. 버린 것이 없으면 거짓. */
+function shrink() {
+  const list = load();
+  if (!list.length) return false;
+  save(list.slice(0, Math.floor(list.length / 2)));
+  return load().length < list.length;
+}
+
+/**
+ * 화면의 저장 공간에 적는다. 공간이 차 있으면 닫은 항목 기록을 오래된 것부터 줄여 자리를 만든다.
+ * 다 비워도 모자라면 줄인 기록을 되돌리고 거짓을 돌려준다(던지지 않는다: 하던 일이 저장 때문에 중간에 끊기지 않게).
+ * `room`이 거짓이면 자리를 만들지 않고 한 번만 해 본다.
+ */
+export function saveLocal(key, value, room = true) {
+  let before = null;
+  for (;;) {
+    try { localStorage.setItem(key, value); return true; } catch { /* 저장 공간이 찼다 */ }
+    if (!room) return false;
+    before ??= localStorage.getItem(KEY);
+    if (shrink()) continue;
+    if (before) try { localStorage.setItem(KEY, before); } catch { /* 방금 비운 자리라 들어간다 */ }
+    return false;
+  }
+}
+
+/** 워크스페이스의 이름이 바뀌었다: 닫은 기록도 따라간다(옛 이름의 워크스페이스가 다시 생기지 않게). */
+export function renameClosedGroup(from, to) {
+  const list = load();
+  if (list.some((record) => record.group === from)) save(list.map((record) => (record.group === from ? { ...record, group: to } : record)));
 }
 
 /** 닫은 항목 수. */

@@ -34,12 +34,15 @@ mod sshc;
 mod ssh_vault;
 mod terms;
 mod monitor;
+mod opensearch;
+mod opensearch_vault;
 mod paths;
 mod peer;
 mod reader;
 mod rust_ide;
 mod s3;
 mod s3_vault;
+mod shutdown;
 mod status;
 mod template;
 mod todo;
@@ -253,7 +256,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .item(&item("home", "브라우저 시작 페이지…")?)
         .item(&item("claude-command", "Claude 실행 명령…")?)
         .item(&item("copy-select", "드래그로 선택한 텍스트 바로 복사 켜기/끄기")?)
-        .item(&item("connections", "접속 정보: S3·SSH·DB…")?)
+        .item(&item("connections", "접속 정보: S3·SSH·DB·OpenSearch…")?)
         .item(&item("settings", "Cypher 설정 파일 열기")?)
         .separator()
         .item(&item("claude-settings", "Claude 공통 설정 열기 (settings.json)")?)
@@ -390,8 +393,9 @@ fn main() {
             app.on_menu_event(|app, event| {
                 let _ = app.emit_to("main", "menu", event.id().as_ref());
             });
-            if config.window.magnet {
-                if let Some(Ok(hwnd)) = app.get_webview_window("main").map(|w| w.hwnd()) {
+            if let Some(Ok(hwnd)) = app.get_webview_window("main").map(|w| w.hwnd()) {
+                shutdown::watch(app.handle(), hwnd.0 as isize);
+                if config.window.magnet {
                     magnet::attach(hwnd.0 as isize, config.window.magnet_distance);
                 }
             }
@@ -432,6 +436,7 @@ fn main() {
             commands::session_ack,
             commands::session_scope,
             commands::session_close,
+            commands::session_reset,
             commands::session_log_pick,
             commands::session_log_start,
             commands::session_log_stop,
@@ -493,9 +498,19 @@ fn main() {
             db::db_format,
             db::db_keywords,
             db::db_quote,
+            opensearch_vault::os_conns,
+            opensearch_vault::os_conn_save,
+            opensearch_vault::os_conn_remove,
+            opensearch::os_conn_test,
+            opensearch::os_connect,
+            opensearch::os_disconnect,
+            opensearch::os_request,
+            opensearch::os_cancel,
+            opensearch::os_url,
             db_vault::db_conns,
             db_vault::db_conn_save,
             db_vault::db_conn_remove,
+            db_vault::db_file_pick,
             commands::ssh_hosts,
             ssh_vault::ssh_saved,
             ssh_vault::ssh_saved_save,
