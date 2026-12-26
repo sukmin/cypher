@@ -1639,6 +1639,33 @@ pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); whit
   .db-server { display: none; }
 }
 
+/* ───────────────────────── 난수·토큰 ───────────────────────── */
+.doc.random .doc-bar { flex-wrap: wrap; gap: 5px 10px; overflow: visible; }
+.doc.random .rnd-modes { gap: 4px; }
+.rnd-field, .rnd-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); }
+.rnd-check { cursor: pointer; }
+.rnd-check input { width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); }
+.rnd-check:has(input:disabled) { opacity: 0.5; cursor: default; }
+.rnd-field input { height: 24px; padding: 0 6px; font: 12px var(--mono-font); }
+.rnd-field input:disabled { opacity: 0.5; }
+.rnd-number { width: 56px; }
+/* 브라우저의 위아래 화살표는 테마 색을 따르지 않아 감춘다(↑/↓ 키로는 바뀐다). */
+.rnd-number::-webkit-inner-spin-button { display: none; }
+.rnd-symbols { width: 190px; }
+.rnd-bound { width: 130px; }
+.rnd-picks { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.doc.random .rnd-run { padding: 2px 16px; font-weight: bold; }
+.doc.random .doc-bar button:disabled { opacity: 0.4; cursor: default; }
+.rnd-note { min-width: 0; white-space: normal; font-size: 12px; color: var(--dim); }
+.rnd-note.fail { color: var(--dead); }
+.rnd-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 12px; outline: none; }
+.rnd-row { display: flex; align-items: baseline; gap: 10px; padding: 4px 10px; }
+.rnd-row:hover { background: var(--hover); }
+.rnd-index { flex: none; min-width: 28px; text-align: right; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; user-select: none; }
+.rnd-value { flex: 0 1 auto; min-width: 0; font: 13px/1.5 var(--mono-font); color: var(--text); overflow-wrap: anywhere; user-select: text; }
+.rnd-row > button { flex: none; padding: 1px 8px; font-size: 11px; }
+.rnd-empty { padding: 14px 12px; font-size: 12px; color: var(--dim); }
+
 /* ───────────────────────── OpenSearch ───────────────────────── */
 /* 왼쪽은 버튼 목록(Dev Tools, 현황), 오른쪽은 고른 화면. 상태 색(ok·warn·bad)은 늘 기호·낱말과 함께 쓴다. */
 .doc.os { --os-warn: var(--busy); }
