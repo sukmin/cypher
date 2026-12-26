@@ -493,9 +493,15 @@ const MAX_RUN_COMMAND: usize = 8000;
 
 /// 명령 항목의 명령 한 줄을 PowerShell에 넘길 글로 만든다. 명령이 실패했으면 그 종료 코드로 끝나게 한다
 /// (그냥 두면 PowerShell은 실패를 모두 1로 뭉갠다). 명령 끝의 주석이 뒷부분을 삼키지 않게 줄을 바꿔 붙인다.
-fn run_script(command: &str, utf8: bool) -> String {
+pub(crate) fn run_script(command: &str, utf8: bool) -> String {
     let utf8 = if utf8 { POWERSHELL_UTF8 } else { "" };
     format!("{utf8}{command}\n; if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}")
+}
+
+/// 로컬 LLM의 명령을 돌릴 PowerShell: Windows에 든 것을 전체 경로로 부른다(작업 폴더에 놓인 같은 이름의 프로그램이 끼어들지 못하게).
+pub(crate) fn plain_shell() -> PathBuf {
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 
 /// 명령 항목을 돌릴 PowerShell: 설정의 `powershell` 프로필이 PowerShell(powershell·pwsh)이면 그 프로그램, 아니면 Windows PowerShell.

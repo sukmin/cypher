@@ -37,6 +37,8 @@ const MAIN: &[&str] = &[
     "rust_tools", "rust_tools_install", "rust_new_project", "rust_project_info",
     "rust_lsp_start", "rust_lsp_send", "rust_lsp_stop", "rust_lsp_reset",
     "rust_file_read", "rust_file_write", "rust_file_create", "rust_dir_create", "rust_rename", "rust_remove", "rust_stamps",
+    "llm_state", "llm_folder", "llm_choose", "llm_fetch", "llm_fetch_stop", "llm_model_remove", "llm_unload", "llm_keep",
+    "llm_open", "llm_send", "llm_shell", "llm_stop", "llm_answer", "llm_set", "llm_compact", "llm_close", "llm_reset", "llm_chats", "llm_chat_remove",
     "rust_run_start", "rust_run_stop", "rust_run_reset",
     "java_tools", "java_install", "java_jdk_check", "java_jdk_cancel", "java_jdk_remove", "java_lombok_pick", "java_project_info", "java_lsp_start",
     "java_run_start", "java_direct_start", "java_tomcats", "java_tomcat_check", "java_tomcat_remove", "java_tomcat_port", "java_tomcat_start", "java_new_project", "java_new_plain", "java_initializr_meta", "java_initializr_create",

@@ -395,7 +395,7 @@ pub async fn rust_project_info(root: String) -> Result<ProjectInfo, String> {
 
 /// Windows의 작업 개체: 서버와 서버가 띄우는 모든 프로세스(cargo check, 매크로 서버)를 한 묶음으로 다룬다.
 /// "닫히면 모두 끝냄"(KILL_ON_JOB_CLOSE)을 걸어 두므로, 앱이 어떻게 끝나든(충돌·강제 종료 포함) 손잡이가 닫히면서 묶음이 모두 끝난다.
-mod job {
+pub(crate) mod job {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
 
@@ -538,7 +538,7 @@ mod job {
 }
 
 /// 작업 개체에 넣지 못했을 때: 프로세스 나무를 따라 끝낸다(Windows 폴더의 taskkill을 직접 부른다).
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     let taskkill = std::env::var_os("SystemRoot").map(|root| PathBuf::from(root).join("System32").join("taskkill.exe"));
     if let Some(taskkill) = taskkill.filter(|path| path.is_file()) {
         let _ = Command::new(taskkill)

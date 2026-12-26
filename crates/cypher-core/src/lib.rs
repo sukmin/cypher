@@ -9,6 +9,7 @@ pub mod java_ide;
 pub mod java_layout;
 pub mod java_tomcat;
 pub mod links;
+pub mod llm;
 pub mod magnet;
 pub mod opensearch;
 pub mod profile;

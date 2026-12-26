@@ -649,7 +649,7 @@ pub async fn save_text(name: String, text: String) -> Result<Option<String>, Str
 // ───────────────────────── Claude 설정 폴더 ─────────────────────────
 
 pub(crate) fn claude_home() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir));
     }
     Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".claude"))

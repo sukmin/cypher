@@ -269,7 +269,7 @@ fn find_package(unpacked: &Path, names: &[&str]) -> Result<PathBuf, String> {
 /// `from` 폴더의 파일들을 `to` 폴더에 놓는다. 이미 있는 파일은 이름을 바꿔 두고(실행 중이어도 된다) 새 파일을 놓는다.
 /// 도중에 실패하면 놓은 것을 치우고 옛 파일의 이름을 되돌린다. `stamp`는 옛 파일 이름에 붙일 글.
 ///
-/// 묶음에 함께 든 폴더는 `FOLDERS`에 적힌 것(DB 실행 환경)만 통째로 바꾼다. 그 밖의 폴더는 건드리지 않는다.
+/// 묶음에 함께 든 폴더는 `FOLDERS`에 적힌 것만 통째로 바꾼다. 그 밖의 폴더는 건드리지 않는다.
 fn replace_files(from: &Path, to: &Path, stamp: &str) -> Result<Vec<String>, String> {
     let names: Vec<std::ffi::OsString> = std::fs::read_dir(from)
         .map_err(|e| e.to_string())?
@@ -287,8 +287,8 @@ fn replace_files(from: &Path, to: &Path, stamp: &str) -> Result<Vec<String>, Str
     Ok(names.iter().map(|name| name.to_string_lossy().into_owned()).collect())
 }
 
-/// 묶음에 든 폴더 가운데 통째로 바꾸는 것: DB 실행 환경(JDK와 JDBC 드라이버).
-const FOLDERS: [&str; 1] = [crate::db::FOLDER];
+/// 묶음에 든 폴더 가운데 통째로 바꾸는 것: DB 실행 환경(JDK와 JDBC 드라이버)과 로컬 LLM의 엔진.
+const FOLDERS: [&str; 2] = [crate::db::FOLDER, crate::llm::FOLDER];
 /// 새 폴더를 다 복사할 때까지 쓰는 이름의 꼬리(다 복사한 뒤에 제 이름으로 바꾼다).
 const NEW_MARK: &str = ".new-";
 
@@ -306,7 +306,7 @@ fn put(source: &Path, target: &Path, stamp: &str, done: &mut Vec<(PathBuf, Optio
         let mut kept = None;
         if target.exists() {
             std::fs::rename(target, &old).map_err(|e| {
-                let hint = if target.is_dir() { " 다른 Cypher 창에서 DB에 접속해 있으면 접속을 끊은 뒤 다시 해 주세요." } else { "" };
+                let hint = if target.is_dir() { " 다른 Cypher 창에서 DB에 접속해 있거나 로컬 LLM이 답하는 중이면 끝낸 뒤 다시 해 주세요." } else { "" };
                 format!("{}의 이름을 바꾸지 못했습니다: {e}.{hint}", target.display())
             })?;
             kept = Some(old.clone());
@@ -416,7 +416,7 @@ fn clean_old_files() {
                 let _ = std::fs::remove_file(path); // 아직 쓰이고 있으면 지워지지 않는다. 다음에 다시 시도한다.
             } else if is_leftover_folder(&name) && path.is_dir() {
                 // 바꿔 둔 옛 폴더인데 제자리에 온전한 것이 없으면(새것을 놓지 못했고 되돌리지도 못한 채 끝났다) 지우지 않고 되돌린다.
-                let home = name.rsplit_once(OLD_MARK).map(|(base, _)| path.with_file_name(base)).filter(|home| !crate::db::is_runtime(home));
+                let home = name.rsplit_once(OLD_MARK).map(|(base, _)| path.with_file_name(base)).filter(|home| !crate::db::is_runtime(home) && !crate::llm::is_engine(home));
                 let _ = match home {
                     Some(home) => std::fs::remove_dir_all(&home).or_else(|e| if home.exists() { Err(e) } else { Ok(()) }).and_then(|()| std::fs::rename(&path, home)),
                     None => std::fs::remove_dir_all(path),
@@ -440,6 +440,7 @@ fn install(asset: &Asset, dir: &Path, work: &Path, report: Report) -> Result<Vec
     // DB 실행 환경 폴더를 바꾸려면 그 안의 프로그램이 떠 있지 않아야 한다(열린 접속이 있으면 여기서 그만둔다).
     if FOLDERS.iter().any(|folder| package.join(folder).is_dir()) {
         crate::db::stop_host()?;
+        crate::llm::unload()?;
     }
     let placed = replace_files(&package, dir, &stamp())?;
     let _ = std::fs::remove_dir_all(work);

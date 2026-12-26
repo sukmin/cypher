@@ -216,6 +216,40 @@ fn project_files(root: &Path) -> Vec<String> {
     files
 }
 
+/// 로컬 LLM의 도구가 보는 파일 목록(코드 보기와 같은 규칙: git이 무시하는 파일과 빌드 폴더는 뺀다).
+/// 링크(심볼릭 링크, 정션)이거나 링크 안에 있는 파일은 뺀다: 폴더 밖을 가리킬 수 있고, 공유 폴더를 가리키면 읽기만 해도 그 서버에 접속한다.
+pub(crate) fn tool_files(root: &Path, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    let is_link = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    let mut linked: HashMap<PathBuf, bool> = HashMap::new();
+    let mut files = project_files(root);
+    files.retain(|file| {
+        if !wanted(file) {
+            return false;
+        }
+        let path = root.join(file);
+        // 바깥 폴더부터 본다: 링크 안의 것을 먼저 물으면 그 링크를 따라가게 된다.
+        let dirs: Vec<&Path> = path.ancestors().skip(1).take_while(|dir| *dir != root && dir.starts_with(root)).collect();
+        for dir in dirs.into_iter().rev() {
+            if *linked.entry(dir.to_path_buf()).or_insert_with(|| is_link(dir)) {
+                return false;
+            }
+        }
+        !is_link(&path)
+    });
+    files
+}
+
+/// 로컬 LLM의 도구가 글을 찾는다: (파일, 줄 번호, 그 줄의 글)들과, 더 있는지. `root`는 정규화한 폴더. 보는 파일은 `tool_files`와 같다.
+pub(crate) fn tool_search(root: &Path, pattern: &cypher_core::llm::Regex, glob: Option<&cypher_core::llm::Regex>, limit: usize) -> (Vec<(String, u32, String)>, bool) {
+    let files = tool_files(root, |path| code::lang_of(path).is_some() && glob.is_none_or(|glob| glob.is_match(path)));
+    let mut hits = scan_files(root, &files, limit, |file, _, text| code::search(text, pattern, 50).into_iter().map(|hit| (file.to_string(), hit.line, hit.text)).collect());
+    // 한 줄에 여러 번 나와도 한 번만 보인다.
+    hits.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    let more = hits.len() > limit;
+    hits.truncate(limit);
+    (hits, more)
+}
+
 /// 프로젝트의 파일 목록(파일 찾기에 쓴다).
 #[tauri::command]
 pub async fn code_files(root: String) -> Result<Vec<String>, String> {

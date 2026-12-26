@@ -33,6 +33,7 @@ import { initS3, createS3 } from './s3.js';
 import { initDb, createDb } from './db.js';
 import { initOpensearch, createOpensearch } from './opensearch.js';
 import { initRandom, createRandom } from './random.js';
+import { initLlm, createLlm } from './llm.js';
 import { cleanOptions as randomOptions } from './random-gen.js';
 import { initRust, createRust, createJava } from './rust.js';
 import { createLed } from './led.js';
@@ -100,6 +101,8 @@ const KINDS = {
   hex: { label: '헥사', icon: '⬡', hint: '바이트 보기·편집', create: createHex },
   // 난수·토큰: 비밀번호, 토큰, UUID·ULID, 숫자를 만들어 복사한다. 만든 값은 저장하지 않는다(설정만 기억한다).
   random: { label: '난수·토큰', icon: '⚄', hint: '비밀번호·토큰·UUID·난수 생성', create: createRandom },
+  // 로컬 LLM: 이 PC에서 도는 모델과 대화하며 폴더의 파일을 고치고 명령을 실행한다. Claude Code와는 아무것도 함께 쓰지 않는다.
+  llm: { label: '로컬 LLM', icon: '✻', hint: '이 PC에서 도는 모델과 코딩', create: createLlm },
   // S3 호환 저장소 탐색기: 워크스페이스에 몇 개든 둘 수 있다. 접속 정보(주소·키)는 앱이 암호화해 저장하고,
   // 접속은 사용자가 [접속]을 눌렀을 때만 한다(다시 켠 뒤에는 접속하지 않은 채로 되살아난다).
   s3: { label: 'S3 저장소', icon: '⛁', hint: 'S3 호환 저장소 탐색기', create: createS3 },
@@ -355,6 +358,7 @@ async function init() {
   initDb({ invoke, listen, make, openPopup, ask, setStatus, showMenu });
   initOpensearch({ invoke, make, openPopup, setStatus, showMenu });
   initRandom({ invoke, make, setStatus });
+  initLlm({ invoke, listen, make, setStatus, showMenu, Channel, finished: llmNotice });
   initRust({
     invoke, listen, make, ask, setStatus, showMenu, Channel, openElsewhere: openRustElsewhere,
     toClaude: textToClaude, look: currentLook, scrollback: config.session.scrollback, finished: runFinished,
@@ -2851,7 +2855,8 @@ function refreshActivity() {
     }
     // 완료 신호 없이 멈춘 요청: Esc·Ctrl+C를 누른 뒤 조용해졌거나, 한참 아무 출력이 없으면 끝난 것으로 본다
     // (일하는 동안에는 Claude Code가 경과 시간을 계속 그리므로 조용할 수 없다). 승인 대기 중에는 건드리지 않는다.
-    if (s.workStart && !s.waiting && !s.heldStop) {
+    // (터미널이 아닌 항목은 출력이 없다. 로컬 LLM은 끝난 것을 스스로 알린다.)
+    if (isTerm(s) && s.workStart && !s.waiting && !s.heldStop) {
       const quiet = now - s.lastOutput;
       const sinceKey = s.interruptAt ? now - s.interruptAt : 0;
       // 승인·질문 창이 떠 있던 요청은 오래 조용해도 끝난 것으로 보지 않는다(Esc로 그만둔 경우만 본다).
@@ -3538,6 +3543,8 @@ function templateItem(s) {
     case 'hex': return state.path ? { ...base, saved: { path: state.path } } : null;
     // 난수·토큰은 설정만 담는다(만든 값은 상태에도 없다).
     case 'random': return { ...base, saved: state };
+    // 로컬 LLM은 폴더만 담는다(대화는 담지 않고, 펼친 곳에서 새로 시작한다).
+    case 'llm': return { ...base, saved: {} };
     // S3 저장소는 접속 정보의 번호와 이름, 보던 곳만 담는다(키는 화면에 없고, 주소도 담지 않는다).
     // 버킷도 담는다: 없으면 버킷 칸을 채워 둔 접속에서 보던 곳(path)을 버리고 버킷 첫 화면을 연다.
     case 's3': return state.conn ? { ...base, saved: { conn: state.conn, name: state.name, path: state.path, bucket: state.bucket } } : null;
@@ -3593,6 +3600,7 @@ function templateSaved(kind, saved) {
     case 'table': return { ...text('path') };
     case 'hex': return { ...text('path') };
     case 'random': return randomOptions(from);
+    case 'llm': return {};
     // 접속 정보의 번호는 이 PC의 금고에 있는 것만 통한다(없는 번호면 그 항목이 접속 정보를 고르라고 한다).
     // 어느 쪽이든 펼치기만 해서는 접속하지 않는다.
     case 's3': return typeof from.conn === 'string' && /^c[0-9a-f]{1,32}$/.test(from.conn) ? { ...text('conn'), ...text('name'), ...text('bucket'), ...(typeof from.path === 'string' && from.path.startsWith('s3://') ? text('path') : {}) } : null;
@@ -4750,6 +4758,7 @@ function groupItemsText(s) {
     if (other.kind === 'db') return `- ${head} DB 클라이언트 ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 SQL을 실행하는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 조회 결과도 볼 수 없다)`;
     if (other.kind === 'opensearch') return `- ${head} OpenSearch ${name} — ${other.view.connected() ? `접속 중: ${other.view.product()}` : '접속하지 않음'} (사용자가 직접 클러스터 현황을 보고 요청을 보내는 화면. Cypher 도구로는 다룰 수 없고, 접속 정보와 답도 볼 수 없다)`;
     if (other.kind === 'hex') return `- ${head} 헥사 에디터 ${name} — 파일: ${other.view.path() || '(아직 파일 없음)'} (바이트를 보고 고치는 화면. 사용자가 저장하기 전에는 파일이 바뀌지 않는다)`;
+    if (other.kind === 'llm') return `- ${head} 로컬 LLM ${name} — 폴더: ${other.cwd}${other.view.model() ? ` · 모델: ${other.view.model()}` : ''} (이 PC에서 도는 모델과 사용자가 대화하는 화면. 그 폴더의 파일을 고칠 수 있다. Cypher 도구로는 다룰 수 없고, 대화도 볼 수 없다)`;
     if (other.kind === 'random') return `- ${head} 난수·토큰 ${name} — (사용자가 직접 비밀번호·토큰·UUID·난수를 만드는 화면. Cypher 도구로는 다룰 수 없고, 만든 값도 볼 수 없다)`;
     if (other.kind === 'memory') return `- ${head} 메모리 관리 ${name} — 폴더: ${other.view.root()} (그 폴더에서 Claude Code가 읽는 CLAUDE.md·규칙·자동 메모리를 보여 주고 점검하는 화면. 사용자가 직접 보는 화면이라 Cypher 도구로는 다룰 수 없다)`;
     if (isProject(other)) {
@@ -4976,6 +4985,20 @@ function runFinished(item, { ok, took, text }) {
   if (seen) return;
   if (!document.hasFocus() && config.notify.system) invoke('notify', { title, body });
   if (config.notify.in_app) toast(item, title, body);
+}
+
+/** 로컬 LLM이 답을 마쳤거나 허용을 기다린다. 보고 있지 않으면 사이드바에 표시하고 알린다(허용은 늘, 답은 오래 걸렸을 때). */
+function llmNotice(item, { title, text, asking, took = 0 }) {
+  if (!sessions.has(item.key)) return;
+  const seen = visible.includes(item) && document.hasFocus();
+  if (!asking && !seen) item.waiting = 'done';
+  render();
+  if (seen || (!asking && took < RUN_NOTICE_MS)) return;
+  const head = `${label(item)}: ${title}`;
+  const body = `${text} — ${whereOf(item)} (누르면 엽니다)`;
+  logNotice(item, 'item', head, body, true);
+  if (!document.hasFocus() && config.notify.system) invoke('notify', { title: head, body });
+  if (config.notify.in_app) toast(item, head, body);
 }
 
 /** Claude 세션이 보낸 알림: 앱 안 알림과(창이 뒤에 있으면) Windows 알림으로 보이고 알림 기록에 남긴다. */

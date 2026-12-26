@@ -97,7 +97,9 @@ pub(crate) fn write_safely(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(".cypher-tmp");
     let temp = PathBuf::from(temp);
-    let mut file = match fs::File::create(&temp) {
+    // 그 이름이 이미 있으면(지난번에 쓰다 만 것이거나, 다른 곳을 가리키는 링크) 치우고 새로 만든다. 링크를 따라가 엉뚱한 파일을 덮지 않는다.
+    let _ = fs::remove_file(&temp);
+    let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
         Ok(file) => file,
         // 임시 파일을 만들 수 없는 곳(쓰기 금지 폴더 안의 쓸 수 있는 파일 등)이면 직접 쓴다.
         Err(e) => return if path.exists() { fs::write(path, bytes).map_err(err) } else { Err(err(e)) },

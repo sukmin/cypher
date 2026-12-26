@@ -116,6 +116,7 @@
     <li class="sub"><a href="#java">Java 프로젝트</a></li>
     <li class="sub"><a href="#hex">헥사 에디터</a></li>
     <li class="sub"><a href="#random">난수·토큰</a></li>
+    <li class="sub"><a href="#llm">로컬 LLM</a></li>
     <li class="sub"><a href="#s3">S3 저장소</a></li>
     <li class="sub"><a href="#db">DB 클라이언트</a></li>
     <li class="sub"><a href="#opensearch">OpenSearch</a></li>
@@ -204,7 +205,7 @@
   <li><b>[+ 워크스페이스]</b> — 새 워크스페이스 만들기. 그 옆의 <b>숫자판</b>은 지금 작업 중인 Claude 세션의 수</li>
   <li><b>워크스페이스 이름 줄</b> — 이름, 할 일 진행(3/8), 서브에이전트 수, <b>+</b>(세션·항목 추가), 항목 수(14), 그 아래 폴더 줄</li>
   <li><b>세션</b> — Claude·PowerShell 세션(SSH는 워크스페이스마다 SSH 줄 하나). 모델, 컨텍스트, 지금 하는 일이 줄마다 보임</li>
-  <li><b>항목</b> — TODO, 메모, 문서, 사이트, HTTP, 명령, 표, 마인드맵, ERD, 이미지, 코드, 헥사, 난수·토큰, S3 저장소, DB 클라이언트, OpenSearch</li>
+  <li><b>항목</b> — TODO, 메모, 문서, 사이트, HTTP, 명령, 표, 마인드맵, ERD, 이미지, 코드, 헥사, 난수·토큰, 로컬 LLM, S3 저장소, DB 클라이언트, OpenSearch</li>
   <li><b>스테이지 표시줄</b> — 지금 보는 항목: 워크스페이스 › 북마크 · 이름 · 폴더</li>
   <li><b>스테이지</b> — 선택한 세션이나 항목이 크게 보이는 곳</li>
   <li><b>프롬프트 편집기</b> — 긴 프롬프트를 써서 세션에 보냄</li>
@@ -507,6 +508,21 @@
   <li><b>강도</b>: 비밀번호와 토큰 옆의 비트 수는 추측하기 어려운 정도입니다. 80비트 이상을 권합니다.</li>
 </ul>
 <p class="tip"><b>만든 값은 저장하지 않습니다.</b> 항목을 닫거나 Cypher를 다시 켜면 사라지고 설정만 남으니, 필요한 값은 복사해 두세요. 비밀번호와 토큰을 [복사] 버튼으로 복사하면 Windows의 클립보드 기록(<kbd>Win+V</kbd>)에도 남지 않습니다.</p>
+
+<h3 id="llm"><span class="ico">✻</span>로컬 LLM</h3>
+<p>이 PC에서 도는 모델과 대화하며 코딩하는 항목입니다. 워크스페이스 이름 줄의 <b>+</b> → <b>"+ 로컬 LLM"</b>으로 만듭니다. 쓰는 방식은 Claude Code와 비슷하지만 따로 만든 기능이라, Claude Code의 설정·로그인·사용량에는 영향을 주지 않습니다.</p>
+<table>
+  <tr><th>하려는 일</th><th>방법</th></tr>
+  <tr><td>모델 고르기</td><td>모델은 들어 있지 않아 처음에 하나 받아야 합니다. 처음이면 <b>기본</b> 모델(Qwen3.5 4B, 1.9GB)을 권합니다. 오른쪽 아래의 모델 이름이나 <code>/model</code>을 누릅니다. 목록에서 <b>[받기]</b>를 누르면 내려받고 <b>[사용]</b>을 누르면 그 모델로 대화합니다. 이름 옆의 <b>빠름·보통·느림</b>은 이 PC에서의 어림입니다. 받아 둔 GGUF 파일이 있으면 아래의 <b>모델 폴더</b>를 바꿉니다.</td></tr>
+  <tr><td>요청하기</td><td>아래 칸에 적고 <kbd>Enter</kbd>(줄 바꿈은 <kbd>Shift+Enter</kbd>). <kbd>Esc</kbd>로 멈춥니다. 답하는 동안 적은 글은 기다렸다가 이어서 보냅니다. <kbd>↑</kbd><kbd>↓</kbd>로 이전 입력을 꺼냅니다.</td></tr>
+  <tr><td>파일 함께 보내기</td><td><code>@</code>를 치고 파일 이름을 적습니다.</td></tr>
+  <tr><td>허용하기</td><td>모델이 파일을 고치거나 명령을 실행하려 하면 바뀔 내용이나 명령을 보여 주고 묻습니다. <kbd>1</kbd> 예, <kbd>2</kbd> 이 대화에서는 묻지 않음, <kbd>3</kbd>이나 <kbd>Esc</kbd> 아니요.</td></tr>
+  <tr><td>모드 바꾸기</td><td><kbd>Shift+Tab</kbd>: 편집·실행 전에 묻기 → 편집 자동 허용(명령은 계속 묻습니다) → 읽기만.</td></tr>
+  <tr><td>명령 직접 실행</td><td><code>!</code>로 시작하면 PowerShell에서 바로 실행하고, 결과를 모델도 봅니다.</td></tr>
+  <tr><td>대화 다루기</td><td><code>/clear</code> 새 대화, <code>/resume</code> 이전 대화, <code>/compact</code> 요약해 줄이기, <code>/context</code> 사용량, <code>/init</code> AGENTS.md 만들기. <kbd>Ctrl+O</kbd>는 생각과 결과를 펼칩니다.</td></tr>
+  <tr><td>모델 유지</td><td>모델은 답할 때만 메모리에 올리고 끝나면 바로 내립니다. 이어서 여러 번 물을 때는 아래의 <b>[모델 유지]</b>를 켜면 다음 답이 빨라집니다. 10분 동안 쓰지 않거나 메모리가 모자라면 켜 두어도 내립니다.</td></tr>
+</table>
+<p class="tip">프로젝트 폴더에 <code>CLAUDE.md</code>나 <code>AGENTS.md</code>가 있으면 지침으로 읽습니다. 기본 모델은 작은 모델이라 복잡한 일은 자주 틀립니다. 고친 내용을 꼭 확인하세요. 그래픽 카드가 없으면 매우 느리고, 처음 한 번은 준비하느라 첫 답이 1분쯤 걸립니다.</p>
 
 <h3 id="s3"><span class="ico">⛁</span>S3 저장소</h3>
 <p>S3 호환 API를 가진 저장소(Ncloud Storage 등)를 Windows 탐색기처럼 보는 항목입니다. 워크스페이스 이름 줄의 <b>+</b> → <b>"+ S3 저장소"</b>로 만들고, 한 워크스페이스에 몇 개든 둘 수 있습니다.</p>

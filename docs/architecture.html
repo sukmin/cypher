@@ -151,7 +151,7 @@
 </ul>
 
 <h2 id="items">2. 사이드바: 워크스페이스와 항목</h2>
-<p>사이드바에 놓이는 것을 <b>항목</b>이라 부릅니다. 터미널 세션(Claude, PowerShell 등 프로필)과 그 밖의 종류(메모, HTTP, 사이트, 이미지, 마인드맵, ERD, 문서, TODO, 명령, 표, 코드, 헥사 에디터, 난수·토큰, S3 저장소, 메모리 관리)가 있습니다. 0.13부터 <b>모든 세션과 항목은 이름 붙인 워크스페이스 안에만</b> 놓입니다(업무 하나가 워크스페이스 하나).</p>
+<p>사이드바에 놓이는 것을 <b>항목</b>이라 부릅니다. 터미널 세션(Claude, PowerShell 등 프로필)과 그 밖의 종류(메모, HTTP, 사이트, 이미지, 마인드맵, ERD, 문서, TODO, 명령, 표, 코드, 헥사 에디터, 난수·토큰, 로컬 LLM, S3 저장소, 메모리 관리)가 있습니다. 0.13부터 <b>모든 세션과 항목은 이름 붙인 워크스페이스 안에만</b> 놓입니다(업무 하나가 워크스페이스 하나).</p>
 <figure>
 <svg viewBox="0 0 800 230" role="img" aria-label="워크스페이스와 항목">
   <rect class="hi" x="20" y="20" width="470" height="190" rx="10"/>
@@ -751,6 +751,7 @@
   <tr><td>내장 SSH(접속·서버 키·인증·채널·연결 나눠 쓰기), 세션(가상 터미널·SSH 채널)과 출력 기록</td><td><code>crates/cypher-app/src/sshc.rs</code>, <code>terms.rs</code>, <code>crates/cypher-core/src/termlog.rs</code></td></tr>
   <tr><td>헥사 에디터: 화면, 조각 읽기·찾기·저장, 형식 알아보기·구조 읽기</td><td><code>ui/hex.js</code>, <code>crates/cypher-app/src/hex.rs</code>, <code>crates/cypher-core/src/binfmt.rs</code></td></tr>
   <tr><td>난수·토큰: 화면(만든 값은 상태에 담지 않고, 비밀번호·토큰은 <code>clipboard_write_secret</code>으로 복사), 만드는 계산(나머지로 줄이지 않고 버리고 다시 뽑기)</td><td><code>ui/random.js</code>, <code>random-gen.js</code></td></tr>
+  <tr><td>로컬 LLM: 화면(대화, 모델 고르기), 모델 받기와 서버(답할 때만 올리고, 커밋 여유가 2GB 아래로 내려갈 것 같으면 올리지 않음), 대화·도구 실행·허용 규칙, 답 읽기와 편집 적용</td><td><code>ui/llm.js</code>, <code>llm-models.js</code>, <code>crates/cypher-app/src/llm.rs</code>, <code>llm_agent.rs</code>, <code>crates/cypher-core/src/llm.rs</code>, <code>llmhost/build.ps1</code>(엔진 폴더)</td></tr>
   <tr><td>S3 저장소 탐색기: 화면, 요청·작업, 접속 정보 금고, 주소·서명·응답 읽기, 테스트용 가짜 저장소</td><td><code>ui/s3.js</code>, <code>crates/cypher-app/src/s3.rs</code>, <code>s3_vault.rs</code>, <code>crates/cypher-core/src/s3.rs</code>, <code>crates/cypher-app/src/s3_fake.rs</code></td></tr>
   <tr><td>떠 있는 창·메뉴·변경 내용·업데이트 창, 빠른 이동, 닫은 항목, 알림 기록, 워크스페이스 템플릿, 끌어다 놓기, 모양</td><td><code>ui/extras.js</code>, <code>palette.js</code>, <code>closed.js</code>, <code>history.js</code>(삭제한 워크스페이스 기록 · 앱 쪽은 <code>crates/cypher-app/src/history.rs</code>), <code>notices.js</code>, <code>template.js</code>, <code>drop.js</code>, <code>look.js</code>, <code>matrix.js</code></td></tr>
   <tr><td>글자 칸 수 표</td><td><code>ui/widths.js</code></td></tr>

@@ -17,6 +17,8 @@ mod update;
 mod extras;
 mod health;
 mod java_ide;
+mod llm;
+mod llm_agent;
 mod java_plain;
 mod java_tomcat;
 mod hex;
@@ -501,6 +503,25 @@ fn main() {
             opensearch_vault::os_conns,
             opensearch_vault::os_conn_save,
             opensearch_vault::os_conn_remove,
+            llm::llm_state,
+            llm::llm_folder,
+            llm::llm_choose,
+            llm::llm_fetch,
+            llm::llm_fetch_stop,
+            llm::llm_model_remove,
+            llm::llm_unload,
+            llm::llm_keep,
+            llm_agent::llm_open,
+            llm_agent::llm_send,
+            llm_agent::llm_shell,
+            llm_agent::llm_stop,
+            llm_agent::llm_answer,
+            llm_agent::llm_set,
+            llm_agent::llm_compact,
+            llm_agent::llm_close,
+            llm_agent::llm_reset,
+            llm_agent::llm_chats,
+            llm_agent::llm_chat_remove,
             opensearch::os_conn_test,
             opensearch::os_connect,
             opensearch::os_disconnect,
