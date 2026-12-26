@@ -92,6 +92,7 @@ export function setRain(on) {
   canvas.setAttribute('aria-hidden', 'true');
   ctx = canvas.getContext('2d', { alpha: false });
   document.body.prepend(canvas);
+  canvas.addEventListener('contextrestored', resize); // 그래픽이 끊겼다 돌아오면 글꼴 설정까지 지워진다.
   window.addEventListener('resize', resize);
   resize();
   lastStep = 0;

@@ -921,9 +921,31 @@ function takeOncePassword(s) {
 // 웹뷰가 한 번에 살려 두는 WebGL은 16개까지다. 넘으면 가장 오래된 것부터 끊겨, 그 세션의 출력이 열 배 넘게 느려진다.
 // 그래서 보이는 세션에만 붙이고, 자리가 모자라면 가려진 세션 가운데 가장 오래 보지 않은 것에서 뗀다.
 const WEBGL_MAX = 12;
-const WEBGL_REST = 10000;    // 붙이지 못했거나 끊긴 뒤 다시 해 보기까지의 시간(ms)
+const WEBGL_REST = 10000;    // 끊긴 뒤 다시 붙여 보기까지의 시간(ms). 10분 안에 또 끊기면 길어진다(webglLost).
 const webgls = new Map();    // 붙여 둔 세션 → 그리기 모듈. 오래전에 본 것이 앞에 온다.
 let webglAfter = 0;
+let webglTimer = 0;
+let webglLosses = [];        // 최근에 끊긴 시각들
+
+/**
+ * 모든 터미널에서 그리기 모듈을 떼었다가 rest(ms) 뒤에 보이는 것부터 다시 붙인다. 그동안에는 기본 그리기로 보인다.
+ * 하나씩 다시 붙이면 안 된다: 글꼴·색이 같은 터미널들은 글자를 그려 둔 그림판 하나를 함께 쓰는데, xterm.js는 쓰는 터미널이 하나도
+ * 남지 않아야 그것을 버린다. 그래픽이 끊기면 그림판의 내용이 지워지므로, 그대로 다시 쓰면 모든 터미널의 글자가 사라지거나 깨진다.
+ */
+function renewWebgl(rest = 0) {
+  for (const s of [...webgls.keys()]) dropWebgl(s);
+  webglAfter = performance.now() + rest;
+  clearTimeout(webglTimer);
+  webglTimer = setTimeout(() => { visible.filter(isTerm).forEach(useWebgl); fitVisible(); }, rest + 100);
+}
+
+/** 그래픽이 끊겼다(드라이버가 다시 시작했거나 그래픽 메모리가 모자람). 잇달아 끊기면 오래 쉰다: 그동안은 느리지만 끊길 것이 없다. */
+function webglLost() {
+  const now = Date.now();
+  webglLosses = [...webglLosses.filter((at) => now - at < 600000), now];
+  renewWebgl([WEBGL_REST, 60000][webglLosses.length - 1] ?? 600000);
+  console.info(`그래픽이 끊겨 터미널을 다시 그립니다(10분 안에 ${webglLosses.length}번째).`);
+}
 
 function useWebgl(s) {
   const own = webgls.get(s);
@@ -934,19 +956,23 @@ function useWebgl(s) {
     if (!visible.includes(other)) dropWebgl(other);
   }
   if (webgls.size >= WEBGL_MAX) return;
-  // 그래픽 드라이버가 다시 시작하는 등으로 끊기면 기본 그리기로 바꾸고, 조금 뒤 다시 붙여 본다.
-  const rest = () => {
-    webglAfter = performance.now() + WEBGL_REST;
-    setTimeout(() => { visible.filter(isTerm).forEach(useWebgl); fitVisible(); }, WEBGL_REST + 100);
-  };
   const gl = new WebglAddon.WebglAddon();
   try {
-    gl.onContextLoss(() => { dropWebgl(s); rest(); });
     s.term.loadAddon(gl);
     webgls.set(s, gl);
+    // 모듈이 알려 주는 것(onContextLoss)은 3초 안에 돌아오면 오지 않으므로 캔버스의 신호를 바로 듣는다. 우리가 떼며 끊은 것은 세지 않는다.
+    for (const canvas of webglCanvases(s)) canvas.addEventListener('webglcontextlost', () => { if (webgls.get(s) === gl) webglLost(); });
   } catch {
+    sweepCanvases(s);
     webglAfter = performance.now() + 60000; // WebGL을 쓸 수 없으면 기본 그리기로 동작한다(그래픽이 잠깐 멈춘 것일 수 있어 나중에 다시 해 본다).
   }
+}
+
+const webglCanvases = (s) => [...(s.term.element?.querySelectorAll('.xterm-screen canvas:not(.xterm-link-layer)') ?? [])];
+
+/** 링크 밑줄을 그리는 화면 크기의 캔버스는 모듈을 떼거나 붙이지 못했을 때 치워지지 않는다. 두면 그때마다 쌓여 그래픽 메모리를 먹는다. */
+function sweepCanvases(s) {
+  for (const canvas of s.term.element?.querySelectorAll('.xterm-screen canvas') ?? []) { canvas.width = canvas.height = 0; canvas.remove(); }
 }
 
 /** 그리기 모듈을 떼고 WebGL을 바로 놓는다(그냥 버리면 한참 뒤에야 놓여, 세션을 여닫는 사이 한도가 찬다). */
@@ -954,9 +980,10 @@ function dropWebgl(s) {
   const gl = webgls.get(s);
   if (!gl) return;
   webgls.delete(s);
-  const contexts = [...(s.term.element?.querySelectorAll('.xterm-screen canvas:not(.xterm-link-layer)') ?? [])].map((canvas) => canvas.getContext('webgl2'));
+  const contexts = webglCanvases(s).map((canvas) => canvas.getContext('webgl2'));
   gl.dispose();
   for (const context of contexts) context?.getExtension('WEBGL_lose_context')?.loseContext();
+  sweepCanvases(s);
 }
 
 /** 세션의 프로세스를 띄워 터미널에 잇는다. Claude 세션은 이어갈 대화가 있으면 그 대화를 잇는다. */
@@ -2806,9 +2833,14 @@ function toast(s, title, body) {
   setTimeout(remove, 8000);
 }
 
+let lastTick = Date.now();
+
 /** 출력 활동으로 "작업 중"을 추정하고, 뒤에 있던 세션이 멈추면 주의 표시를 한다. */
 function refreshActivity() {
   const now = performance.now();
+  // 한참 멈췄다 도는 것은 PC가 절전에서 깨어난 것이다. 그때 그래픽 드라이버가 글자 그림판을 망가뜨리는 일이 있어 새로 만든다.
+  if (Date.now() - lastTick > 90000) renewWebgl(1000);
+  lastTick = Date.now();
   let changed = false;
   for (const s of sessions.values()) {
     const busy = isTerm(s) && !s.exited && now - s.lastOutput < BUSY_MS;
@@ -4265,6 +4297,14 @@ function sidebarMenu(ev) {
   showMenu(ev, items);
 }
 
+/** 사용자가 고른 [화면 다시 그리기]: 터미널의 글자 그림판을 버리고 처음부터 그린다. 세션은 그대로 돈다. */
+function redrawAll() {
+  webglLosses = [];
+  renewWebgl(300);
+  for (const s of sessions.values()) s.term?.refresh(0, s.term.rows - 1);
+  setStatus('화면을 다시 그렸습니다.');
+}
+
 /**
  * 빠른 이동 창에 올릴 것: 사이드바의 항목(최근에 본 순서, 지금 보고 있는 것은 맨 뒤)과 앱의 명령.
  * 아무것도 치지 않고 Enter를 누르면 바로 전에 보던 항목으로 간다. 쉬는 세션은 지금 보는 항목보다 뒤에, 쉬는 SSH 세션은 명령보다도 뒤에 둔다.
@@ -4308,6 +4348,7 @@ function paletteEntries() {
     command('워크스페이스 템플릿…', showTemplates),
     ...(currentGroup() ? [command('지금 워크스페이스를 템플릿으로 저장…', () => saveTemplate(currentGroup()), `명령 · ${currentGroup().name}`)] : []),
     command('다음 대기 세션으로', nextWaiting, '명령 · Ctrl+Shift+N'),
+    command('화면 다시 그리기', redrawAll, '명령 · 터미널 글자가 깨졌을 때'),
     command(filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기', () => { filterWaiting = !filterWaiting; render(); }),
     command('변경 내용 패널 열기/닫기', () => toggleDiff(), '명령 · Ctrl+Shift+G'),
     command(sidebarMini ? '사이드바 펴기' : '사이드바 줄이기', () => setSidebarMini(!sidebarMini), '명령 · Ctrl+Shift+J'),
@@ -6813,7 +6854,7 @@ window.cypher = {
   sessions, newSession, newItem, activate, closeSession, toggleShown, send, setBroadcast, provideLinks, paste, moveToGroup, runMenu, showOnly,
   onHook, onStatus, nextWaiting, writeState, rename, sendPrompt, text: sessionText, addImages, onCaptured, captureBrowser,
   setLook, currentLook, mcpAction, handoffSite, onMcpRequest, setMark, jumpToMark, markedItem, textToClaude, runFinished,
-  showPalette, paletteEntries, showClosed, reopenLast, restartSession, placeInOrder, inSidebarOrder, cycle, find, recallPrompt, createGroup, newGroup, adoptGroup, groupFor,
+  renewWebgl, webglCount: () => webgls.size, showPalette, paletteEntries, showClosed, reopenLast, restartSession, placeInOrder, inSidebarOrder, cycle, find, recallPrompt, createGroup, newGroup, adoptGroup, groupFor,
   showTimers, addTimer, removeTimer, timers, nextTimer, showHealth, healthSummary, setHealthPaused, onCreatedFile, placeHeld, cloneSsh, showSsh, castTargets, saveHost, savedHosts, onEditedFile, onTool, realign, settleResize, settleResizeSoon, moveGroup, nudgeGroup, closeGap, gapBelow, wake, wakeGroup, restore, runsClaude, askClaudeCommand, setClaudeCommand, setGroupFolder, groupFolderOf, openGroupFolder, groupContext, canControl, profileOf, ensureProfile, renameGroup, deleteGroup, createKind, showNotices, unreadCount, logNotice, notice, showTemplates, saveTemplate, currentGroup, packGroup, openTemplate, groupsInOrder, toggleDiff,
   startLog, stopLog, showLog, setSshFont, sshFontNow, setCopyOnSelect, syncSshScopes, clearHiddenInput,
   rooms, sshOf, roomShown, roomFront, openRoom, toggleRoom, showRoomOnly, closeRoom, addSshTab, tabsOf, sidebarRows,
