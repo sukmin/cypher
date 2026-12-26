@@ -33,6 +33,7 @@ import { initS3, createS3 } from './s3.js';
 import { initDb, createDb } from './db.js';
 import { initOpensearch, createOpensearch } from './opensearch.js';
 import { initRust, createRust, createJava } from './rust.js';
+import { createLed } from './led.js';
 import { steadyComposition, settleComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -197,6 +198,7 @@ const PICK = 'pick';      // 선택 동시 입력: SSH 창의 [선택] 토글로
 let closing = false;
 let limits = null;              // 계정 사용 한도(어느 Claude 세션이든 마지막으로 알려 준 값)
 let filterWaiting = false;      // 대기 중인 세션만 목록에 보이기
+let runningLed = null;          // 사이드바 맨 위의 숫자판(작업 중인 Claude 세션 수)
 let collapsed = new Set();      // 접어 둔 묶음(워크스페이스·폴더)의 열쇠
 let drag = null;                // 목록에서 끌고 있는 세션 { s, x, y, active, ghost }
 let restoring = false;          // 지난번 항목을 되살리는 중(이 동안에는 상태를 적지 않는다)
@@ -260,7 +262,9 @@ async function init() {
   const miniButton = make('button', '', '«');
   miniButton.id = 'sidebar-mini';
   miniButton.onclick = () => setSidebarMini(!sidebarMini);
-  $('new-buttons').append(groupButton, miniButton);
+  runningLed = createLed();
+  $('new-buttons').append(groupButton, runningLed.el, miniButton);
+  renderRunning();
 
   initExtras({
     invoke, listen, make, ask, setStatus, newSession, label, runsClaude, restartApp,
@@ -3882,7 +3886,24 @@ $('sidebar').addEventListener('mousedown', () => { pressedAt = performance.now()
 // 뗀 뒤의 click이 지나가고 나서 그린다.
 document.addEventListener('mouseup', () => { if (pressedAt) setTimeout(flushHeldRender); }, true);
 
+/** 요청을 처리하는 중인 Claude 세션인지. 승인·입력을 기다리는 것은 [대기] 쪽에서 센다. */
+const isWorking = (s) => aliveClaude(s) && !s.waiting && !!(s.workStart || s.heldStop || s.agents.size);
+
+/** 사이드바 맨 위의 숫자판: 작업 중인 Claude 세션이 있으면 초록색, 없으면 주황색 0. 서브에이전트 수는 툴팁에 적는다. */
+function renderRunning() {
+  if (!runningLed) return;
+  const working = [...sessions.values()].filter(isWorking);
+  const agents = working.reduce((sum, s) => sum + s.agents.size, 0);
+  const text = working.length ? `작업 중인 Claude ${working.length}개${agents ? ` · 서브에이전트 ${agents}개` : ''}` : '작업 중인 Claude 없음';
+  runningLed.show(working.length);
+  runningLed.el.classList.toggle('on', working.length > 0);
+  if (runningLed.el.title === text) return;
+  runningLed.el.title = text;
+  runningLed.el.setAttribute('aria-label', text);
+}
+
 function render() {
+  renderRunning(); // 목록 그리기를 미루는 동안에도 작업 중인 수는 바로 고친다.
   // 사이드바를 누르고 있는 동안에는 미룬다(끌기 시작은 스스로 다시 그려야 하므로 예외). 뗌을 놓쳐도 목록이 굳지 않게 시간을 둔다.
   if (pressedAt && !drag?.active) {
     if (performance.now() - pressedAt < PRESS_HOLD_MS) {

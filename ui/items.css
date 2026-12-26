@@ -8,6 +8,14 @@
 /* ───────── 줄여 둔 사이드바(좁은 띠) ─────────
    오른쪽 화면을 넓게 쓰려고 사이드바를 줄인 모습: 줄마다 기호(상태 점)와 이름 앞 글자만 보인다. 나머지는 풍선말로 본다. */
 #new-buttons #sidebar-mini { flex: none; padding: 4px 8px; }
+/* 사이드바가 좁으면 글을 여러 줄로 접지 않고 끝을 줄인다 */
+#new-buttons #new-group { min-width: 0; padding-inline: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 작업 중인 Claude 세션 수를 보여 주는 7세그먼트 숫자판: 있으면 초록색, 없으면 주황색. 테마와 상관없이 검은 판에 켠다. */
+.led { flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 26px; padding: 0 6px; background: #08090b; border: 1px solid var(--line); border-radius: 4px; --lit: #ffa033; }
+.led.on { --lit: #2ff26d; }
+.led svg { display: block; height: 18px; }
+.led polygon { fill: #fff; fill-opacity: 0.07; }
+.led polygon.lit { fill: var(--lit); fill-opacity: 1; }
 body.sidebar-mini #sidebar { width: 64px; }
 body.sidebar-mini #sidebar-grip { cursor: default; }
 body.sidebar-mini #sidebar-grip:hover { background: none; }
