@@ -179,7 +179,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
     const items = [];
     if (url) {
       items.push(here
-        ? { label: '☆ 지금 페이지를 즐겨찾기에서 삭제', action: () => save(list.filter((b) => b !== here)) }
+        ? { label: '☆ 지금 페이지를 즐겨찾기에서 제거', action: () => save(list.filter((b) => b !== here)) }
         : { label: '★ 지금 페이지를 즐겨찾기에 추가', action: () => save([...list, { title: title || hostOf(url), url }]) });
     }
     items.push(...list.map((b) => ({ label: b.title || b.url, action: () => go(b.url) })));
@@ -292,14 +292,14 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
             if (diedOpening) {
               opened = false;
               last = '';
-              if (diedTooOften()) failed = { attempt, note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 칸에서 Enter: 다시 시도)' };
+              if (diedTooOften()) failed = { attempt, note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 표시줄에서 Enter: 다시 시도)' };
             }
           }
         }
       } catch (err) {
         // 여는 사이에 다른 프로필을 알렸다면 그 때문에 거절된 것일 수 있다(워크스페이스가 옮겨졌다). 기억하지 않고 지금의 프로필로 다시 연다.
         if (!retold) {
-          failed = { attempt, note: `페이지를 열지 못했습니다: ${err} (주소 칸에서 Enter: 다시 시도)` };
+          failed = { attempt, note: `페이지를 열지 못했습니다: ${err} (주소 표시줄에서 Enter: 다시 시도)` };
           $note.textContent = failed.note;
         }
       } finally {
@@ -344,7 +344,7 @@ export function createSite(item, host, saved = {}, onChange = () => {}) {
       if (diedTooOften()) {
         failed = {
           attempt: `${api.profile(item)}\n${(wanted ?? url) || 'about:blank'}`,
-          note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 칸에서 Enter: 다시 시도)',
+          note: '브라우저가 계속 종료되어 다시 열지 않습니다. (주소 표시줄에서 Enter: 다시 시도)',
         };
         syncSites();
         return;

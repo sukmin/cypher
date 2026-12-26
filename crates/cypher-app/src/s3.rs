@@ -250,7 +250,7 @@ fn status_text(status: u16, reason: &str) -> String {
     match status {
         301 | 302 | 307 | 308 => format!("저장소가 다른 주소로 이동하라고 응답했습니다(HTTP {status}). 저장소 주소와 주소 방식을 확인하세요."),
         // 본문 없이 온 거절(HEAD 등)은 까닭을 알 수 없다: 권한이 없을 수도, 키·서명·시계가 틀렸을 수도 있다.
-        401 | 403 => format!("저장소가 거절했습니다 (HTTP {status}). 권한, 키, 서명 방식, PC 시계를 확인하세요."),
+        401 | 403 => format!("저장소가 요청을 거부했습니다 (HTTP {status}). 권한, 키, 서명 방식, PC 시계를 확인하세요."),
         404 => "찾을 수 없습니다 (HTTP 404)".to_string(),
         _ => format!("HTTP {status} {reason}").trim().to_string(),
     }
@@ -283,7 +283,7 @@ fn transport_text(error: &ureq::Transport) -> String {
 /// 응답 본문을 글로 읽는다(목록·오류 등 작은 응답용).
 fn text_of(response: ureq::Response) -> Result<String, Fail> {
     let mut bytes = Vec::new();
-    response.into_reader().take(64 << 20).read_to_end(&mut bytes).map_err(|e| Fail::local(format!("응답을 읽다가 끊겼습니다: {e}")))?;
+    response.into_reader().take(64 << 20).read_to_end(&mut bytes).map_err(|e| Fail::local(format!("응답을 받는 중에 연결이 끊겼습니다: {e}")))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -550,7 +550,7 @@ impl Client {
         for key in single {
             // `.`·`..`뿐인 마디가 든 키는 주소로 적을 수 없다: 그 하나만 실패로 적는다(닿지 못한 실패로 보고 남은 것을 그만두지 않게).
             if api::has_dot_segment(&key) {
-                failed.push((key, "`.`·`..`이 든 키라 하나씩 지울 수 없습니다. 저장소의 관리 화면에서 지워 주세요.".into()));
+                failed.push((key, "`.`·`..`이 포함된 키라 하나씩 삭제할 수 없습니다. 저장소의 관리 콘솔에서 삭제해 주세요.".into()));
                 continue;
             }
             if let Err(fail) = self.delete_one(bucket, &key) {
@@ -608,7 +608,7 @@ impl Client {
         request.query = Client::part_query(upload, None);
         match self.send(&request, Body::None) {
             Ok(_) => why,
-            Err(_) => format!("{why} — 중단된 업로드의 파트를 정리하지 못했습니다. 저장소의 관리 화면에서 끝나지 않은 멀티파트 업로드를 지워 주세요."),
+            Err(_) => format!("{why} — 중단된 업로드의 파트를 정리하지 못했습니다. 저장소의 관리 콘솔에서 완료되지 않은 멀티파트 업로드를 삭제해 주세요."),
         }
     }
 
@@ -619,7 +619,7 @@ impl Client {
         let size = head.header("content-length").and_then(|length| length.trim().parse::<u64>().ok()).unwrap_or(size);
         // 한 번에 하는 복사(CopyObject)처럼 종류·사용자 메타데이터·표준 헤더(Content-Encoding 등)·저장 등급을 옮긴다.
         if let Some(name) = unreadable_kept(&head) {
-            return Err(format!("`{name}` 값에 한글 등 다룰 수 없는 글자가 있어 복사하지 않았습니다."));
+            return Err(format!("`{name}` 값에 한글 등 처리할 수 없는 문자가 있어 복사하지 않았습니다."));
         }
         let mut headers: Vec<(String, String)> = head.header("content-type").map(|kind| vec![("content-type".to_string(), kind.to_string())]).unwrap_or_default();
         let mut names = head.headers_names();
@@ -1039,7 +1039,7 @@ fn preview(client: &Client, bucket: &str, key: &str) -> Result<Preview, Fail> {
     let info = info_of(key, &response);
     let mut bytes = Vec::new();
     // 범위를 모르는 저장소가 통째로 보내도 한도까지만 읽는다.
-    response.into_reader().take(limit).read_to_end(&mut bytes).map_err(|e| Fail::local(format!("내용을 읽다가 끊겼습니다: {e}")))?;
+    response.into_reader().take(limit).read_to_end(&mut bytes).map_err(|e| Fail::local(format!("내용을 받는 중에 연결이 끊겼습니다: {e}")))?;
     // 앞부분만 읽었는지. 저장소가 알려 준 전체 크기로 보되, 크기를 알려 주지 않은 답(중간의 프록시가 헤더를 바꾼 경우 등)이면
     // 한도까지 꽉 차게 읽었을 때 잘린 것으로 본다(잘린 글을 다 읽은 줄 알고 고쳐 저장하면 뒷부분이 사라진다).
     let read = bytes.len() as u64;
@@ -1086,10 +1086,10 @@ pub async fn s3_put_text(
                     }
                 }
                 if let Some(name) = unreadable_kept(&response) {
-                    return Err(format!("`{name}` 값에 한글 등 다룰 수 없는 글자가 있어 저장하지 않았습니다. 다른 도구로 저장해 주세요."));
+                    return Err(format!("`{name}` 값에 한글 등 처리할 수 없는 문자가 있어 저장하지 않았습니다. 다른 도구로 저장해 주세요."));
                 }
             }
-            Err(fail) if fail.missing() => return Err("읽은 뒤에 이 객체가 지워졌습니다. 저장하지 않았습니다.".into()),
+            Err(fail) if fail.missing() => return Err("읽은 뒤에 이 객체가 삭제되었습니다. 저장하지 않았습니다.".into()),
             Err(fail) => return Err(format!("저장하기 전에 객체를 확인하지 못했습니다: {}", fail.text)),
         }
         let kind = if content_type.is_empty() { content_type_of(&key).to_string() } else { content_type };
@@ -1240,7 +1240,7 @@ impl Run {
         self.event.done += 1;
         self.streak += 1;
         if self.streak >= FAIL_STREAK {
-            return Err(format!("연달아 실패해 멈췄습니다: {why}"));
+            return Err(format!("연속으로 실패해 중단했습니다: {why}"));
         }
         Ok(())
     }
@@ -1291,7 +1291,7 @@ fn start_job(handle: u32, title: &str, sink: Sink, work: impl FnOnce(&mut Run) -
         run.emit();
         // 작업이 뜻밖에 무너져도(패닉) 화면에는 끝났다고 알린다(그러지 않으면 "도는 중"으로 영영 남는다).
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut run)))
-            .unwrap_or_else(|_| Err("작업이 뜻밖의 오류로 멈췄습니다.".to_string()));
+            .unwrap_or_else(|_| Err("예기치 않은 오류로 작업이 중단되었습니다.".to_string()));
         match result {
             Ok(()) => run.event.state = "done",
             Err(_) if run.canceled() => run.event.state = "canceled",
@@ -1348,7 +1348,7 @@ struct Remote {
 
 /// 스스로 이어 읽는 목록에서, 저장소가 같은 쪽을 되풀이해 줄 때(다음 쪽의 표가 방금 쓴 표와 같다) 내는 오류.
 fn stuck(prefix: &str) -> String {
-    format!("저장소가 같은 목록을 되풀이해 돌려줘 멈췄습니다({prefix}).")
+    format!("저장소가 같은 목록을 반복해서 반환해 중단했습니다({prefix}).")
 }
 
 /// 그 앞머리 아래의 모든 객체를 1,000개씩 이어 읽어 `each`에 넘긴다.
@@ -1360,7 +1360,7 @@ fn walk(client: &Client, bucket: &str, prefix: &str, run: &mut Run, mut each: im
         // 물은 앞머리로 시작하지 않는 키가 오면 그 저장소는 앞머리를 알아듣지 못한 것이다. 그대로 두면 폴더 하나를
         // 지우려던 것이 버킷 전체를 지우게 되므로, 아무것도 하지 않고 멈춘다.
         if let Some(stray) = page.objects.iter().find(|object| !object.key.starts_with(prefix)) {
-            return Err(format!("저장소가 {prefix} 아래가 아닌 객체({})를 돌려줘 멈췄습니다.", stray.key));
+            return Err(format!("저장소가 {prefix} 아래가 아닌 객체({})를 반환해 중단했습니다.", stray.key));
         }
         each(run, page.objects)?;
         match page.next {
@@ -1597,7 +1597,7 @@ fn upload_file(client: &Client, bucket: &str, local: &Local, mut file: std::fs::
             let response = client.send(&request, Body::Reader(&mut feed, length as u64)).map_err(|fail| fail.text)?;
             let etag = response.header("etag").unwrap_or("").to_string();
             if etag.is_empty() {
-                return Err("저장소가 파트의 ETag를 돌려주지 않았습니다.".into());
+                return Err("저장소가 파트의 ETag를 반환하지 않았습니다.".into());
             }
             parts.push((number, etag));
             left -= length as u64;
@@ -1615,7 +1615,7 @@ fn upload(client: &Client, bucket: &str, prefix: &str, paths: &[String], run: &m
     // 겹침을 묻지 않고 뒤의 것이 앞의 것을 덮으므로, 아무것도 올리지 않고 알린다.
     let mut seen: HashSet<&str> = HashSet::new();
     if let Some(twice) = locals.iter().find(|local| !seen.insert(local.key.as_str())) {
-        return Err(format!("같은 이름으로 업로드되는 것이 둘 이상 있어 업로드하지 않았습니다: {} (따로 업로드해 주세요)", twice.key));
+        return Err(format!("같은 이름으로 업로드할 항목이 둘 이상 있어 업로드하지 않았습니다: {} (따로 업로드해 주세요)", twice.key));
     }
     let keys: Vec<&String> = locals.iter().map(|local| &local.key).collect();
     let present = existing(client, bucket, &scopes_of(prefix, &folders, &files, &keys), run)?;
@@ -1747,7 +1747,7 @@ fn prepare_download(target: &Target, job: u32) -> Result<(std::fs::File, PathBuf
     let mut name = target.path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".cypher-part-{}-{job}", std::process::id()));
     let temp = target.path.with_file_name(name);
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| format!("다운로드하는 동안 쓸 파일을 만들지 못했습니다({}): {e}", temp.display()))?;
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| format!("다운로드용 임시 파일을 만들지 못했습니다({}): {e}", temp.display()))?;
     Ok((file, temp))
 }
 
@@ -1759,7 +1759,7 @@ fn download_one(client: &Client, bucket: &str, target: &Target, mut file: std::f
         let mut buffer = vec![0u8; 256 << 10];
         loop {
             run.check()?;
-            let read = reader.read(&mut buffer).map_err(|e| format!("다운로드하다가 끊겼습니다: {e}"))?;
+            let read = reader.read(&mut buffer).map_err(|e| format!("다운로드하는 중에 연결이 끊겼습니다: {e}"))?;
             if read == 0 {
                 break;
             }
@@ -1768,7 +1768,7 @@ fn download_one(client: &Client, bucket: &str, target: &Target, mut file: std::f
             run.tick();
         }
         file.flush().map_err(|e| e.to_string())?;
-        std::fs::rename(temp, &target.path).map_err(|e| format!("파일을 제자리에 놓지 못했습니다({}): {e}", target.path.display()))
+        std::fs::rename(temp, &target.path).map_err(|e| format!("다운로드한 파일을 저장하지 못했습니다({}): {e}", target.path.display()))
     })();
     if result.is_err() {
         drop(file);
@@ -1807,7 +1807,7 @@ fn download(client: &Client, bucket: &str, base: &str, items: &[Item], dest: &Pa
         // "연달아 실패"로 세지 않는다(세면 그런 키 몇 개 때문에 남은 정상 객체를 받지 않고 멈춘다).
         if api::has_dot_segment(&target.remote.key) {
             run.event.bytes = before + target.remote.size;
-            run.local_fail(&target.remote.key, "`.`·`..`이 든 키라 내려받을 수 없습니다. 저장소의 관리 화면에서 받아 주세요.");
+            run.local_fail(&target.remote.key, "`.`·`..`이 포함된 키라 다운로드할 수 없습니다. 저장소의 관리 콘솔에서 다운로드해 주세요.");
             continue;
         }
         let (file, temp) = match prepare_download(target, run.event.job) {
@@ -1847,7 +1847,7 @@ pub fn s3_download(app: AppHandle, handle: u32, bucket: String, base: String, it
 
 fn delete_batch(client: &Client, bucket: &str, keys: &[String], run: &mut Run) -> Result<(), String> {
     for chunk in keys.chunks(PAGE_MAX as usize) {
-        run.step(&format!("지우는 중: {}", chunk.first().map(String::as_str).unwrap_or("")))?;
+        run.step(&format!("삭제하는 중: {}", chunk.first().map(String::as_str).unwrap_or("")))?;
         let failed = client.delete_many(bucket, chunk).map_err(|fail| fail.text)?;
         let done = chunk.len().saturating_sub(failed.len());
         run.event.done += chunk.len() as u64;
@@ -1862,7 +1862,7 @@ fn delete_batch(client: &Client, bucket: &str, keys: &[String], run: &mut Run) -
             // 묶음에서 하나도 지우지 못했을 때만 "연달아 실패"로 센다(1,000개 가운데 잠긴 객체 몇 개 때문에 멈추지 않는다).
             run.streak += 1;
             if run.streak >= FAIL_STREAK {
-                return Err(format!("연달아 실패해 멈췄습니다: {}", failed.first().map(|(_, why)| why.as_str()).unwrap_or("")));
+                return Err(format!("연속으로 실패해 중단했습니다: {}", failed.first().map(|(_, why)| why.as_str()).unwrap_or("")));
             }
         }
         run.tick();
@@ -1961,7 +1961,7 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
     if same_bucket {
         let sources: HashSet<&str> = pairs.iter().map(|(from, _, _)| from.as_str()).collect();
         if let Some((_, _, to)) = pairs.iter().find(|(_, _, to)| sources.contains(to.as_str())) {
-            return Err(format!("붙여넣을 위치가 옮기거나 복사할 것과 겹쳐 중단했습니다({to}). 다른 폴더에 붙여넣어 주세요."));
+            return Err(format!("붙여넣을 위치가 이동하거나 복사할 항목과 겹쳐 중단했습니다({to}). 다른 폴더에 붙여넣어 주세요."));
         }
     }
     // 폴더 자리만 나타내는 빈 객체(`이름/`, 크기 0). 내용이 든 것은 여느 객체처럼 다룬다(이미 있으면 묻고, 건너뛰면 원본을 남긴다).
@@ -1980,12 +1980,12 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
         if moved.is_empty() {
             return Ok(());
         }
-        let failed = client.delete_many(&plan.bucket, moved).map_err(|fail| format!("복사한 뒤 원본을 지우지 못했습니다: {}", fail.text))?;
+        let failed = client.delete_many(&plan.bucket, moved).map_err(|fail| format!("복사한 뒤 원본을 삭제하지 못했습니다: {}", fail.text))?;
         moved.clear();
         for (key, why) in &failed {
             run.event.failed_count += 1;
             if run.event.failed.len() < SHOWN {
-                run.event.failed.push(format!("{key}: 복사는 했지만 원본을 지우지 못했습니다 ({why})"));
+                run.event.failed.push(format!("{key}: 복사는 했지만 원본을 삭제하지 못했습니다 ({why})"));
             }
         }
         Ok(())
@@ -2011,7 +2011,7 @@ fn copy_with(client: &Client, plan: &CopyPlan, run: &mut Run, single_max: u64, p
         }
         // 주소로 적을 수 없는 키(`.`·`..` 마디)는 이 PC 쪽 실패로 적는다(연달아 실패로 세어 작업 전체가 멈추지 않게).
         if api::has_dot_segment(from) || api::has_dot_segment(to) {
-            run.local_fail(from, "`.`·`..`이 든 키라 복사할 수 없습니다. 저장소의 관리 화면에서 다뤄 주세요.");
+            run.local_fail(from, "`.`·`..`이 포함된 키라 복사할 수 없습니다. 저장소의 관리 콘솔에서 복사해 주세요.");
             run.event.bytes += size;
             continue;
         }
@@ -2055,7 +2055,7 @@ pub fn s3_copy(app: AppHandle, handle: u32, plan: CopyPlan) -> Result<u32, Strin
     let title = match (plan.remove, plan.rename.is_some()) {
         (false, _) => "복사",
         (true, true) => "이름 바꾸기",
-        (true, false) => "옮기기",
+        (true, false) => "이동",
     };
     Ok(start_job(handle, title, sink_of(app), move |run| copy(&client, &plan, run)))
 }
@@ -2073,7 +2073,7 @@ mod drag;
 pub async fn s3_drag_out(app: AppHandle, handle: u32, bucket: String, base: String, items: Vec<Item>) -> Result<(), String> {
     let client = client(handle)?;
     if items.is_empty() || bucket.is_empty() {
-        return Err("끌어 놓을 것이 없습니다.".into());
+        return Err("끌어다 놓을 항목이 없습니다.".into());
     }
     drag::start(app, handle, client, bucket, base, items)
 }
@@ -2148,7 +2148,7 @@ mod tests {
 
         let root = page_of(client.list("logs", "", true, 100, None).unwrap(), "");
         assert_eq!(root.entries.iter().map(|e| (e.name.as_str(), e.folder)).collect::<Vec<_>>(), vec![("2024", true), ("other.txt", false)]);
-        assert!(client.list("nope", "", true, 10, None).unwrap_err().text.contains("그런 버킷이 없습니다"));
+        assert!(client.list("nope", "", true, 10, None).unwrap_err().text.contains("해당 버킷이 없습니다"));
     }
 
     #[test]
@@ -2225,7 +2225,7 @@ mod tests {
         assert!(sent.len() == 1 && sent[0].starts_with("GET /b/?") && sent[0].contains("max-keys=1") && !sent[0].contains("delimiter") && !sent[0].contains("encoding-type"), "{sent:?}");
         scoped.bucket = "nope".into();
         let result = test_conn(&path, &scoped, None).unwrap();
-        assert!(!result.ok && result.text.contains("그런 버킷이 없습니다"), "{}", result.text);
+        assert!(!result.ok && result.text.contains("해당 버킷이 없습니다"), "{}", result.text);
         scoped.bucket = "b/folder".into();
         assert!(test_conn(&path, &scoped, None).unwrap_err().contains("버킷 이름만"));
 
@@ -2760,7 +2760,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let last = events.last().unwrap();
         assert_eq!(last.state, "failed");
-        assert!(last.error.contains("되풀이"), "{}", last.error);
+        assert!(last.error.contains("반복해서"), "{}", last.error);
         assert!(fake.count("GET /b/?") <= 3, "{:?}", fake.log());
         // 앞머리를 못 알아듣는 저장소: 폴더 하나를 지우려다 다른 것을 지우지 않는다.
         let fake = Fake::start();
@@ -2814,7 +2814,7 @@ mod tests {
         let events = run_job("cancel", move |run| copy(&client, &plan, run));
         let last = events.last().unwrap();
         assert_eq!(last.state, "failed");
-        assert!(last.error.contains("연달아 실패"), "{}", last.error);
+        assert!(last.error.contains("연속으로 실패"), "{}", last.error);
         assert_eq!(fake.count("PUT /b/e/"), FAIL_STREAK as usize);
         // 복사하지 못했으니 원본은 하나도 지우지 않는다.
         assert_eq!(fake.keys("b").len(), 10);

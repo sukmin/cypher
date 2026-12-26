@@ -137,7 +137,7 @@ function readToken(token, out) {
 
 /** 표식을 적으려다 틀린 것으로 보이는 낱말(없는 색·번호, 목록에 없는 이모지). */
 const looksLikeMark = (token) => /^(flag|star|task)(-\w*)?$|^p\d+$/i.test(token) || /^\p{Extended_Pictographic}/u.test(token);
-const MARK_HELP = '쓸 수 있는 마커는 아래 "코드 쓰는 법"에 있습니다. 글로 쓰려면 줄 끝에 ` {}`를 붙여 주세요.';
+const MARK_HELP = '쓸 수 있는 마커는 아래 "코드 작성 방법"에 있습니다. 글로 쓰려면 줄 끝에 ` {}`를 붙여 주세요.';
 const ATTR_HELP = '쓸 수 있는 옵션: 색(`#rgb`), `fold`, `left`·`right`, 마커. 글로 쓰려면 줄 끝에 ` {}`를 붙여 주세요.';
 
 /**
@@ -639,7 +639,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     button('+ 형제', '형제 가지 추가 (Enter)', () => addSibling(1)),
     button('삭제', '선택한 가지 삭제 (Delete)', () => removeSelected()),
     button('색', '선택한 가지의 색', (ev) => colorMenu(ev)),
-    button('마커', '마커 붙이기·떼기', (ev) => showMenu(ev, markItems(selected || root))),
+    button('마커', '마커 추가·제거', (ev) => showMenu(ev, markItems(selected || root))),
     $fold,
     button('맞춤', '전체 맞춤 (Ctrl+0)', () => fit()),
     button('축소', 'Ctrl+-, 휠', () => zoomBy(1 / 1.25)),
@@ -694,7 +694,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   // 쓰는 법은 접어 둘 수 있다(작은 창에서 글 칸이 좁아지지 않게). 접었는지는 기억해 둔다.
   const showGuide = (open) => {
     $guideBody.hidden = !open;
-    $guideHead.textContent = `${open ? '▾' : '▸'} 코드 쓰는 법`;
+    $guideHead.textContent = `${open ? '▾' : '▸'} 코드 작성 방법`;
     try { localStorage.setItem('cypher.mindmap.guide', open ? '1' : '0'); } catch { /* 저장하지 못해도 된다 */ }
   };
   $guideHead.onclick = () => { showGuide($guideBody.hidden); $codeText.focus(); };
@@ -715,7 +715,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   // 가지 글을 고치는 칸. 고치지 않을 때도 그림의 키를 받는 칸으로 쓴다(보이지 않게 두고 초점만 준다: idleKeys 참고).
   const $edit = make('textarea', 'mm-edit idle');
   Object.assign($edit, { spellcheck: false, autocomplete: 'off', rows: 1 });
-  const $hint = make('div', 'mm-hint', 'Tab: 하위 · Enter: 형제 · 글자 입력·F2·더블클릭: 편집 · Delete: 지우기 · 드래그: 옮기기 · 휠: 확대·축소 · Ctrl+클릭: 여러 개 선택 · 오른쪽 클릭: 마커·색 · Ctrl+E: 코드');
+  const $hint = make('div', 'mm-hint', 'Tab: 하위 · Enter: 형제 · 글자 입력·F2·더블클릭: 편집 · Delete: 삭제 · 드래그: 옮기기 · 휠: 확대·축소 · Ctrl+클릭: 여러 개 선택 · 오른쪽 클릭: 마커·색 · Ctrl+E: 코드');
   $stage.append($svg, $edit, $hint);
   const body = make('div', 'mm-body');
   body.append($codeView, $stage);
@@ -935,7 +935,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
   /** 가지들을(그 아래까지) 한 번에 지운다(되돌리기 한 번). `list`는 서로 조상·자손이 아닌 가지들이다. 중심 주제는 지우지 않는다. */
   function removeNodes(list) {
     list = list.filter((node) => node?.parent);
-    if (!list.length) return setStatus('중심 주제는 지울 수 없습니다.');
+    if (!list.length) return setStatus('중심 주제는 삭제할 수 없습니다.');
     const home = list[0].parent, index = home.children.indexOf(list[0]);
     change(() => {
       if (list.some((node) => node.parent === root)) pinSides(); // 남은 가지가 반대쪽으로 넘어가지 않게 한다.
@@ -1046,7 +1046,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
           action: () => toggle(mark.id),
         })),
       })),
-      ...(list.some((other) => other.marks.length) ? [{ label: '마커 모두 떼기', action: () => change(() => { for (const other of list) other.marks = []; }) }] : []),
+      ...(list.some((other) => other.marks.length) ? [{ label: '마커 모두 제거', action: () => change(() => { for (const other of list) other.marks = []; }) }] : []),
     ];
   }
 
@@ -1270,17 +1270,17 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     if (tops.length > 1) {
       await invoke('clipboard_write', { text: toOutline({ ...newNode(''), children: tops }, false).replace(/^.*\n/, '') });
       if (cut) removeNodes(tops);
-      return setStatus(cut ? `가지 ${tops.length}개를 잘라 냈습니다.` : `가지 ${tops.length}개를 개요 텍스트로 복사했습니다.`);
+      return setStatus(cut ? `가지 ${tops.length}개를 잘라냈습니다.` : `가지 ${tops.length}개를 개요 텍스트로 복사했습니다.`);
     }
     const node = tops[0] || selected || root;
     await invoke('clipboard_write', { text: toOutline(node, false) });
     if (cut && node.parent) removeNode(node);
-    setStatus(cut && node.parent ? '가지를 잘라 냈습니다.' : '가지를 개요 텍스트로 복사했습니다.');
+    setStatus(cut && node.parent ? '가지를 잘라냈습니다.' : '가지를 개요 텍스트로 복사했습니다.');
   }
 
   async function pasteNode() {
     const clip = await invoke('clipboard_read').catch(() => null);
-    if (!clip?.text?.trim() || clip.kind === 'image') return setStatus('붙여 넣을 글이 없습니다.');
+    if (!clip?.text?.trim() || clip.kind === 'image') return setStatus('붙여넣을 텍스트가 없습니다.');
     const source = clip.text.replace(/\r\n?/g, '\n');
     let forest;
     if (/^#{1,6}(\s|$)/.test(source.trimStart())) {
@@ -1497,7 +1497,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     };
     const guard = (items) => items.map((item) => ({
       ...item,
-      ...(item.action ? { action: (...args) => (alive(node) ? item.action(...args) : setStatus('그사이 마인드맵 내용이 바뀌어 하지 않았습니다. 가지를 다시 골라 주세요.')) } : {}),
+      ...(item.action ? { action: (...args) => (alive(node) ? item.action(...args) : setStatus('그사이 마인드맵 내용이 바뀌어 실행하지 않았습니다. 가지를 다시 선택해 주세요.')) } : {}),
       ...(item.icons ? { icons: guard(item.icons) } : {}),
     }));
     showMenu(ev, guard([
@@ -1513,8 +1513,8 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       }] : []),
       { label: `${many}복사 (Ctrl+C)`, action: () => copyNode(false) },
       { label: '붙여넣기 (Ctrl+V)', action: () => pasteNode() },
-      ...(tops.length ? [{ label: `${many}지우기 (Delete)`, action: () => removeNodes(tops) }]
-        : onRoot ? [] : [{ label: '지우기 (Delete)', action: () => removeNode(node) }]),
+      ...(tops.length ? [{ label: `${many}삭제 (Delete)`, action: () => removeNodes(tops) }]
+        : onRoot ? [] : [{ label: '삭제 (Delete)', action: () => removeNode(node) }]),
     ]));
   });
 
@@ -1806,7 +1806,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
         written = await write(!askName && path ? (fileStamp ?? 0) : null);
       } catch (err) {
         if (!String(err).startsWith('changed-on-disk')) throw err;
-        if (!confirm(`"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다(Claude 세션이 고쳤을 수 있습니다).\n이 마인드맵의 내용으로 덮어쓸까요?`)) {
+        if (!confirm(`"${baseName(path)}" 파일이 다른 곳에서 바뀌었습니다(Claude 세션이 수정했을 수 있습니다).\n이 마인드맵의 내용으로 덮어쓸까요?`)) {
           setStatus('저장하지 않았습니다: 파일이 다른 곳에서 바뀌었습니다.');
           return;
         }
@@ -1900,7 +1900,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
     load(found ?? '');
     stored = found ?? '';
     changed();
-    setStatus(`마인드맵 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 ${codeMode ? '맵 화면에서 ' : ''}Ctrl+Z로 되찾을 수 있습니다.`);
+    setStatus(`마인드맵 파일이 다른 곳에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 수정한 내용은 ${codeMode ? '맵 화면에서 ' : ''}Ctrl+Z로 복원할 수 있습니다.`);
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션 등) 저장소의 내용을 바꿨으면 그 내용을 읽어 들인다. */
@@ -1957,7 +1957,7 @@ export function createMindmap(item, host, saved = {}, onChange = () => {}) {
       } catch (err) {
         // 읽지 못한 것은 내용이 없는 것과 다르다. 기본 내용으로 덮어쓰지 않게 자동 저장을 멈추고, 이 항목을 다시 볼 때 다시 읽는다.
         unread = true;
-        setStatus(`마인드맵의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
+        setStatus(`마인드맵의 내용을 읽지 못해 자동 저장을 중지했습니다: ${err}`);
       }
     }
     load(given ?? kept ?? '# 중심 주제\n');

@@ -47,7 +47,7 @@ const KIND_ICONS = {
 };
 const KIND_NAMES = {
   function: '함수', method: '메서드', constructor: '생성자', class: '클래스', interface: '인터페이스', enum: '열거형', struct: '구조체', trait: '트레이트',
-  type: '타입', module: '모듈', constant: '상수', variable: '변수', field: '필드', variant: '열거 값', macro: '매크로', id: 'id', selector: '선택자',
+  type: '타입', module: '모듈', constant: '상수', variable: '변수', field: '필드', variant: '열거형 멤버', macro: '매크로', id: 'id', selector: '선택자',
   heading: '제목', section: '섹션',
 };
 const ROLE_NAMES = { def: '정의', use: '사용처', comment: '주석 안', string: '문자열 안', text: '찾은 곳' };
@@ -213,7 +213,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
   $font.onchange = () => {
     const name = $font.value.trim();
     setCodeFont({ family: name });
-    setStatus(!name ? '코드 글꼴: 기본 글꼴' : hasFont(name) ? `코드 글꼴: ${name}` : `"${name}" 글꼴이 없어 기본 글꼴로 보입니다.`);
+    setStatus(!name ? '코드 글꼴: 기본 글꼴' : hasFont(name) ? `코드 글꼴: ${name}` : `"${name}" 글꼴이 없어 기본 글꼴로 표시됩니다.`);
   };
   $font.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $font.blur(); $scroll.focus({ preventScroll: true }); } });
   const $size = make('span', 'code-size');
@@ -611,7 +611,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
           rows.push(more);
         }
       }
-      if (diffs.cut) rows.push(make('div', 'code-note-row', '바뀐 곳이 아주 많아 앞의 것만 보입니다.'));
+      if (diffs.cut) rows.push(make('div', 'code-note-row', '바뀐 곳이 아주 많아 앞의 것만 표시합니다.'));
       if (!rows.length) rows.push(make('div', 'code-note-row', git.root ? '바뀐 파일이 없습니다.' : 'git 저장소가 아닙니다.'));
     } else {
       const walk = (dir, depth) => {
@@ -854,7 +854,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       fillLine(el, text, tokens?.[index]);
       body.append(el);
     });
-    if (hunk.old_cut) body.append(make('div', 'code-note-row', `… 삭제된 줄이 많아 앞의 ${hunk.old.length}줄만 보입니다.`));
+    if (hunk.old_cut) body.append(make('div', 'code-note-row', `… 삭제된 줄이 많아 앞의 ${hunk.old.length}줄만 표시합니다.`));
     $peek.replaceChildren(head, body);
     // 바뀐 곳의 마지막 줄 바로 아래(지우기만 한 곳은 지운 자리)에 놓는다.
     const below = Math.min(current.lines.length, hunk.line - 1 + hunk.added);
@@ -982,7 +982,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       while (n < start) same();
       const oldTokens = tokensOf(hunk.old);
       hunk.old.forEach((text, i) => rows.push({ kind: 'del', o: start - delta + i, text, tok: oldTokens?.[i], h: hunk.line }));
-      if (hunk.old_cut) rows.push({ kind: 'note', text: ' … 삭제된 줄이 많아 앞의 ' + hunk.old.length + '줄만 보입니다 (모두 ' + hunk.removed + '줄)', h: hunk.line });
+      if (hunk.old_cut) rows.push({ kind: 'note', text: ' … 삭제된 줄이 많아 앞의 ' + hunk.old.length + '줄만 표시합니다 (모두 ' + hunk.removed + '줄)', h: hunk.line });
       for (let i = 0; i < hunk.added && n <= lines.length; i += 1, n += 1) rows.push({ kind: 'add', n, text: lines[n - 1], tok: tab.tokens?.[n - 1], h: hunk.line });
       delta += hunk.added - hunk.removed;
       plus += hunk.added;
@@ -1074,7 +1074,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     if (model.empty) notes.push('빈 파일입니다.');
     let drawn = 0;
     for (let i = 0; i < rows.length;) {
-      if (drawn >= MAX_DIFF_ROWS) { notes.push('변경 내용이 길어 앞의 ' + MAX_DIFF_ROWS.toLocaleString('ko-KR') + '줄만 보입니다. 전체는 [코드로 보기]에서 보세요.'); break; }
+      if (drawn >= MAX_DIFF_ROWS) { notes.push('변경 내용이 길어 앞의 ' + MAX_DIFF_ROWS.toLocaleString('ko-KR') + '줄만 표시합니다. 전체는 [코드로 보기]에서 보세요.'); break; }
       if (rows[i].kind === 'ctx' && !near[i]) {
         let j = i;
         while (j < rows.length && rows[j].kind === 'ctx' && !near[j]) j += 1;
@@ -1311,7 +1311,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     if (!file?.deleted) return null;
     const lines = file.hunks.flatMap((hunk) => hunk.old);
     if (!lines.length) return null;
-    if (file.hunks.some((hunk) => hunk.old_cut)) lines.push('… (삭제된 파일이 길어 여기까지만 보입니다)');
+    if (file.hunks.some((hunk) => hunk.old_cut)) lines.push('… (삭제된 파일이 길어 여기까지만 표시합니다)');
     const lang = langOf(path);
     return { lines, lang, tokens: lang !== 'plain' ? tokenize(lang, lines) : null, modified: 0, gone: true, deleted: true };
   }
@@ -1887,7 +1887,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         choose: openDef,
       });
     }
-    if (result.kind === 'external') return setStatus(`"${name}": 이 폴더 밖의 것입니다(${result.what || '라이브러리'}).`);
+    if (result.kind === 'external') return setStatus(`"${name}": 이 폴더 밖에 정의되어 있습니다(${result.what || '라이브러리'}).`);
     if (result.kind === 'missing') return setStatus(`"${name}": ${result.owner}에 정의가 없습니다. 같은 이름은 심벌 찾기(Ctrl+T)로 찾아보세요.`);
     return setStatus(`"${name}"의 정의를 찾지 못했습니다. 사용처는 Alt+F7로 찾습니다.`);
   }
@@ -1918,7 +1918,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
       return disposed || current !== tab ? undefined : setStatus(`구현을 찾지 못했습니다: ${err}`);
     }
     if (disposed || current !== tab) return undefined;
-    if (result.kind === 'none') return setStatus(`"${found.word}": 물려받거나 구현한 것을 찾지 못했습니다.`);
+    if (result.kind === 'none') return setStatus(`"${found.word}": 상속하거나 구현한 곳을 찾지 못했습니다.`);
     return follow(result, found, `"${found.word}"의 구현`);
   }
 
@@ -1969,7 +1969,7 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
     close.onclick = () => closePanel();
     const head = [
       make('b', '', next.title),
-      make('span', 'code-panel-note', hits.length ? `${hits.length}곳 · 파일 ${files}개${summary ? ` — ${summary}` : ''}${next.truncated ? ' (많아서 앞의 것만 보입니다)' : ''}` : '찾은 곳이 없습니다'),
+      make('span', 'code-panel-note', hits.length ? `${hits.length}곳 · 파일 ${files}개${summary ? ` — ${summary}` : ''}${next.truncated ? ' (많아서 앞의 것만 표시합니다)' : ''}` : '찾은 곳이 없습니다'),
     ];
     if (next.search && next.search.parentElement === $panelHead) {
       // 찾기 칸은 그 자리에 둔 채 나머지만 바꾼다: 떼었다 붙이면 결과를 기다리며 이어서 치던 한글의 조합이 끊긴다.
@@ -2098,8 +2098,8 @@ export function createCode(item, host, saved = {}, onChange = () => {}) {
         el.onmousemove = () => { if (at !== index) { at = index; mark(); } };
         return el;
       }));
-      if (!items.length) $list.append(make('div', 'code-note-row', input.value ? '찾은 것이 없습니다.' : '찾을 텍스트를 적으세요.'));
-      else if (items.length > MAX_PICK) $list.append(make('div', 'code-note-row', `${items.length}개 중 앞의 ${MAX_PICK}개만 보입니다.`));
+      if (!items.length) $list.append(make('div', 'code-note-row', input.value ? '찾은 것이 없습니다.' : '찾을 텍스트를 입력하세요.'));
+      else if (items.length > MAX_PICK) $list.append(make('div', 'code-note-row', `${items.length}개 중 앞의 ${MAX_PICK}개만 표시합니다.`));
       at = 0;
       mark();
     };

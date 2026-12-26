@@ -456,7 +456,7 @@ pub fn capture(cdp: &dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value
         params["clip"] = json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": scale });
     }
     let shot = cdp("Page.captureScreenshot", params)?;
-    let data = shot["data"].as_str().ok_or("화면을 찍지 못했습니다")?;
+    let data = shot["data"].as_str().ok_or("화면을 캡처하지 못했습니다")?;
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(err)?;
     let name = if title.trim().is_empty() {

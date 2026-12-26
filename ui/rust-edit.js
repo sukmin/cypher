@@ -28,7 +28,7 @@ import { createState } from './rust-editor.js';
 
 /** 코드 액션 전구를 묻기 전에 커서가 멈춰 있어야 하는 시간. */
 const BULB_DELAY = 600;
-const NOT_YET = '아직 분석하는 중입니다. 끝난 뒤에 다시 해 보세요.';
+const NOT_YET = '아직 분석하는 중입니다. 끝난 뒤에 다시 시도하세요.';
 
 export const EDIT_CAPABILITIES = {
   workspace: {
@@ -132,7 +132,7 @@ class BulbMarker extends GutterMarker {
     const node = document.createElement('span');
     node.className = 'rust-bulb';
     node.textContent = '💡';
-    node.title = '코드 액션 (Alt+Enter)';
+    node.title = '코드 작업 (Alt+Enter)';
     return node;
   }
 }
@@ -180,7 +180,7 @@ export function createEdit(ide) {
     return ops.filter((op) => op.kind !== 'edit' || op.edits.length);
   }
 
-  const CHANGED = '그사이 문서가 바뀌어 적용하지 않았습니다. 다시 해 주세요.';
+  const CHANGED = '그사이 문서가 바뀌어 적용하지 않았습니다. 다시 시도하세요.';
   /** 서버에 연 탭들의 지금 판(주소 → 판). */
   const versions = (lsp) => new Map(ide.tabs().map((tab) => [tab.uri, lsp.version(tab.uri)]));
 
@@ -232,7 +232,7 @@ export function createEdit(ide) {
           const counted = op.version ?? seen?.get(tab.uri);
           if (counted != null && now != null && counted !== now) throw new StaleError();
         } else if (!tabs.has(tab)) {
-          if (tab.dirty || tab.conflict || tab.deleted) throw new Error(`${ide.relative(tab.path)}: 저장하지 않은 변경이 있어 적용하지 않았습니다(분석 서버는 디스크의 글로 위치를 셌습니다). 저장한 뒤 다시 해 주세요.`);
+          if (tab.dirty || tab.conflict || tab.deleted) throw new Error(`${ide.relative(tab.path)}: 저장하지 않은 변경이 있어 적용하지 않았습니다(분석 서버는 디스크에 저장된 내용을 기준으로 분석합니다). 저장한 뒤 다시 시도하세요.`);
           sameAsDisk.push(tab);
         }
         if (!tabs.has(tab)) tabs.set(tab, { doc: tab.view.state.doc, fromDisk: !known });
@@ -246,7 +246,7 @@ export function createEdit(ide) {
       const stamps = await ide.invoke('rust_stamps', { root: ide.root(), paths: asked });
       diskPaths.forEach((path, i) => disk.set(ide.lower(path), stamps[i] ?? null));
       sameAsDisk.forEach((tab, i) => {
-        if (stamps[diskPaths.length + i] !== tab.stamp) throw new Error(`${ide.relative(tab.path)}: 디스크에서 바뀐 파일입니다. 탭이 다시 읽힌 뒤에 다시 해 주세요.`);
+        if (stamps[diskPaths.length + i] !== tab.stamp) throw new Error(`${ide.relative(tab.path)}: 디스크에서 바뀐 파일입니다. 탭을 다시 불러온 뒤에 다시 시도하세요.`);
       });
     }
     return { tabs, disk };
@@ -296,7 +296,7 @@ export function createEdit(ide) {
       cancel.onclick = () => finish(false);
       const actions = make('div', 'rust-confirm-actions');
       actions.append(apply, cancel);
-      box.append(make('div', 'rust-confirm-title', title), make('div', 'rust-dim', `파일 ${files}개를 고칩니다. 열린 탭은 편집기에서 되돌릴 수 있고, 열지 않은 파일은 디스크에 바로 씁니다.`), list, actions);
+      box.append(make('div', 'rust-confirm-title', title), make('div', 'rust-dim', `파일 ${files}개를 수정합니다. 열린 탭은 편집기에서 되돌릴 수 있고, 열지 않은 파일은 디스크에 바로 저장합니다.`), list, actions);
       shade.addEventListener('keydown', (ev) => {
         // 떠 있는 동안에는 글쇠를 이 항목·앱의 단축키로 보내지 않는다(편집기의 Alt+Enter, Ctrl+S 등).
         ev.stopPropagation();
@@ -320,10 +320,10 @@ export function createEdit(ide) {
    *   title — 확인 창의 제목, name — 이름 바꾸기면 새 이름(확인 창에서 바뀌는 곳을 센다)
    *   seen — 서버에 묻기 전의 판(versions()). 편집에 판 번호가 없을 때(jdtls) 그사이 바뀐 탭을 이것으로 알아본다
    */
-  async function applyWorkspaceEdit(edit, { title = '고치기', name = '', seen = null } = {}) {
+  async function applyWorkspaceEdit(edit, { title = '코드 수정', name = '', seen = null } = {}) {
     // 한 번에 하나만: 확인 창이 떠 있거나 적용하는 중에 온 것은 거절한다(같은 고침이 두 번 들어가지 않게).
     if (applying) {
-      const reason = '다른 고치기를 적용하는 중입니다. 끝난 뒤에 다시 해 주세요.';
+      const reason = '다른 수정 사항을 적용하는 중입니다. 끝난 뒤에 다시 시도하세요.';
       status(reason);
       return { applied: false, failureReason: reason };
     }
@@ -344,7 +344,7 @@ export function createEdit(ide) {
       // 검사: 모두 프로젝트 안. 그리고 받은 때의 모습을 적어 둔다(읽기 전용 탭·낡은 판·분석하지 않는 탭의 변경은 여기서 거절).
       for (const op of ops) {
         for (const path of [op.path, op.to].filter(Boolean)) {
-          if (!ide.within(root, path) || ide.lower(path) === ide.lower(root)) throw new Error(`프로젝트 밖의 파일은 고칠 수 없습니다: ${path}`);
+          if (!ide.within(root, path) || ide.lower(path) === ide.lower(root)) throw new Error(`프로젝트 밖의 파일은 수정할 수 없습니다: ${path}`);
         }
       }
       guards = await snapshot(ops, seen);
@@ -370,9 +370,9 @@ export function createEdit(ide) {
     if (!result.ok) {
       const reason = `${ide.relative(result.path)}: ${result.message}`;
       const changed = result.changed.length ? ` 디스크에서 이미 바뀐 것: ${result.changed.join(', ')}.` : ' 디스크에서 바뀐 파일은 없습니다.';
-      const reverted = result.reverted ? ' 열린 탭은 넣기 전으로 되돌렸습니다.' : '';
+      const reverted = result.reverted ? ' 열린 탭은 적용 전으로 되돌렸습니다.' : '';
       const kept = result.kept.length ? ` 되돌리지 못한 탭: ${result.kept.map((tab) => ide.relative(tab.path)).join(', ')}.` : '';
-      status(`적용하다 멈췄습니다 — ${reason}${changed}${reverted}${kept}`);
+      status(`적용 중에 중단되었습니다 — ${reason}${changed}${reverted}${kept}`);
       await ide.relist();
       return { applied: false, failureReason: `${reason}${changed}` };
     }
@@ -381,7 +381,7 @@ export function createEdit(ide) {
     if (ide.autosave()) await Promise.all(result.touched.map((tab) => ide.autosaveTab(tab)));
     await ide.relist();
     const files = new Set(ops.map((op) => ide.lower(op.to || op.path))).size;
-    if (!onlyHere) status(`${title}: 파일 ${files}개를 고쳤습니다.`);
+    if (!onlyHere) status(`${title}: 파일 ${files}개를 수정했습니다.`);
     return { applied: true };
   }
 
@@ -399,7 +399,7 @@ export function createEdit(ide) {
   function refusal(err) {
     if (!(err instanceof Refused)) return `적용하지 않았습니다 — ${String(err?.message || err)} 아무 파일도 바꾸지 않았습니다.`;
     const rel = ide.relative(err.path);
-    if (err.stale) return `그사이 바뀌어 적용하지 않았습니다 — ${rel}${err.where ? `(${err.where})` : ''}. 아무 파일도 바꾸지 않았습니다. 다시 해 주세요.`;
+    if (err.stale) return `그사이 바뀌어 적용하지 않았습니다 — ${rel}${err.where ? `(${err.where})` : ''}. 아무 파일도 바꾸지 않았습니다. 다시 시도하세요.`;
     return `적용하지 않았습니다 — ${rel}: ${err.message} 아무 파일도 바꾸지 않았습니다.`;
   }
 
@@ -474,7 +474,7 @@ export function createEdit(ide) {
       const op = ops[index];
       if (op.kind === 'edit') {
         const at = where(op.path);
-        if (at.gone) throw new Refused(op.path, '이 편집의 앞선 일이 옮기거나 지운 파일입니다.');
+        if (at.gone) throw new Refused(op.path, '이 편집의 앞 단계에서 옮기거나 삭제한 파일입니다.');
         let tab = at.disk ? ide.tabFor(at.disk) : null;
         if (tab && !tab.loaded) await ide.load(tab); // 되살린 뒤 아직 읽지 않은 탭(대개 snapshot이 이미 읽었다)
         if (tab && !ide.tabs().includes(tab)) tab = null;
@@ -515,7 +515,7 @@ export function createEdit(ide) {
               throw new Refused(op.path, `읽지 못했습니다: ${firstLine(err?.message || err)}`);
             }
             if (file.readonly) throw new Refused(op.path, '읽기 전용 파일입니다.');
-            if (file.lossy) throw new Refused(op.path, '읽지 못한 글자가 있는 파일이라 고치지 않았습니다.');
+            if (file.lossy) throw new Refused(op.path, '읽지 못한 글자가 있는 파일이라 수정하지 않았습니다.');
             const expected = guards.disk.get(key);
             // 받은 때 "이 편집 안에서 만들 파일"로 보았는데 이미 있어 만들기를 건너뛴 것(ignoreIfExists)은 받은 때의 표가 따로 없다.
             const stale = expected === undefined ? !op.created : expected == null || file.stamp !== expected;
@@ -559,7 +559,7 @@ export function createEdit(ide) {
       if (op.kind === 'delete') {
         if (!(await exists(op.path))) {
           if (op.options.ignoreIfNotExists) continue;
-          throw new Refused(op.path, '지울 파일이 없습니다.', { stale: true, where: '디스크' });
+          throw new Refused(op.path, '삭제할 파일이 없습니다.', { stale: true, where: '디스크' });
         }
         steps.push({ kind: 'delete', path: op.path, options: op.options });
         events.push({ kind: 'gone', path: op.path });
@@ -600,8 +600,8 @@ export function createEdit(ide) {
       const { tab, view } = entry;
       let problem = '';
       if (tab.view !== view || !ide.tabs().includes(tab)) problem = '탭이 닫혔습니다.';
-      else if (view.composing) problem = '한글을 치는 중이라 넣지 않았습니다.';
-      else if (view.state.doc !== entry.doc) problem = '그사이 글이 바뀌어 넣지 않았습니다.';
+      else if (view.composing) problem = '한글을 입력하는 중이라 적용하지 않았습니다.';
+      else if (view.state.doc !== entry.doc) problem = '그사이 내용이 바뀌어 적용하지 않았습니다.';
       if (!problem) {
         try {
           view.dispatch({ changes: entry.changes, userEvent: 'input.lsp' });
@@ -643,8 +643,8 @@ export function createEdit(ide) {
       try {
         stamp = await ide.invoke('rust_file_write', { root, path: step.path, text: step.text, encoding: step.encoding, eol: step.eol, expected: expect.get(step.key) ?? null });
       } catch (err) {
-        if (String(err).startsWith('changed-on-disk')) throw new Error('읽은 뒤에 디스크에서 바뀌어 쓰지 않았습니다.');
-        if (String(err).startsWith('deleted-on-disk')) throw new Error('읽은 뒤에 디스크에서 지워져 쓰지 않았습니다.');
+        if (String(err).startsWith('changed-on-disk')) throw new Error('읽은 뒤에 디스크에서 바뀌어 저장하지 않았습니다.');
+        if (String(err).startsWith('deleted-on-disk')) throw new Error('읽은 뒤에 디스크에서 삭제되어 저장하지 않았습니다.');
         throw err;
       }
       expect.set(step.key, stamp);
@@ -672,10 +672,10 @@ export function createEdit(ide) {
     if (step.kind === 'delete') {
       try {
         await ide.invoke('rust_remove', { root, path: step.path, permanent: false });
-        note(`${rel}(지움)`);
+        note(`${rel}(삭제함)`);
       } catch (err) {
         if (step.options.ignoreIfNotExists && (await stampOf(step.path)) == null && !String(err).startsWith('trash-unavailable')) return;
-        if (String(err).startsWith('trash-unavailable')) throw new Error('휴지통으로 보낼 수 없는 곳이라 지우지 않았습니다.');
+        if (String(err).startsWith('trash-unavailable')) throw new Error('휴지통으로 보낼 수 없는 곳이라 삭제하지 않았습니다.');
         throw err;
       }
       await ide.closeInside(step.path);
@@ -733,7 +733,7 @@ export function createEdit(ide) {
     const name = await ide.ask('새 이름', '', placeholder);
     if (!name || name === placeholder) return;
     const live = ide.lsp();
-    if (!live || live.version(tab.uri) !== version) { status('그사이 문서가 바뀌었습니다. 다시 해 주세요.'); return; }
+    if (!live || live.version(tab.uri) !== version) { status('그사이 문서가 바뀌었습니다. 다시 시도하세요.'); return; }
     let edit;
     const seen = versions(live);
     try {
@@ -741,7 +741,7 @@ export function createEdit(ide) {
       edit = await live.requestFor(tab.uri, 'textDocument/rename', { textDocument: { uri: tab.uri }, position, newName: name }, { timeout: 60000 });
     } catch (err) {
       const why = firstLine(err?.message || err);
-      status(err instanceof StaleError ? '그사이 문서가 바뀌었습니다. 다시 해 주세요.' : `이름을 바꾸지 못했습니다: ${/^internal error\.?$/i.test(why) ? '분석 서버에서 오류가 났습니다. 문법 오류가 있으면 먼저 고치세요.' : why}`);
+      status(err instanceof StaleError ? '그사이 문서가 바뀌었습니다. 다시 시도하세요.' : `이름을 바꾸지 못했습니다: ${/^internal error\.?$/i.test(why) ? '분석 서버에서 오류가 났습니다. 구문 오류가 있으면 먼저 수정하세요.' : why}`);
       return;
     }
     if (!edit) { status('바꿀 곳이 없습니다.'); return; }
@@ -778,11 +778,11 @@ export function createEdit(ide) {
     try {
       actions = await fetchActions(view);
     } catch (err) {
-      if (!(err instanceof StaleError) && err?.code !== CODES.RequestCancelled) status(`코드 액션을 읽지 못했습니다: ${firstLine(err?.message || err)}`);
+      if (!(err instanceof StaleError) && err?.code !== CODES.RequestCancelled) status(`코드 작업을 읽지 못했습니다: ${firstLine(err?.message || err)}`);
       return;
     }
     if (!actions) { status('분석 서버가 준비되지 않았습니다.'); return; }
-    if (!actions.length) { status(ide.analyzing() ? NOT_YET : '여기서 할 수 있는 코드 액션이 없습니다.'); return; }
+    if (!actions.length) { status(ide.analyzing() ? NOT_YET : '여기서 할 수 있는 코드 작업이 없습니다.'); return; }
     const host = ide.pickHost();
     const head = view.state.selection.main.head;
     const coords = view.coordsAtPos(head);
@@ -790,7 +790,7 @@ export function createEdit(ide) {
     const anchor = coords ? { left: Math.min(coords.left - base.left, base.width - 420), top: coords.bottom - base.top + 4 } : null;
     const sorted = [...actions].sort((a, b) => (b.isPreferred ? 1 : 0) - (a.isPreferred ? 1 : 0) || (a.disabled ? 1 : 0) - (b.disabled ? 1 : 0));
     pick(host, {
-      title: `코드 액션 ${actions.length}개`,
+      title: `코드 작업 ${actions.length}개`,
       placeholder: '이름으로 필터',
       anchor,
       delay: 0,
@@ -819,7 +819,7 @@ export function createEdit(ide) {
       try {
         action = (await lsp.requestFor(tab.uri, 'codeAction/resolve', action, { timeout: 20000 })) || action;
       } catch (err) {
-        status(err instanceof StaleError ? CHANGED : `코드 액션을 준비하지 못했습니다: ${firstLine(err?.message || err)}`);
+        status(err instanceof StaleError ? CHANGED : `코드 작업을 준비하지 못했습니다: ${firstLine(err?.message || err)}`);
         return;
       }
     }
@@ -841,7 +841,7 @@ export function createEdit(ide) {
     const tab = ide.tabOf(view);
     if (!lsp || !tab || !lsp.isOpen(tab.uri)) { if (!quiet) status('분석 서버가 준비되지 않았습니다.'); return false; }
     if (tab.readonly) { if (!quiet) status('읽기 전용 파일입니다.'); return false; }
-    if (!caps().documentFormattingProvider) { if (!quiet) status('분석 서버가 포맷을 지원하지 않습니다.'); return false; }
+    if (!caps().documentFormattingProvider) { if (!quiet) status('분석 서버가 서식 지정을 지원하지 않습니다.'); return false; }
     if (!(await whenNotComposing(view))) return false;
     let edits;
     // 그 파일이 쓰는 들여쓰기로(jdtls는 이 값을 Eclipse의 포맷 설정보다 앞세운다: 탭으로 들인 파일이 통째로 공백으로 바뀌지 않게).
@@ -849,13 +849,13 @@ export function createEdit(ide) {
     try {
       edits = await lsp.requestFor(tab.uri, 'textDocument/formatting', { textDocument: { uri: tab.uri }, options: { tabSize: tabbed ? view.state.tabSize : unit.length, insertSpaces: !tabbed } }, { timeout: quiet ? 3000 : 15000 });
     } catch (err) {
-      if (!quiet) status(err instanceof StaleError ? '포맷하는 사이에 문서가 바뀌었습니다. 다시 해 주세요.' : `포맷하지 못했습니다: ${firstLine(err?.message || err)}`);
+      if (!quiet) status(err instanceof StaleError ? '서식을 지정하는 사이에 문서가 바뀌었습니다. 다시 시도하세요.' : `서식을 지정하지 못했습니다: ${firstLine(err?.message || err)}`);
       return false;
     }
     // rust-analyzer는 이미 포맷된 파일에도(바꿀 것이 없음), rustfmt가 실패해도(문법 오류 등) null을 준다. 답만으로는 둘을 가를 수
     // 없으므로 그 파일에 오류 진단이 있는지로 가른다. 빈 목록도 바꿀 것이 없다는 뜻으로 같게 본다. 저장할 때 포맷(quiet)은 조용히 지나간다.
     if (!Array.isArray(edits) || !edits.length) {
-      if (!quiet) status(ide.errorCount?.(tab) ? '포맷하지 못했습니다(문법 오류가 있는지 확인하세요).' : '포맷: 바꿀 것이 없습니다.');
+      if (!quiet) status(ide.errorCount?.(tab) ? '서식을 지정하지 못했습니다(구문 오류가 있는지 확인하세요).' : '서식 지정: 바꿀 것이 없습니다.');
       return false;
     }
     if (view.composing) {
@@ -869,7 +869,7 @@ export function createEdit(ide) {
       if (!quiet) status(String(err?.message || err));
       return false;
     }
-    if (!quiet) status('포맷했습니다.');
+    if (!quiet) status('서식을 지정했습니다.');
     return true;
   }
 
@@ -904,7 +904,7 @@ export function createEdit(ide) {
 
   function renderMacro(node) {
     const make = ide.make;
-    if (!macroView) { node.replaceChildren(make('div', 'rust-prob-none', '매크로 호출 위에서 편집기 메뉴의 [매크로 펼쳐 보기]를 누르면 펼친 코드가 여기에 보입니다.')); return; }
+    if (!macroView) { node.replaceChildren(make('div', 'rust-prob-none', '매크로 호출 위에서 편집기 메뉴의 [매크로 펼쳐 보기]를 누르면 펼친 코드가 여기에 표시됩니다.')); return; }
     const head = make('div', 'rust-ref-head');
     head.append(make('b', '', `펼친 매크로: ${macroInfo.name}`), make('span', 'rust-dim', macroInfo.from));
     const box = make('div', 'rust-macro');
@@ -987,8 +987,8 @@ export function createEdit(ide) {
 
   function menu(view) {
     const tab = ide.tabOf(view);
-    const items = [{ label: '코드 액션…  (Alt+Enter)', action: () => showActions(view) }];
-    if (!tab?.readonly) items.push({ label: '이름 바꾸기…  (F2)', action: () => rename(view) }, { label: '포맷  (Shift+Alt+F)', action: () => format(view) });
+    const items = [{ label: '코드 작업…  (Alt+Enter)', action: () => showActions(view) }];
+    if (!tab?.readonly) items.push({ label: '이름 바꾸기…  (F2)', action: () => rename(view) }, { label: '서식 지정  (Shift+Alt+F)', action: () => format(view) });
     if (ide.features?.macro !== false) items.push({ label: '매크로 펼쳐 보기', action: () => expandMacro(view) });
     return items;
   }

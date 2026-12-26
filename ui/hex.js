@@ -129,10 +129,10 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
   Object.assign($ime, { spellcheck: false, autocomplete: 'off', rows: 1, tabIndex: -1 });
   $scroll.append($spacer, $rows, $ime);
   const zone = emptyZone(make, {
-    title: '헥사 에디터로 볼 파일을 여기에 끌어다 놓으세요',
+    title: '헥사로 볼 파일을 여기에 끌어다 놓으세요',
     hint: '바이트를 16진수·텍스트로 보고 수정합니다. 파일 형식과 구조도 해석합니다.',
     pick: { label: '파일 선택…', tip: 'Ctrl+O', action: () => pick() },
-    path: { placeholder: '또는 파일 경로를 적고 Enter', action: (given) => takeFile(given) },
+    path: { placeholder: '또는 파일 경로를 입력하고 Enter', action: (given) => takeFile(given) },
   });
   const $status = make('div', 'hex-status');
   const $left = make('div', 'hex-left');
@@ -439,10 +439,10 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     };
     const le = little;
     add('2진수', 1, () => bytes[0].toString(2).padStart(8, '0'));
-    add('8비트', 1, () => `${bytes[0]} · 부호 ${view(1).getInt8(0)}`);
-    add('16비트', 2, () => `${view(2).getUint16(0, le)} · 부호 ${view(2).getInt16(0, le)}`);
-    add('32비트', 4, () => `${count(view(4).getUint32(0, le))} · 부호 ${count(view(4).getInt32(0, le))}`);
-    add('64비트', 8, () => `${view(8).getBigUint64(0, le).toLocaleString('ko-KR')} · 부호 ${view(8).getBigInt64(0, le).toLocaleString('ko-KR')}`);
+    add('8비트', 1, () => `${bytes[0]} · 부호 있음 ${view(1).getInt8(0)}`);
+    add('16비트', 2, () => `${view(2).getUint16(0, le)} · 부호 있음 ${view(2).getInt16(0, le)}`);
+    add('32비트', 4, () => `${count(view(4).getUint32(0, le))} · 부호 있음 ${count(view(4).getInt32(0, le))}`);
+    add('64비트', 8, () => `${view(8).getBigUint64(0, le).toLocaleString('ko-KR')} · 부호 있음 ${view(8).getBigInt64(0, le).toLocaleString('ko-KR')}`);
     add('32비트 실수', 4, () => String(view(4).getFloat32(0, le)));
     add('64비트 실수', 8, () => String(view(8).getFloat64(0, le)));
     add('UTF-8 문자', 1, () => utf8At(bytes));
@@ -598,9 +598,9 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const clip = await invoke('clipboard_read').catch(() => null);
     // 클립보드의 그림·파일은 경로 글자로 오므로 받지 않는다(그 경로가 바이트로 덮어써진다).
     const text = clip?.kind === 'text' ? clip.text : '';
-    if (!text) return setStatus(clip && clip.kind !== 'empty' && clip.kind !== 'text' ? '클립보드의 내용이 텍스트가 아닙니다.' : '붙여 넣을 텍스트가 없습니다.');
+    if (!text) return setStatus(clip && clip.kind !== 'empty' && clip.kind !== 'text' ? '클립보드의 내용이 텍스트가 아닙니다.' : '붙여넣을 텍스트가 없습니다.');
     const asHex = pane === 'hex' ? parseHex(text) : null;
-    if (pane === 'hex' && !asHex) return setStatus('16진수 칸에는 16진수만 붙여 넣을 수 있습니다(텍스트 칸: Tab).');
+    if (pane === 'hex' && !asHex) return setStatus('16진수 칸에는 16진수만 붙여넣을 수 있습니다(텍스트 칸: Tab).');
     const bytes = asHex ? [...asHex] : [...new TextEncoder().encode(text)];
     typeBytes(bytes, `${count(bytes.length)}바이트를 덮어썼습니다.`);
   }
@@ -647,7 +647,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
         wrapped = found != null;
       }
       if (findText !== given || disposed) return;
-      if (found == null) { $findInfo.textContent = '없습니다'; findAt = null; draw(); return; }
+      if (found == null) { $findInfo.textContent = '없음'; findAt = null; draw(); return; }
       findAt = { offset: found, len: pattern.length };
       caret = found;
       anchor = null;
@@ -667,7 +667,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
     const text = String(given).trim();
     const relative = /^[+-]/.test(text);
     const value = parseOffset(text.replace(/^[+-]/, ''));
-    if (value == null) return setStatus(`오프셋을 읽지 못했습니다: ${text}`);
+    if (value == null) return setStatus(`오프셋 형식이 올바르지 않습니다: ${text}`);
     const target = relative ? caret + (text.startsWith('-') ? -value : value) : value;
     if (target < 0 || target >= size()) return setStatus(`파일 안의 오프셋이 아닙니다(0 ~ ${addr(Math.max(0, size() - 1))}h).`);
     moveTo(target);
@@ -759,7 +759,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
       // 그사이 다른 파일을 열기 시작했거나 저장을 시작했으면 이 결과는 쓰지 않는다.
       if (disposed || info.path !== path || seq !== statSeq || saving) return;
       if (info.size === file.size && info.modified === file.modified) return;
-      if (dirty()) { note('파일이 외부에서 바뀌었습니다(수정한 내용이 있어 다시 읽지 않음).', true); return; }
+      if (dirty()) { note('파일이 다른 곳에서 바뀌었습니다(수정한 내용이 있어 다시 읽지 않음).', true); return; }
       await load(path, { keep: true });
       const d = new Date();
       const two = (n) => String(n).padStart(2, '0');
@@ -792,7 +792,7 @@ export function createHex(item, host, saved = {}, onChange = () => {}) {
         saved = await run(false);
       } catch (err) {
         if (String(err) !== 'changed-on-disk') { note(''); return setStatus(`저장하지 못했습니다: ${err}`); }
-        if (!confirm('파일이 외부에서 바뀌었습니다. 수정한 바이트를 그 위에 덮어쓸까요?')) { note(''); return; }
+        if (!confirm('파일이 다른 곳에서 바뀌었습니다. 수정한 바이트를 그 위에 덮어쓸까요?')) { note(''); return; }
         try { saved = await run(true); } catch (again) { note(''); return setStatus(`저장하지 못했습니다: ${again}`); }
       }
       if (disposed) return;

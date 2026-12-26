@@ -165,9 +165,9 @@ pub struct TomcatFacts {
 fn api_problem(v: Version, need: &Need) -> Option<String> {
     let name = short_version(v);
     match need.api {
-        Some(Api::Javax) if v.0 >= 10 => Some(format!("이 프로젝트는 javax.servlet을 씁니다. Tomcat {name}은(는) jakarta.servlet만 주므로 맞지 않습니다(Tomcat 9까지).")),
+        Some(Api::Javax) if v.0 >= 10 => Some(format!("이 프로젝트는 javax.servlet을 씁니다. Tomcat {name}은(는) jakarta.servlet만 지원하므로 맞지 않습니다(Tomcat 9까지).")),
         Some(Api::Javax) if v.0 < 9 && need.servlet.is_some_and(|s| s >= (4, 0)) => Some(format!("이 프로젝트는 서블릿 4.0을 씁니다. Tomcat {name}에는 없습니다(Tomcat 9 필요).")),
-        Some(Api::Jakarta) if v.0 < 10 => Some(format!("이 프로젝트는 jakarta.servlet을 씁니다. Tomcat {name}은(는) javax.servlet만 주므로 맞지 않습니다(Tomcat 10.1 이상).")),
+        Some(Api::Jakarta) if v.0 < 10 => Some(format!("이 프로젝트는 jakarta.servlet을 씁니다. Tomcat {name}은(는) javax.servlet만 지원하므로 맞지 않습니다(Tomcat 10.1 이상).")),
         Some(Api::Jakarta) if v.0 < 11 && need.servlet.is_some_and(|s| s >= (6, 1)) => Some(format!("이 프로젝트는 서블릿 6.1을 씁니다. Tomcat {name}에는 없습니다(Tomcat 11 필요).")),
         Some(Api::Jakarta) if (v.0, v.1) < (10, 1) && need.servlet.is_some_and(|s| s >= (6, 0)) => Some(format!("이 프로젝트는 서블릿 6.0을 씁니다. Tomcat {name}에는 없습니다(Tomcat 10.1 이상).")),
         _ => None,
@@ -178,7 +178,7 @@ fn api_problem(v: Version, need: &Need) -> Option<String> {
 pub fn tomcat_problem(v: Version, need: &Need, jdk: Option<u32>) -> Option<String> {
     api_problem(v, need).or_else(|| {
         let java = tomcat_java(v);
-        jdk.filter(|&jdk| jdk < java).map(|jdk| format!("Tomcat {}은(는) 자바 {java} 이상에서 돕니다. 지금 프로젝트 JDK는 {jdk}입니다.", short_version(v)))
+        jdk.filter(|&jdk| jdk < java).map(|jdk| format!("Tomcat {}은(는) 자바 {java} 이상에서 실행됩니다. 지금 프로젝트 JDK는 {jdk}입니다.", short_version(v)))
     })
 }
 
@@ -249,11 +249,11 @@ pub fn java_options_problem(options: &[String]) -> Option<String> {
     args_problem(options).or_else(|| {
         options.iter().find_map(|option| {
             if !option.starts_with('-') {
-                return Some(format!("자바 선택 사항은 -로 시작해야 합니다: {option} (예: -Xmx1g -Dspring.profiles.active=local)"));
+                return Some(format!("자바 옵션은 -로 시작해야 합니다: {option} (예: -Xmx1g -Dspring.profiles.active=local)"));
             }
             let name = option.split(['=', ':']).next().unwrap_or("");
             let ours = matches!(name, "-jar" | "-cp" | "-classpath" | "--class-path" | "-p" | "--module-path" | "-m" | "--module" | "-Djava.io.tmpdir") || name.starts_with("-Dcatalina.");
-            ours.then(|| format!("이 선택 사항은 Cypher가 정하므로 쓸 수 없습니다: {option}"))
+            ours.then(|| format!("이 옵션은 Cypher가 정하므로 쓸 수 없습니다: {option}"))
         })
     })
 }

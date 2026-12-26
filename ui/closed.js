@@ -149,7 +149,7 @@ async function reopenOnce(record) {
   } else {
     // 되살리지 못했다(그 프로필이 지금 설정에 없음 등): 기록을 지우지 않고 돌려놓는다(말없이 사라지지 않게).
     save([record, ...load().filter((other) => other.ref !== record.ref)]);
-    notice('다시 열지 못했습니다', `${record.label}: 이 항목을 되살릴 수 없습니다(프로필을 찾지 못함 등). 기록은 그대로 둡니다.`);
+    notice('다시 열지 못했습니다', `${record.label}: 이 항목을 복원할 수 없습니다(프로필을 찾지 못함 등). 기록은 그대로 둡니다.`);
   }
   return item;
 }
@@ -168,12 +168,12 @@ export function showClosed() {
   const rows = list.map((record) => {
     const row = make('div', 'row');
     const use = make('button', 'row-title', `${api.icon(record)} ${record.label}`);
-    const where = record.group ? `◆ ${record.group}` : api.baseName(record.cwd || '');
+    const where = record.group ? api.placeMark(record.group) : api.baseName(record.cwd || '');
     use.title = `${api.kindLabel(record)} · ${where}\n${record.cwd || ''}`;
     use.onclick = () => { close(); reopen(record); };
     const note = make('span', 'row-note', `${where} · ${when(record.at)}`);
     const remove = make('button', 'close', '×');
-    remove.title = '목록에서 지우기';
+    remove.title = '목록에서 제거';
     remove.onclick = () => { save(load().filter((other) => other.ref !== record.ref)); close(); showClosed(); };
     row.append(use, note, remove);
     return row;

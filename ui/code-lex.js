@@ -187,7 +187,7 @@ const FILE_BADGES = (() => {
 /** 사람이 읽는 언어 이름(상태 줄에 보인다). */
 export const LANG_NAMES = {
   rust: 'Rust', java: 'Java', kotlin: 'Kotlin', js: 'JavaScript/TypeScript', vue: 'Vue', html: 'HTML', xml: 'XML', css: 'CSS', go: 'Go', python: 'Python',
-  c: 'C/C++', csharp: 'C#', sql: 'SQL', shell: '셸', batch: '배치 파일', powershell: 'PowerShell', json: 'JSON', yaml: 'YAML', toml: 'TOML', ini: '설정', groovy: 'Groovy',
+  c: 'C/C++', csharp: 'C#', sql: 'SQL', shell: '셸', batch: '배치 파일', powershell: 'PowerShell', json: 'JSON', yaml: 'YAML', toml: 'TOML', ini: '설정 파일', groovy: 'Groovy',
   docker: 'Dockerfile', markdown: 'Markdown', plain: '텍스트',
 };
 

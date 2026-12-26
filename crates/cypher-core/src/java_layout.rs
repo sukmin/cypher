@@ -42,7 +42,7 @@ fn patterns(value: Option<&str>) -> Vec<String> {
 pub fn read_classpath(text: &str) -> Result<Vec<ClasspathEntry>, String> {
     let root = parse_xml(text)?;
     if root.name != "classpath" {
-        return Err(".classpath의 맨 위 요소가 classpath가 아닙니다".into());
+        return Err(".classpath의 최상위 요소가 classpath가 아닙니다".into());
     }
     Ok(root
         .children_named("classpathentry")
@@ -110,7 +110,7 @@ pub fn drive_path(text: &str) -> Option<String> {
 pub fn read_eclipse_project(text: &str) -> Result<EclipseProject, String> {
     let root = parse_xml(text)?;
     if root.name != "projectDescription" {
-        return Err(".project의 맨 위 요소가 projectDescription이 아닙니다".into());
+        return Err(".project의 최상위 요소가 projectDescription이 아닙니다".into());
     }
     let natures = root.child("natures").map(|n| n.children_named("nature").map(|e| e.text.trim().to_string()).collect()).unwrap_or_default();
     let links = root
@@ -563,7 +563,7 @@ pub fn args_problem(args: &[String]) -> Option<String> {
     }
     args.iter().find_map(|arg| {
         if arg.is_empty() || arg.chars().any(char::is_control) {
-            return Some("빈 인자나 제어 문자가 든 인자는 넘기지 않습니다".into());
+            return Some("빈 인자나 제어 문자가 든 인자는 쓸 수 없습니다".into());
         }
         if let Some(bad) = arg.chars().find(|c| CMD_SPECIAL.contains(c)) {
             return Some(format!("실행 인자에 이 글자는 쓸 수 없습니다: {bad} (명령 해석기가 다르게 읽습니다)"));
@@ -583,12 +583,12 @@ pub fn parse_run(args: &[String]) -> Result<RunRequest, String> {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "-encoding" => {
-                let name = rest.next().filter(|n| n.len() <= 40 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).ok_or("-encoding 뒤에 인코딩 이름을 적어 주세요(예: -encoding MS949)")?;
+                let name = rest.next().filter(|n| n.len() <= 40 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).ok_or("-encoding 뒤에 인코딩 이름을 입력하세요(예: -encoding MS949)")?;
                 encoding = Some(name.clone());
             }
             "--compile" => return Ok(RunRequest { what: RunWhat::Compile, encoding, java }),
             "--test" => {
-                let target = rest.next().ok_or("테스트할 클래스를 적어 주세요")?;
+                let target = rest.next().ok_or("테스트할 클래스를 입력하세요")?;
                 let (class, method) = target.split_once('#').map_or((target.as_str(), None), |(c, m)| (c, Some(m)));
                 if !class_name(class) || method.is_some_and(|m| !class_name(m) || m.contains('.')) {
                     return Err(format!("테스트할 클래스 이름이 올바르지 않습니다: {target}"));
@@ -596,14 +596,14 @@ pub fn parse_run(args: &[String]) -> Result<RunRequest, String> {
                 return Ok(RunRequest { what: RunWhat::Test(class.into(), method.map(String::from)), encoding, java });
             }
             "-jar" | "-cp" | "-classpath" | "--class-path" | "-p" | "--module-path" | "-m" | "--module" => {
-                return Err(format!("이 선택 사항은 쓸 수 없습니다: {arg} (클래스패스는 Cypher가 정합니다)"));
+                return Err(format!("이 옵션은 쓸 수 없습니다: {arg} (클래스패스는 Cypher가 정합니다)"));
             }
             flag if flag.starts_with('-') => java.push(flag.to_string()),
             class if class_name(class) => return Ok(RunRequest { what: RunWhat::Main(class.into(), rest.cloned().collect()), encoding, java }),
             other => return Err(format!("main 클래스 이름이 올바르지 않습니다: {other} (예: com.example.Main)")),
         }
     }
-    Err("실행할 main 클래스를 적어 주세요(예: com.example.Main 인자1)".into())
+    Err("실행할 main 클래스를 입력하세요(예: com.example.Main 인자1)".into())
 }
 
 /// javac의 `-source`·`-target`에 줄 판: 그 JDK가 받는 가장 낮은 판보다 낮으면 올린다(9~11은 6, 12~19는 7, 20부터 8).

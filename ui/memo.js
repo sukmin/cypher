@@ -346,7 +346,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
     found = normalizeEol(found);
     if (found === $text.value) { lastStored = found; return; }
     if (storeTimer || textComposing || $text.value !== lastStored) {
-      setStatus('임시 저장 파일이 밖에서 바뀌었지만, 이 메모에서 고치는 중이라 읽어 오지 않았습니다.');
+      setStatus('임시 저장 파일이 다른 곳에서 바뀌었지만, 이 메모에서 수정하는 중이라 읽어 오지 않았습니다.');
       return;
     }
     const scroll = $text.scrollTop, from = $text.selectionStart, to = $text.selectionEnd, direction = $text.selectionDirection;
@@ -610,7 +610,7 @@ export function createMemo(item, host, saved = {}, onChange = () => {}) {
         $text.setSelectionRange(at, Math.min(value.length, at + 1));
         $text.focus();
       }
-      setStatus(`JSON 형식이 틀렸습니다${where}: ${err.message}`);
+      setStatus(`JSON 형식이 올바르지 않습니다${where}: ${err.message}`);
     }
   }
 

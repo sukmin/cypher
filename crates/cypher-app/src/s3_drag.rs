@@ -454,7 +454,7 @@ impl Stream {
             let ranged = response.status() == 206
                 && response.header("content-range").is_some_and(|range| range.trim().starts_with(&format!("bytes {from}-")));
             if !ranged {
-                return Err("저장소가 이어 받기를 지원하지 않습니다. 처음부터 다시 받아 주세요.".into());
+                return Err("저장소가 이어서 다운로드하기를 지원하지 않습니다. 처음부터 다시 다운로드해 주세요.".into());
             }
         }
         Ok(Box::new(response.into_reader()))
@@ -528,7 +528,7 @@ impl ISequentialStream_Impl for Stream_Impl {
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(err) => {
                     state.reader = None;
-                    shared.fail(&self.key, &format!("다운로드하다가 끊겼습니다: {err}"));
+                    shared.fail(&self.key, &format!("다운로드하는 중에 연결이 끊겼습니다: {err}"));
                     return STG_E_READFAULT;
                 }
             }
@@ -720,7 +720,7 @@ fn drag(shared: &Arc<Shared>) -> Result<bool, String> {
     // SAFETY: 본창의 줄(STA)에서 OLE 끌기를 한다. 이미 초기화돼 있으면 횟수만 는다.
     unsafe {
         let _ = OleInitialize(None);
-        let data = data_object_in_mta(shared.clone()).map_err(|e| format!("끌기를 시작하지 못했습니다: {}", e.message()))?;
+        let data = data_object_in_mta(shared.clone()).map_err(|e| format!("끌어다 놓기를 시작하지 못했습니다: {}", e.message()))?;
         let source: IDropSource = DropSource { shared: shared.clone() }.into();
         // 끌기를 시작한 누르기를 받은 웹뷰의 창(웹뷰 프로세스의 것, 입력 상태는 본창의 줄과 같이 씀)이 마우스를 잡고 있다.
         // 그대로 두면 OLE의 끌기 창이 마우스 움직임을 받지 못해 커서가 다른 창으로 가도 놓을 곳이 바뀌지 않고, 놓아도 취소된다.
@@ -735,7 +735,7 @@ fn drag(shared: &Arc<Shared>) -> Result<bool, String> {
         } else if result == DRAGDROP_S_CANCEL {
             Ok(false)
         } else {
-            Err(format!("끌기를 하지 못했습니다(0x{:08X}).", result.0 as u32))
+            Err(format!("끌어다 놓지 못했습니다(0x{:08X}).", result.0 as u32))
         }
     }
 }
@@ -817,7 +817,7 @@ fn track(app: AppHandle, handle: u32, shared: Arc<Shared>) {
             // 다시 시작됨) 그 알림은 영영 오지 않는다: 남은 일을 거두고 끝낸다(그러지 않으면 이 작업이 취소할 때까지 계속 돈다).
             if end.is_none() && released && !settled {
                 shared.cancel();
-                return Err(listing_error.unwrap_or_else(|| "탐색기가 복사를 마치지 않고 끝났습니다.".into()));
+                return Err(listing_error.unwrap_or_else(|| "탐색기가 복사를 완료하지 않고 종료되었습니다.".into()));
             }
             let finished = matches!(end, Some(End::Done)) || (end.is_none() && settled);
             match end {

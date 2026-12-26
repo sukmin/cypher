@@ -223,7 +223,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   sideHead.append(make('span', '', '파일'),
     button('+파일', '새 파일', () => newEntry(false)),
     button('+폴더', '새 폴더', () => newEntry(true)),
-    button('⟳', '나무 새로 고침', () => relist(true)));
+    button('⟳', '트리 새로 고침', () => relist(true)));
   const treeEl = make('div', 'code-tree rust-tree');
   treeEl.tabIndex = 0;
   side.append(sideHead, treeEl);
@@ -233,7 +233,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   const banner = make('div', 'rust-banner');
   banner.hidden = true;
   const editors = make('div', 'rust-editors');
-  const noneEl = make('div', 'rust-none', '왼쪽 나무에서 파일을 고르세요.');
+  const noneEl = make('div', 'rust-none', '왼쪽 트리에서 파일을 선택하세요.');
   editors.append(noneEl);
   const statusEl = make('div', 'rust-status');
   const panel = make('div', 'rust-panel');
@@ -586,7 +586,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (!tab.view) continue;
       // 거짓: 기다리는 사이 탭이 닫혔거나(편집기가 없어짐) 5초가 넘도록 조합 중이다. 조합 중이면 반쯤 친 글로 돌지 않게 멈춘다.
       if ((await whenNotComposing(tab.view)) === false && tabs.includes(tab) && tab.view?.composing) {
-        setStatus(`"${nameOf(tab.path)}"에서 한글을 치는 중이라 실행하지 않았습니다. 다 친 뒤 다시 실행하세요.`);
+        setStatus(`"${nameOf(tab.path)}"에서 한글을 입력하는 중이라 실행하지 않았습니다. 입력을 마친 뒤 다시 실행하세요.`);
         return false;
       }
     }
@@ -658,7 +658,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     const zone = emptyZone(make, {
       title: P.label,
       hint: P.texts.emptyHint,
-      pick: { label: '프로젝트 열기…', tip: '프로젝트 폴더 고르기', action: pickProject },
+      pick: { label: '프로젝트 열기…', tip: '프로젝트 폴더 선택', action: pickProject },
       path: { placeholder: '프로젝트 폴더 경로', action: (path) => openProject(path) },
     });
     const box = zone.node.querySelector('.empty-box');
@@ -683,7 +683,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       open.append(make('b', '', nameOf(path)), make('span', '', path));
       open.title = path;
       open.onclick = () => openProject(path);
-      const drop = button('×', '목록에서 빼기', () => { forgetRecent(path); row.remove(); }, 'rust-recent-x');
+      const drop = button('×', '목록에서 제거', () => { forgetRecent(path); row.remove(); }, 'rust-recent-x');
       row.append(open, drop);
       section.append(row);
     }
@@ -704,7 +704,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
   async function openProject(given, { restoring = false, created = false } = {}) {
     const path = norm(cleanPath(given));
     if (!absolute(path)) {
-      if (!restoring) renderEmpty('전체 경로를 적어 주세요(예: C:\\work\\hello).');
+      if (!restoring) renderEmpty('전체 경로를 입력하세요(예: C:\\work\\hello).');
       return false;
     }
     let info;
@@ -847,7 +847,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         notifySoon(true);
         refocus();
       }),
-      button('분석 없이 열기(편집만)', '문법 강조와 편집만 합니다. 도구 줄에서 나중에 분석을 켤 수 있습니다', () => {
+      button('분석 없이 열기', '구문 강조와 편집만 사용합니다. 나중에 도구 모음에서 분석을 켤 수 있습니다', () => {
         analysis = 'off';
         paintTrust();
         paintChip();
@@ -976,14 +976,14 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       const now = Date.now();
       crashes = [...crashes.filter((at) => now - at < CRASH_KEEP), now];
       const tail = String(exit.stderr || '').trim().split('\n').slice(-6).join('\n');
-      serverNote = `${exit.code != null ? `종료 코드 ${exit.code}` : '끝남'}${tail ? `\n${tail}` : ''}`;
+      serverNote = `${exit.code != null ? `종료 코드 ${exit.code}` : '종료됨'}${tail ? `\n${tail}` : ''}`;
       if (CRASH_RULES.some(([span, limit]) => crashes.filter((at) => now - at < span).length >= limit)) {
         server = 'failed';
-        setStatus('분석 서버가 거듭 멈춰 다시 띄우지 않습니다. 도구 줄의 [다시 시작]을 누르세요.');
+        setStatus('분석 서버가 반복해서 종료되어 다시 시작하지 않습니다. 도구 모음의 [다시 시작]을 누르세요.');
       } else {
         server = 'idle';
         const delay = RESTART_DELAYS[Math.min(crashes.length, RESTART_DELAYS.length) - 1];
-        setStatus(`분석 서버가 멈췄습니다. ${delay / 1000}초 뒤에 다시 띄웁니다.`);
+        setStatus(`분석 서버가 종료되었습니다. ${delay / 1000}초 뒤에 다시 시작합니다.`);
         restartTimer = setTimeout(maybeStart, delay);
       }
     }
@@ -1050,18 +1050,18 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     } else if (server === 'ready') {
       ({ text, tip, tone } = P.lsp.chipReady(ph, lsp));
     } else if (server === 'error') {
-      text = '분석 서버를 띄우지 못했습니다';
+      text = '분석 서버를 시작하지 못했습니다';
       tip = serverNote;
       tone = 'fail';
       action = P.lsp.errorAction?.(serverNote, ph) || ['다시 시도', restartServer];
     } else if (server === 'failed') {
-      text = '분석 서버가 거듭 멈췄습니다';
+      text = '분석 서버가 반복해서 종료되었습니다';
       tip = serverNote;
       tone = 'fail';
       action = ['다시 시작', restartServer];
     } else if (server === 'resting') {
-      text = '분석 쉬는 중';
-      tip = '오래 보이지 않아 분석 서버를 내렸습니다. 다시 보이면 띄웁니다.';
+      text = '분석 일시 중지';
+      tip = '오래 표시되지 않아 분석 서버를 종료했습니다. 다시 표시되면 시작합니다.';
     }
     $chip.textContent = text;
     $chip.title = tip;
@@ -1234,7 +1234,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         rows.push(row);
       }
       if (left <= 0) {
-        rows.push(make('div', 'rust-prob-none', `문제가 너무 많아 앞의 ${MAX_PROBLEM_ROWS}개만 보입니다.`));
+        rows.push(make('div', 'rust-prob-none', `문제가 너무 많아 앞의 ${MAX_PROBLEM_ROWS}개만 표시합니다.`));
         break;
       }
     }
@@ -1374,7 +1374,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       { label: '이름 바꾸기… (F2)', action: () => renameEntry(path), disabled: isRoot },
       { label: '삭제 (Delete)', action: () => deleteEntry(path), disabled: isRoot },
       { label: '탐색기에서 보기', action: () => reveal(path) },
-      { label: '나무 새로 고침', action: () => relist(true) },
+      { label: '트리 새로 고침', action: () => relist(true) },
     ]);
   }
 
@@ -1474,17 +1474,17 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     const loss = inside.some((tab) => tab.dirty) ? '\n저장하지 않은 변경도 함께 사라집니다.' : '';
     const link = entryOf(path)?.link === true;
     const question = link
-      ? `"${nameOf(path)}"은(는) 링크입니다. 링크만 지우고, 가리키는 ${entryOf(path)?.dir ? '폴더는' : '파일은'} 그대로 둡니다.\n지울까요?${loss}`
+      ? `"${nameOf(path)}"은(는) 링크입니다. 링크만 삭제하고, 가리키는 ${entryOf(path)?.dir ? '폴더는' : '파일은'} 그대로 둡니다.\n삭제할까요?${loss}`
       : `"${nameOf(path)}"을(를) 휴지통으로 보낼까요?${loss}`;
     if (!confirm(question)) return;
-    const failed = (err) => setStatus(/^취소/.test(String(err)) ? String(err) : `지우지 못했습니다: ${err}`);
+    const failed = (err) => setStatus(/^취소/.test(String(err)) ? String(err) : `삭제하지 못했습니다: ${err}`);
     let result;
     try {
       result = await invoke('rust_remove', { root, path, permanent: false });
     } catch (err) {
       // 휴지통이 없는 드라이브일 때만 아주 지울지 묻는다. 휴지통이 있는데 보내지 못한 것(잠긴 파일 등)은 그 까닭만 알린다.
       if (!String(err).startsWith('trash-unavailable')) { failed(err); return; }
-      if (!confirm(`"${nameOf(path)}"이(가) 있는 드라이브에는 휴지통이 없습니다(네트워크·이동식 드라이브).\n아주 지울까요? 되돌릴 수 없습니다.`)) return;
+      if (!confirm(`"${nameOf(path)}"이(가) 있는 드라이브에는 휴지통이 없습니다(네트워크·이동식 드라이브).\n영구적으로 삭제할까요? 되돌릴 수 없습니다.`)) return;
       try {
         result = await invoke('rust_remove', { root, path, permanent: true });
       } catch (again) {
@@ -1494,8 +1494,8 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     }
     P.lsp.touched?.(ph, [{ path, type: 3 }]);
     await closeInside(path);
-    setStatus(result?.link ? `링크를 지웠습니다(가리키던 곳은 그대로입니다): ${nameOf(path)}`
-      : result?.trashed ? `휴지통으로 보냈습니다: ${nameOf(path)}` : `아주 지웠습니다: ${nameOf(path)}`);
+    setStatus(result?.link ? `링크를 삭제했습니다(가리키던 곳은 그대로입니다): ${nameOf(path)}`
+      : result?.trashed ? `휴지통으로 보냈습니다: ${nameOf(path)}` : `영구적으로 삭제했습니다: ${nameOf(path)}`);
     selected = '';
     await relist(true);
     notifySoon(true);
@@ -1711,7 +1711,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       noneEl.textContent = tab.error ? `열 수 없습니다: ${tab.error}` : '읽는 중…';
     } else {
       noneEl.hidden = !!tab;
-      noneEl.textContent = note || (root ? '왼쪽 나무에서 파일을 고르세요.' : '');
+      noneEl.textContent = note || (root ? '왼쪽 트리에서 파일을 선택하세요.' : '');
     }
     if (tab?.view && tab.place) {
       tab.place = false;
@@ -1742,7 +1742,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       close.title = tab.dirty ? '저장하지 않은 변경 · 닫기' : '닫기';
       close.onclick = (ev) => { ev.stopPropagation(); closeTab(tab); };
       el.append(close);
-      el.title = `${tab.path}${tab.dirty ? '\n저장하지 않은 변경이 있습니다' : ''}${tab.deleted ? '\n디스크에서 지워졌습니다' : ''}${tab.readonly ? '\n읽기 전용' : ''}${tab.preview ? '\n미리 보기: 다른 라이브러리 파일을 열면 바뀝니다(두 번 누르면 계속 열어 둡니다)' : ''}`;
+      el.title = `${tab.path}${tab.dirty ? '\n저장하지 않은 변경이 있습니다' : ''}${tab.deleted ? '\n디스크에서 삭제되었습니다' : ''}${tab.readonly ? '\n읽기 전용' : ''}${tab.preview ? '\n미리보기: 다른 라이브러리 파일을 열면 바뀝니다(더블클릭하면 계속 열어 둡니다)' : ''}`;
       el.onclick = () => activate(tab, { focus: true });
       el.ondblclick = () => pinTab(tab);
       el.onmousedown = (ev) => { if (ev.button === 1) ev.preventDefault(); };
@@ -1792,10 +1792,10 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     if (!discard && tab.view && tab.dirty && !tab.readonly) {
       const name = nameOf(tab.path);
       if (autosave && !tab.deleted && tab.conflict == null) {
-        if (!(await save(tab)) && !confirm(`"${name}"을(를) 저장하지 못했습니다. 그래도 닫을까요? 고친 내용은 사라집니다.`)) return false;
-      } else if (confirm(`"${name}"에 저장하지 않은 변경이 있습니다. 저장하고 닫을까요?${tab.conflict != null ? '\n(디스크의 바뀐 내용을 덮어씁니다)' : tab.deleted ? '\n(지워진 파일을 다시 만듭니다)' : ''}`)) {
+        if (!(await save(tab)) && !confirm(`"${name}"을(를) 저장하지 못했습니다. 그래도 닫을까요? 수정한 내용은 사라집니다.`)) return false;
+      } else if (confirm(`"${name}"에 저장하지 않은 변경이 있습니다. 저장하고 닫을까요?${tab.conflict != null ? '\n(디스크의 바뀐 내용을 덮어씁니다)' : tab.deleted ? '\n(삭제된 파일을 다시 만듭니다)' : ''}`)) {
         if (!(await save(tab, { force: true }))) return false;
-      } else if (!confirm(`"${name}"을(를) 저장하지 않고 닫을까요? 고친 내용은 사라집니다.`)) {
+      } else if (!confirm(`"${name}"을(를) 저장하지 않고 닫을까요? 수정한 내용은 사라집니다.`)) {
         return false;
       }
     }
@@ -1828,7 +1828,7 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
     if (!tab.view) return false;
     if (!tab.dirty && !(explicit && tab.deleted)) return true;
     if (tab.conflict != null && !force) {
-      if (!explicit || !confirm(`"${nameOf(tab.path)}"이(가) 디스크에서 바뀌었습니다(다른 곳에서 고침).\n내 것으로 덮어쓸까요?`)) { paintBanner(); return false; }
+      if (!explicit || !confirm(`"${nameOf(tab.path)}"이(가) 디스크에서 바뀌었습니다(다른 곳에서 수정함).\n내 변경 내용으로 덮어쓸까요?`)) { paintBanner(); return false; }
       force = true;
     }
     // 지워진 파일: 사용자가 직접 저장(Ctrl+S, [저장해서 다시 만들기])할 때만 다시 만든다. 자동 저장은 지워진 탭을 건너뛴다.
@@ -1863,11 +1863,11 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
         if (text.startsWith('changed-on-disk')) {
           const [now] = await invoke('rust_stamps', { root, paths: [tab.path] }).catch(() => [null]);
           tab.conflict = now ?? 0;
-          setStatus(`"${nameOf(tab.path)}"이(가) 디스크에서 바뀌어 저장하지 않았습니다. 편집기 위의 띠에서 고르세요.`);
+          setStatus(`"${nameOf(tab.path)}"이(가) 디스크에서 바뀌어 저장하지 않았습니다. 편집기 위의 알림에서 선택하세요.`);
         } else if (text.startsWith('deleted-on-disk')) {
           // 밖에서 지운 파일을 자동 저장이 말없이 되살리지 않는다: '지워짐' 띠로 알린다.
           tab.deleted = true;
-          setStatus(`"${nameOf(tab.path)}"이(가) 디스크에서 지워져 저장하지 않았습니다. 다시 만들려면 편집기 위의 [저장해서 다시 만들기]를 누르세요.`);
+          setStatus(`"${nameOf(tab.path)}"이(가) 디스크에서 삭제되어 저장하지 않았습니다. 다시 만들려면 편집기 위의 [저장해서 다시 만들기]를 누르세요.`);
         } else {
           setStatus(`"${nameOf(tab.path)}"을(를) 저장하지 못했습니다: ${text}`);
         }
@@ -2005,9 +2005,9 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (tab.conflict != null) {
         tone = 'warn';
         // 띠의 버튼을 누르면 띠가 다시 그려지며 초점이 BODY로 간다: 누른 뒤 편집기로 초점을 돌려준다(refocus).
-        parts.push(make('span', '', '디스크의 파일이 바뀌었습니다(다른 곳에서 고침). 이 탭에는 저장하지 않은 변경이 있습니다.'),
-          button('디스크 내용 읽기', '고친 것을 버리고 디스크의 내용을 읽습니다(Ctrl+Z로 되돌릴 수 있습니다)', () => { reloadFromDisk(tab, { discard: true }).finally(refocus); }),
-          button('내 것 유지', '디스크의 내용을 무시하고, 다음에 저장할 때 내 것으로 덮어씁니다', () => {
+        parts.push(make('span', '', '디스크의 파일이 바뀌었습니다(다른 곳에서 수정함). 이 탭에는 저장하지 않은 변경이 있습니다.'),
+          button('디스크 내용 불러오기', '수정한 내용을 버리고 디스크의 내용을 불러옵니다(Ctrl+Z로 되돌릴 수 있습니다)', () => { reloadFromDisk(tab, { discard: true }).finally(refocus); }),
+          button('내 변경 유지', '디스크의 내용을 무시하고, 다음에 저장할 때 내 변경 내용으로 덮어씁니다', () => {
             tab.stamp = tab.conflict;
             tab.conflict = null;
             paintBanner();
@@ -2016,18 +2016,18 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
           }));
       } else if (tab.deleted) {
         tone = 'warn';
-        parts.push(make('span', '', '디스크에서 지워진 파일입니다.'),
+        parts.push(make('span', '', '디스크에서 삭제된 파일입니다.'),
           button('저장해서 다시 만들기', '', () => { save(tab, { explicit: true }).finally(refocus); }),
           button('탭 닫기', '', () => { closeTab(tab, { discard: true }).finally(refocus); }));
       } else if (tab.unreadable) {
         tone = 'warn';
-        parts.push(make('span', '', `디스크의 파일이 바뀌었지만 읽을 수 없어 앞의 내용을 보입니다. ${tab.unreadable.why}`));
+        parts.push(make('span', '', `디스크의 파일이 바뀌었지만 읽을 수 없어 이전 내용을 표시합니다. ${tab.unreadable.why}`));
       } else if (tab.lossy) {
         parts.push(make('span', '', '읽지 못한 글자가 있어 읽기 전용으로 열었습니다.'));
       } else if (tab.readonly) {
         parts.push(make('span', '', P.texts.libraryBanner(tab)));
       } else if (tab.large) {
-        parts.push(make('span', '', '큰 파일이라 문법 강조와 분석 없이 열었습니다.'));
+        parts.push(make('span', '', '큰 파일이라 구문 강조와 분석 없이 열었습니다.'));
       }
     }
     banner.hidden = !parts.length;
@@ -2094,14 +2094,14 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       { label: '프로젝트 폴더를 탐색기에서 열기', action: () => invoke('link_open', { target: root, cwd: root, openFile: false, line: null, col: null }).catch(() => {}) },
       ...(editOnly ? [] : [
         analysis === 'on'
-          ? { label: '분석 끄기(편집만)', action: () => turnOff() }
+          ? { label: '분석 끄기', action: () => turnOff() }
           : { label: '분석 켜기', action: () => turnOn() },
         { label: '분석 서버 다시 시작', action: () => restartServer(), disabled: analysis !== 'on' || !isTrusted(root) },
       ]),
-      { label: '모두 저장 (Ctrl+S는 지금 파일)', action: () => saveAll() },
+      { label: '모두 저장', action: () => saveAll() },
       { caption: '분석' },
       { label: `${options.inlayHints ? '✓ ' : ''}인레이 힌트 보기`, action: () => { options.inlayHints = !options.inlayHints; hints.hintsToggled(); notifySoon(true); } },
-      { label: `${options.formatOnSave ? '✓ ' : ''}저장할 때 포맷`, action: () => { options.formatOnSave = !options.formatOnSave; notifySoon(true); } },
+      { label: `${options.formatOnSave ? '✓ ' : ''}저장할 때 서식 지정`, action: () => { options.formatOnSave = !options.formatOnSave; notifySoon(true); } },
       { label: '파일 찾기…  (Ctrl+P)', action: () => nav.files() },
       { label: '심벌 찾기…  (Ctrl+T)', action: () => nav.symbols(current?.view || null), disabled: !ide.lsp() },
     ]);
@@ -2274,15 +2274,15 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (counts.error) parts.push(`오류 ${counts.error}`);
       if (counts.warning) parts.push(`경고 ${counts.warning}`);
       const unsaved = tabs.filter((tab) => tab.dirty).length;
-      if (unsaved) parts.push(`저장 안 함 ${unsaved}`);
+      if (unsaved) parts.push(`저장 안 됨 ${unsaved}`);
       if (server === 'starting') parts.push('분석 서버 시작 중');
       else if (busy()) parts.push(P.lsp.busyText(ph, lsp));
       else if (!parts.length) {
         if (editOnly) parts.push('편집만');
         else if (analysis === 'off') parts.push('분석 꺼짐');
         else if (!isTrusted(root)) parts.push('신뢰 확인 필요');
-        else if (server === 'failed' || server === 'error') parts.push('분석 서버 멈춤');
-        else if (server === 'resting') parts.push('분석 쉬는 중');
+        else if (server === 'failed' || server === 'error') parts.push('분석 서버 중지됨');
+        else if (server === 'resting') parts.push('분석 일시 중지');
         else if (server === 'ready') parts.push('문제 없음');
       }
       return parts.join(' · ');
@@ -2329,12 +2329,12 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       const list = (pick) => left.filter(pick).slice(0, 5).map((tab) => nameOf(tab.path)).join(', ');
       const overwrite = list((tab) => tab.conflict != null);
       const recreate = list((tab) => tab.deleted && tab.conflict == null);
-      const notes = [overwrite && `\n· ${overwrite}: 디스크의 바뀐 내용을 덮어씁니다`, recreate && `\n· ${recreate}: 지워진 파일을 다시 만듭니다`].filter(Boolean).join('');
+      const notes = [overwrite && `\n· ${overwrite}: 디스크의 바뀐 내용을 덮어씁니다`, recreate && `\n· ${recreate}: 삭제된 파일을 다시 만듭니다`].filter(Boolean).join('');
       if (confirm(`저장하지 않은 파일이 ${left.length}개 있습니다(${names}).${notes}\n저장하고 닫을까요?`)) {
         const ok = (await Promise.all(left.map((tab) => save(tab, { force: true })))).every(Boolean);
-        return ok || confirm('저장하지 못한 파일이 있습니다. 그래도 닫을까요? 고친 내용은 사라집니다.');
+        return ok || confirm('저장하지 못한 파일이 있습니다. 그래도 닫을까요? 수정한 내용은 사라집니다.');
       }
-      return confirm('저장하지 않고 닫을까요? 고친 내용은 사라집니다.');
+      return confirm('저장하지 않고 닫을까요? 수정한 내용은 사라집니다.');
     },
     dispose() {
       disposed = true;

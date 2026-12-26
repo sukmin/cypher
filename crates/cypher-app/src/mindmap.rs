@@ -170,7 +170,7 @@ pub async fn mindmap_pdf(
     height: f64,
     target: Option<String>,
 ) -> Result<Option<String>, String> {
-    let webview = app.get_webview("main").ok_or("본창이 없습니다")?;
+    let webview = app.get_webview("main").ok_or("메인 창을 찾지 못했습니다")?;
     let inches = |px: f64| (px / 96.0).clamp(1.0, MAX_PAGE_INCHES);
     tauri::async_runtime::spawn_blocking(move || {
         let reply = crate::browser::webview_cdp(

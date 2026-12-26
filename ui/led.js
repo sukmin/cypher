@@ -12,7 +12,8 @@ const PITCH = 13; // 숫자 하나의 너비와 사이
 export function createLed(places = 2) {
   const el = document.createElement('span');
   el.className = 'led';
-  el.setAttribute('role', 'img');
+  el.setAttribute('role', 'button'); // 누르면 작업 중인 세션의 목록이 뜬다(main.js)
+  el.tabIndex = 0;
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', `-1 -1 ${PITCH * places + 1} 20`);
   svg.setAttribute('aria-hidden', 'true');

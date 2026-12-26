@@ -89,12 +89,12 @@ export const megabytes = (size) => `${Math.round(size / 1048576)}MB`;
 
 /** Temurin JDK를 받아 설치한다(사용자가 버튼을 눌렀을 때만). 설치한 폴더를 돌려준다. 다른 판을 받는 중이면 오류. */
 export function installTemurin(api, major, onLine = () => {}) {
-  if (installing) return installing.major === major ? installing.promise : Promise.reject(`Temurin ${installing.major} 설치가 진행 중입니다. 끝난 뒤에 다시 해 주세요.`);
+  if (installing) return installing.major === major ? installing.promise : Promise.reject(`Temurin ${installing.major} 설치가 진행 중입니다. 끝난 뒤에 다시 시도하세요.`);
   const channel = new api.Channel();
   const state = { major, percent: '', promise: null };
   channel.onmessage = (line) => {
     const percent = /\((\d+%)\)/.exec(String(line))?.[1];
-    state.percent = percent || (/^푸는 중/.test(line) ? '푸는 중' : state.percent);
+    state.percent = percent || (/^압축을 푸는 중/.test(line) ? '압축 해제 중' : state.percent);
     onLine(String(line));
     changed();
   };
@@ -144,7 +144,7 @@ async function choose(host, home, note) {
   writeMap(CHOSEN_KEY, host.root(), home);
   await refreshJdk(host, { fresh: true, restart: true });
   const now = host.data.tools?.project;
-  host.setStatus(note || (now ? `프로젝트 JDK: 자바 ${now.version} (${now.home}). 다음 실행부터 이 JDK를 씁니다.` : '프로젝트 JDK가 없습니다.'));
+  host.setStatus(note || (now ? `프로젝트 JDK: 자바 ${now.version} (${now.home}). 다음 실행부터 이 JDK를 사용합니다.` : '프로젝트 JDK가 없습니다.'));
 }
 
 /** Temurin을 받아 이 프로젝트의 JDK로 쓴다. 설치해 이 프로젝트에 골랐으면 참(빈 화면에서 받았거나 받는 동안 다른 프로젝트를 열었으면 고르지 않는다). */
@@ -186,10 +186,10 @@ export async function registerJdk(host, path) {
 }
 
 async function removeJdk(host, jdk, done) {
-  if (!confirm(`Cypher가 받은 JDK를 지울까요?\n\n자바 ${jdk.version}\n${jdk.home}\n\n필요하면 다시 설치할 수 있습니다.`)) return;
+  if (!confirm(`Cypher가 설치한 JDK를 삭제할까요?\n\n자바 ${jdk.version}\n${jdk.home}\n\n필요하면 다시 설치할 수 있습니다.`)) return;
   try {
     await host.invoke('java_jdk_remove', { home: jdk.home });
-    host.setStatus(`지웠습니다: 자바 ${jdk.version}`);
+    host.setStatus(`삭제했습니다: 자바 ${jdk.version}`);
   } catch (err) {
     host.setStatus(String(err));
   }
@@ -198,7 +198,7 @@ async function removeJdk(host, jdk, done) {
   done?.();
 }
 
-const SOURCE = { listed: '추가한 폴더', JAVA_HOME: 'JAVA_HOME', PATH: 'PATH', found: '설치된 것', cypher: 'Cypher가 받은 Temurin' };
+const SOURCE = { listed: '추가한 폴더', JAVA_HOME: 'JAVA_HOME', PATH: 'PATH', found: '설치된 JDK', cypher: 'Cypher가 설치한 Temurin' };
 export const jdkLine = (jdk) => `${jdk.compiler ? 'JDK' : 'JRE'} ${jdk.major} (${jdk.version}) — ${SOURCE[jdk.source] || jdk.source}`;
 
 /** JDK 목록: 고르기, 없는 판의 Temurin 설치, 폴더 추가, 정리. ev는 누른 자리. done은 목록이 바뀐 뒤 부를 것. */
@@ -213,7 +213,7 @@ export async function showJdkMenu(host, ev, done) {
   const jdks = tools.jdks.filter((jdk) => jdk.compiler && jdk.major >= 8).sort((a, b) => a.major - b.major);
   const items = [];
   if (root) {
-    items.push({ caption: `프로젝트 JDK${want ? ` (프로젝트의 자바 판: ${want})` : ''}` });
+    items.push({ caption: `프로젝트 JDK${want ? ` (프로젝트의 자바 버전: ${want})` : ''}` });
     items.push({ label: `${chosen ? '　' : '✓ '}자동 선택${!chosen && tools.project ? ` (JDK ${tools.project.major})` : ''}`, action: () => choose(host, '') });
     for (const jdk of jdks) {
       items.push({ label: `${chosen && lowerPath(jdk.home) === chosen ? '✓ ' : '　'}${jdkLine(jdk)}`, action: () => choose(host, jdk.home) });
@@ -230,7 +230,7 @@ export async function showJdkMenu(host, ev, done) {
     for (const row of missing) items.push({ label: `Temurin ${row.major} 설치 (${megabytes(row.size)})`, action: () => installForProject(host, row.major).then(() => done?.()) });
   }
   items.push({ caption: '관리' }, { label: 'JDK 폴더 추가…', action: () => addFolder(host, done) });
-  for (const home of listedJdks()) items.push({ label: `목록에서 제외: ${home}`, action: () => { setListed(listedJdks().filter((each) => lowerPath(each) !== lowerPath(home))); forgetTools(); changed(); done?.(); } });
+  for (const home of listedJdks()) items.push({ label: `목록에서 제거: ${home}`, action: () => { setListed(listedJdks().filter((each) => lowerPath(each) !== lowerPath(home))); forgetTools(); changed(); done?.(); } });
   for (const jdk of jdks.filter((each) => each.source === 'cypher')) items.push({ label: `삭제: Temurin ${jdk.major} (${jdk.version})`, action: () => removeJdk(host, jdk, done) });
   host.api.showMenu(at, items);
 }
@@ -253,10 +253,10 @@ function paintJdk(host) {
   if (!tools || !node) return;
   const jdk = tools.project;
   const want = wantedJava(host);
-  node.textContent = installing ? `Temurin ${installing.major} ${installing.percent || '받는 중'}` : jdk ? `JDK ${jdk.major}` : 'JDK 없음';
+  node.textContent = installing ? `Temurin ${installing.major} ${installing.percent || '다운로드 중'}` : jdk ? `JDK ${jdk.major}` : 'JDK 없음';
   node.title = [
     jdk ? `프로젝트 JDK: 자바 ${jdk.version}\n${jdk.home}` : '프로젝트 JDK가 없습니다.',
-    want ? `프로젝트의 자바 판: ${want}` : '프로젝트의 자바 판: 알 수 없음',
+    want ? `프로젝트의 자바 버전: ${want}` : '프로젝트의 자바 버전: 알 수 없음',
     tools.server ? `분석 서버용 자바: ${tools.server.version}\n${tools.server.home}` : `분석 서버용 자바(${tools.server_min} 이상): 없음`,
     '누르면 JDK 목록을 엽니다',
   ].join('\n\n');
@@ -273,7 +273,7 @@ function paintNotice(host, tools) {
   const jdk = tools.project;
   const chosen = textIn(CHOSEN_KEY, root);
   if (installing) {
-    host.notice(`Temurin ${installing.major} JDK를 받아 설치하는 중입니다. ${installing.percent}`, [['취소', '받기를 그만둡니다', () => cancelInstall(host.api)]], { keep: true });
+    host.notice(`Temurin ${installing.major} JDK를 다운로드해 설치하는 중입니다. ${installing.percent}`, [['취소', '설치를 취소합니다', () => cancelInstall(host.api)]], { keep: true });
     return;
   }
   let text = '';
@@ -282,7 +282,7 @@ function paintNotice(host, tools) {
   else if (want && jdk.major < want) text = `이 프로젝트는 자바 ${want}입니다. 지금 쓰는 JDK ${withRo(jdk.major)}는 분석이 맞지 않고 실행이 실패할 수 있습니다.`;
   // 사용자가 일부러 고른 JDK면 더 높은 것은 알리지 않는다.
   else if (want && want >= 8 && jdk.major > want && !chosen) text = `이 프로젝트는 자바 ${want}입니다. 지금은 JDK ${withRo(jdk.major)} 분석·실행합니다.`;
-  if (want > tools.known_java) text = `${text}${text ? ' ' : ''}분석 서버는 자바 ${tools.known_java}까지만 압니다.`;
+  if (want > tools.known_java) text = `${text}${text ? ' ' : ''}분석 서버는 자바 ${tools.known_java}까지만 지원합니다.`;
   const key = `${want || 0}:${jdk?.major || 0}`;
   if (!text || (!tools.chosen_problem && textIn(QUIET_KEY, root) === key)) {
     if (!host.data.otherNotice?.()) host.notice('', []);
@@ -292,8 +292,8 @@ function paintNotice(host, tools) {
   const same = want && tools.jdks.some((each) => each.compiler && each.major === want);
   // 권할 것: 같은 판. JDK가 모자라거나 없으면 표에 있는 더 높은 판이라도. 판을 모르면 분석 서버도 함께 돌릴 수 있는 판.
   const row = same ? null : temurinFor(tools, want || tools.server_min, !jdk || jdk.major < want);
-  if (row) buttons.push([`Temurin ${row.major} 설치`, `adoptium.net의 Eclipse Temurin ${row.version} JDK(${megabytes(row.size)})를 GitHub에서 받아 sha256을 확인한 뒤 Cypher 폴더에 설치하고, 이 프로젝트의 JDK로 씁니다`, () => installForProject(host, row.major)]);
-  buttons.push(['JDK 선택…', '찾은 JDK 목록에서 고릅니다', (ev) => showJdkMenu(host, ev)]);
+  if (row) buttons.push([`Temurin ${row.major} 설치`, `adoptium.net의 Eclipse Temurin ${row.version} JDK(${megabytes(row.size)})를 GitHub에서 다운로드해 SHA-256을 확인한 뒤 Cypher 폴더에 설치하고, 이 프로젝트의 JDK로 씁니다`, () => installForProject(host, row.major)]);
+  buttons.push(['JDK 선택…', '찾은 JDK 목록에서 선택합니다', (ev) => showJdkMenu(host, ev)]);
   buttons.push(['닫기', '이 프로젝트에서는 다시 알리지 않습니다', () => { if (tools.chosen_problem) writeMap(CHOSEN_KEY, root, ''); else writeMap(QUIET_KEY, root, key); refreshJdk(host, { restart: 'project' }); }]);
   host.notice(text, buttons);
 }

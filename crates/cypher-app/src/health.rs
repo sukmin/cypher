@@ -75,7 +75,7 @@ fn probe(url: &str, expect: &Expect, contains: &str, timeout: Duration, insecure
                 (Some(String::from_utf8_lossy(&bytes).into_owned()), cut)
             }
             Err(e) => {
-                let problem = if is_timeout(&e) { timeout_text(timeout) } else { format!("HTTP {code} · 본문을 받다 끊겼습니다") };
+                let problem = if is_timeout(&e) { timeout_text(timeout) } else { format!("HTTP {code} · 본문을 받는 중에 연결이 끊겼습니다") };
                 return failed(problem, Some(code), started);
             }
         }

@@ -398,7 +398,7 @@ pub fn check_contradictions(files: &[(PathBuf, &str)], facts: &ProjectFacts, out
                 "contradiction",
                 p,
                 Some(*l),
-                format!("서로 대체되는 도구가 함께 나옵니다: {} — 이어 붙여 읽히므로 Claude가 어느 쪽을 쓸지 헷갈릴 수 있습니다", names.join(", ")),
+                format!("서로 대체되는 도구가 함께 나옵니다: {} — 함께 읽히므로 Claude가 어느 쪽을 쓸지 헷갈릴 수 있습니다", names.join(", ")),
             ));
         }
         // package.json과 비교 (JS 도구만)
@@ -412,7 +412,7 @@ pub fn check_contradictions(files: &[(PathBuf, &str)], facts: &ProjectFacts, out
                             "tool-mismatch",
                             p,
                             Some(*l),
-                            format!("지시는 `{tool}`을(를) 말하지만 package.json에는 {}만 있습니다", in_deps.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ")),
+                            format!("지시에는 `{tool}`이(가) 나오지만 package.json에는 {}만 있습니다", in_deps.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", ")),
                         ));
                     }
                 }
@@ -474,7 +474,7 @@ static DEAD_RULES: LazyLock<Vec<DeadRule>> = LazyLock::new(|| {
         },
         DeadRule { what: "끝 쉼표", re: r(r"trailing[ -]commas?|후행\s*쉼표|끝\s*쉼표"), covered_by: &[Prettier, Eslint], unless: None },
         DeadRule { what: "import 정렬", re: r(r"(?:sort|order)(?:ed)?\s+imports?|imports?\s+(?:order|sort)|import\s*정렬|임포트\s*정렬"), covered_by: &[Eslint, PyFormatter], unless: None },
-        DeadRule { what: "끝 공백·마지막 줄바꿈", re: r(r"trailing[ -]whitespace|final[ -]newline|끝\s*공백|마지막\s*줄바꿈"), covered_by: &[EditorConfig, Prettier], unless: None },
+        DeadRule { what: "끝 공백·마지막 줄 바꿈", re: r(r"trailing[ -]whitespace|final[ -]newline|끝\s*공백|마지막\s*줄\s*바꿈"), covered_by: &[EditorConfig, Prettier], unless: None },
         DeadRule { what: "커밋 메시지 형식", re: r(r"conventional[ -]commits?|커밋\s*메시지\s*(?:형식|규칙)"), covered_by: &[Commitlint], unless: None },
         DeadRule { what: "엄격 모드", re: r(r"strict[ -]?mode|strict\s*모드|strict\s*:\s*true"), covered_by: &[TsStrict], unless: None },
     ]
@@ -506,7 +506,7 @@ pub fn check_dead_rules(path: &Path, text: &str, facts: &ProjectFacts, out: &mut
                         "dead-rule",
                         path,
                         Some(l.no),
-                        format!("{} 규칙 — `{file}`이(가) 이미 강제할 수 있습니다. 설정이 같다면 지시에서 빼서 매 세션 토큰을 아끼세요", rule.what),
+                        format!("{} 규칙 — `{file}`이(가) 이미 강제할 수 있습니다. 설정이 같다면 지시에서 제거해 매 세션 토큰을 절약하세요", rule.what),
                     )
                     .with_fix(Fix::DeleteLine { path: path.to_path_buf(), line: l.no, expect: l.text.to_string() }),
                 );

@@ -37,7 +37,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// 실행 환경이 든 폴더와 그 안의 실행 파일.
 pub const FOLDER: &str = "cypher-db";
 const PROGRAM: &str = "cypher-db.exe";
-const MISSING: &str = "DB 실행 환경(cypher-db 폴더)이 cypher.exe 옆에 없습니다. 배포 묶음(zip)의 cypher-db 폴더를 cypher.exe와 같은 폴더에 풀어 주세요.";
+const MISSING: &str = "DB 실행 환경(cypher-db 폴더)이 cypher.exe 옆에 없습니다. 배포 압축 파일(zip)의 cypher-db 폴더를 cypher.exe와 같은 폴더에 풀어 주세요.";
 
 /// 처음 가져오는 줄 수와 한 번에 더 가져오는 줄 수.
 const PAGE: u32 = 500;
@@ -109,7 +109,7 @@ fn pick_driver(dir: &Path, info: &ConnInfo) -> Result<(Driver, Vec<String>), Str
         list[0].clone()
     } else {
         list.iter().find(|d| d.version == info.driver).cloned().ok_or_else(|| {
-            format!("드라이버 {} 버전이 없습니다. 접속 정보에서 다른 버전을 고르세요(있는 버전: {}).", info.driver, list.iter().map(|d| d.version.as_str()).collect::<Vec<_>>().join(", "))
+            format!("드라이버 {} 버전이 없습니다. 접속 정보에서 다른 버전을 선택하세요(있는 버전: {}).", info.driver, list.iter().map(|d| d.version.as_str()).collect::<Vec<_>>().join(", "))
         })?
     };
     let base = dir.join("drivers");
@@ -190,7 +190,7 @@ fn read_answer(line: &[u8]) -> Option<(u64, Value)> {
     }
     let digits = line[HEAD.len()..].iter().take_while(|b| b.is_ascii_digit()).count();
     let id = std::str::from_utf8(&line[HEAD.len()..HEAD.len() + digits]).ok()?.parse().ok()?;
-    Some((id, json!({ "id": id, "ok": false, "error": { "message": "DB의 답을 읽지 못했습니다. 실행은 끝났을 수 있으니 결과를 확인해 주세요.", "unread": true } })))
+    Some((id, json!({ "id": id, "ok": false, "error": { "message": "DB의 응답을 읽지 못했습니다. 실행은 끝났을 수 있으니 결과를 확인해 주세요.", "unread": true } })))
 }
 
 /// 떠 있는 중계 프로그램. 없거나 죽었으면 새로 띄운다.
@@ -212,7 +212,7 @@ fn host() -> Result<Arc<Host>, String> {
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("DB 실행 환경을 띄우지 못했습니다({}): {e}", dir.join(PROGRAM).display()))?;
+        .map_err(|e| format!("DB 실행 환경을 시작하지 못했습니다({}): {e}", dir.join(PROGRAM).display()))?;
     let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         return Err("DB 실행 환경과 연결하지 못했습니다.".into());
@@ -259,12 +259,12 @@ fn host() -> Result<Arc<Host>, String> {
     };
     let hello = host.call(json!({ "op": "hello" }), Some(Duration::from_secs(30))).map_err(|e| {
         stop(&host);
-        format!("DB 실행 환경이 답하지 않습니다: {}", e.message)
+        format!("DB 실행 환경이 응답하지 않습니다: {}", e.message)
     })?;
     // 앱과 실행 환경은 같은 판이어야 한다. 업데이트를 설치하고 아직 다시 시작하지 않았으면 옛 앱이 새 실행 환경을 띄운다.
     if hello["version"].as_str() != Some(HOST_VERSION) {
         stop(&host);
-        return Err("DB 실행 환경이 이 Cypher와 맞지 않습니다. Cypher를 다시 시작해 주세요(업데이트를 설치했으면 다시 시작해야 새 버전이 켜집니다).".into());
+        return Err("DB 실행 환경이 이 Cypher와 맞지 않습니다. Cypher를 다시 시작해 주세요(업데이트를 설치했으면 다시 시작해야 새 버전이 적용됩니다).".into());
     }
     *slot = Some(host.clone());
     Ok(host)
@@ -287,7 +287,7 @@ impl Host {
     }
 
     fn send(&self, id: u64, line: &mut String, wait: Option<Duration>, held: Option<MutexGuard<'_, bool>>) -> Result<Value, Failure> {
-        let stopped = || Failure::host("DB 실행 환경이 멈췄습니다. 다시 접속해 주세요.");
+        let stopped = || Failure::host("DB 실행 환경이 종료되었습니다. 다시 접속해 주세요.");
         if self.dead.load(Ordering::SeqCst) {
             return Err(stopped());
         }
@@ -305,7 +305,7 @@ impl Host {
         }
         let answer = match wait {
             Some(wait) => receiver.recv_timeout(wait).map_err(|e| match e {
-                mpsc::RecvTimeoutError::Timeout => Failure { message: "DB 서버가 답하지 않습니다.".into(), ..Failure::default() },
+                mpsc::RecvTimeoutError::Timeout => Failure { message: "DB 서버가 응답하지 않습니다.".into(), ..Failure::default() },
                 mpsc::RecvTimeoutError::Disconnected => stopped(),
             }),
             None => receiver.recv().map_err(|_| stopped()),
@@ -424,11 +424,11 @@ impl Drop for Opening {
 pub fn stop_host() -> Result<(), String> {
     let mut slot = lock(&HOST);
     if connected() > 0 {
-        return Err("DB에 접속해 있습니다. 접속을 끊은 뒤 다시 해 주세요.".into());
+        return Err("DB에 접속해 있습니다. 접속을 끊은 뒤 다시 시도해 주세요.".into());
     }
     // 접속하는 쪽은 이 수를 올린 뒤에 중계 프로그램을 찾으므로(HOST 잠금), 여기서 0이면 내려도 접속이 끊기지 않는다.
     if OPENING.load(Ordering::SeqCst) > 0 {
-        return Err("DB에 접속하는 중입니다. 잠시 뒤에 다시 해 주세요.".into());
+        return Err("DB에 접속하는 중입니다. 잠시 뒤에 다시 시도해 주세요.".into());
     }
     if let Some(host) = slot.take() {
         host.dead.store(true, Ordering::SeqCst);
@@ -468,7 +468,7 @@ fn told(session: &Session, failure: Failure) -> String {
     if session.dialect == Dialect::Sqlite && !session.lost.load(Ordering::SeqCst) {
         return format!("{}{}", failure.message, sqlite_hint(&failure));
     }
-    if session.lost.load(Ordering::SeqCst) && !failure.message.contains(LOST) && !failure.message.contains("실행 환경이 멈췄습니다") {
+    if session.lost.load(Ordering::SeqCst) && !failure.message.contains(LOST) && !failure.message.contains("실행 환경이 종료되었습니다") {
         format!("{LOST} 커밋하지 않은 변경은 서버가 되돌렸습니다. ({})", failure.message.lines().next().unwrap_or("").trim())
     } else {
         failure.message
@@ -648,11 +648,11 @@ fn properties(info: &ConnInfo, driver: &Driver) -> Result<HashMap<String, String
 fn connect_hint(info: &ConnInfo, failure: &Failure) -> &'static str {
     let text = &failure.message;
     if info.kind == MYSQL && text.contains("Public Key Retrieval") {
-        "\n서버가 암호화 접속(TLS)을 받지 않는 경우입니다. 믿을 수 있는 망이라면 접속 정보의 추가 속성에 allowPublicKeyRetrieval=true 를 적어 보세요."
+        "\n서버가 암호화 접속(TLS)을 받지 않는 경우입니다. 신뢰할 수 있는 네트워크라면 접속 정보의 추가 속성에 allowPublicKeyRetrieval=true를 입력해 보세요."
     } else if info.kind == ORACLE && matches!(failure.code, 28040 | 3134) {
         "\n서버와 드라이버의 버전이 맞지 않는 경우입니다. 접속 정보에서 드라이버 버전을 바꿔 보세요."
     } else if info.kind == ORACLE && matches!(failure.code, 12505 | 12514) {
-        "\n서비스 이름과 SID 가운데 맞는 쪽을 골랐는지 확인하세요."
+        "\n서비스 이름과 SID 중 맞는 쪽을 선택했는지 확인하세요."
     } else if info.kind == SQLITE {
         sqlite_hint(failure)
     } else {
@@ -663,7 +663,7 @@ fn connect_hint(info: &ConnInfo, failure: &Failure) -> &'static str {
 /// SQLite의 오류에 덧붙이는 도움말. 오류 번호의 아래 한 바이트가 큰 갈래다(그 위는 자세한 까닭).
 fn sqlite_hint(failure: &Failure) -> &'static str {
     match failure.code & 0xff {
-        5 | 6 => "\n다른 프로그램(또는 다른 DB 항목)이 이 파일에 쓰고 있거나 커밋하지 않은 변경을 두고 있습니다. 그쪽을 끝낸 뒤 다시 실행하세요.",
+        5 | 6 => "\n다른 프로그램(또는 다른 DB 항목)이 이 파일에 쓰고 있거나 커밋하지 않은 변경이 있습니다. 그 작업을 끝낸 뒤 다시 실행하세요.",
         8 => "\n읽기 전용으로 열었거나 파일에 쓸 권한이 없습니다.",
         9 => "\n실행을 중지했습니다.",
         26 => "\nSQLite DB 파일이 아니거나 암호화된 파일입니다.",
@@ -931,7 +931,7 @@ pub async fn db_connect(app: tauri::AppHandle, id: String, password: Option<Stri
             // 접속하는 사이에 화면이 새로 떴다: 이 접속을 아는 화면이 없으니 닫는다.
             if !lock(&SESSIONS).contains_key(&handle) {
                 discard(&made.session);
-                return Err("화면이 새로 떠서 접속을 닫았습니다. 다시 접속해 주세요.".into());
+                return Err("화면이 새로 고쳐져 접속을 끊었습니다. 다시 접속해 주세요.".into());
             }
             let idle_minutes = idle_limit().as_secs().div_ceil(60);
             Ok(Connected { handle, info: opened.info, product: made.product, driver: made.driver, user: made.user, schema: made.schema, zone: made.zone, zone_note: made.zone_note, idle_minutes })
@@ -1508,17 +1508,17 @@ pub async fn db_run(handle: u32, source: String, start: usize, end: usize, mode:
         }
         refuse_read_only(&session, &statements)?;
         if let Some((statement, name)) = statements.iter().find_map(|statement| statement.unbound(dialect).map(|name| (statement, name))) {
-            return Err(format!("값이 정해지지 않은 자리({name})가 있습니다. SQLite는 이것을 NULL로 보므로 실행하지 않았습니다. 값을 직접 적어 주세요: {}", head(&statement.text)));
+            return Err(format!("값이 지정되지 않은 바인드 변수({name})가 있습니다. SQLite는 이것을 NULL로 보므로 실행하지 않았습니다. 값을 직접 입력해 주세요: {}", head(&statement.text)));
         }
         if !confirmed {
             let confirm: Vec<Ask> = statements
                 .iter()
                 .filter_map(|statement| {
                     let reason = match statement.risk(dialect)? {
-                        Risk::NoWhere => "WHERE가 없어 테이블의 모든 줄이 바뀌거나 지워집니다.",
-                        Risk::Drop if dialect == Dialect::Sqlite => "객체를 지웁니다(DROP). 커밋하면 되돌릴 수 없습니다.",
-                        Risk::Drop => "객체를 지웁니다(DROP). 되돌릴 수 없습니다.",
-                        Risk::Truncate => "테이블의 모든 줄을 지웁니다(TRUNCATE). 되돌릴 수 없습니다.",
+                        Risk::NoWhere => "WHERE가 없어 테이블의 모든 행이 변경되거나 삭제됩니다.",
+                        Risk::Drop if dialect == Dialect::Sqlite => "객체를 삭제합니다(DROP). 커밋하면 되돌릴 수 없습니다.",
+                        Risk::Drop => "객체를 삭제합니다(DROP). 되돌릴 수 없습니다.",
+                        Risk::Truncate => "테이블의 모든 행을 삭제합니다(TRUNCATE). 되돌릴 수 없습니다.",
                     };
                     Some(Ask { text: head(&statement.text), reason })
                 })
@@ -1557,7 +1557,7 @@ pub async fn db_run(handle: u32, source: String, start: usize, end: usize, mode:
         }
         let undone = settle(&session, touched_session, failed_call);
         if let Some(problem) = done.last_mut().and_then(|one| one.error.as_mut()).filter(|_| undone) {
-            problem.message.push_str("\n▲ 오류가 나기 전까지 프로시저가 바꾼 것은 되돌렸습니다(롤백).");
+            problem.message.push_str("\n▲ 오류가 발생하기 전까지 프로시저가 변경한 내용은 롤백했습니다.");
         }
         // 앞서 한 변경까지 없어졌거나 커밋된 것을 말없이 넘기지 않는다: 그 뒤의 [커밋]은 할 일이 없어도 성공으로 보인다.
         if let (Some(kind), Some(problem)) = (failed_over, done.last_mut().and_then(|one| one.error.as_mut())) {

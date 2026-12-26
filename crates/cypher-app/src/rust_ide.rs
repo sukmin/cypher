@@ -129,7 +129,7 @@ fn run(mut command: Command, wait: Duration) -> Result<Ran, String> {
                 let _ = child.kill();
                 let _ = child.wait();
                 // 손자 프로세스가 출력을 쥐고 있을 수 있어 읽는 스레드는 기다리지 않는다.
-                return Err("시간 안에 끝나지 않았습니다.".into());
+                return Err("제한 시간 안에 끝나지 않았습니다.".into());
             }
         }
     };
@@ -218,7 +218,7 @@ pub async fn rust_tools_install(root: Option<String>, on_output: Channel<String>
         let dir = root.map(PathBuf::from).filter(|p| p.is_dir()).or_else(home).unwrap_or_else(|| PathBuf::from("."));
         let rustup = tool("rustup");
         if version(&rustup, &dir).is_none() {
-            return Err("rustup이 없습니다. https://rustup.rs 에서 Rust를 설치한 뒤 Cypher를 다시 켜 주세요.".into());
+            return Err("rustup이 없습니다. https://rustup.rs 에서 Rust를 설치한 뒤 Cypher를 다시 시작하세요.".into());
         }
         let mut command = Command::new(rustup);
         command
@@ -231,7 +231,7 @@ pub async fn rust_tools_install(root: Option<String>, on_output: Channel<String>
         if let Some(path) = child_path() {
             command.env("PATH", path);
         }
-        let mut child = command.spawn().map_err(|e| format!("rustup을 띄우지 못했습니다: {e}"))?;
+        let mut child = command.spawn().map_err(|e| format!("rustup을 시작하지 못했습니다: {e}"))?;
         let pump = |pipe: Option<Box<dyn Read + Send>>, channel: Channel<String>| {
             std::thread::spawn(move || {
                 let Some(pipe) = pipe else { return };
@@ -254,7 +254,7 @@ pub async fn rust_tools_install(root: Option<String>, on_output: Channel<String>
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("설치가 20분 안에 끝나지 않아 멈췄습니다.".into());
+                    return Err("설치가 20분 안에 끝나지 않아 중지했습니다.".into());
                 }
             }
         };
@@ -278,7 +278,7 @@ pub async fn rust_new_project(parent: String, name: String, kind: String, vcs: b
         }
         let parent = PathBuf::from(&parent);
         if !parent.is_absolute() || !parent.is_dir() {
-            return Err(format!("만들 곳이 없습니다: {}", parent.display()));
+            return Err(format!("프로젝트를 만들 폴더가 없습니다: {}", parent.display()));
         }
         let target = parent.join(&name);
         if target.exists() {
@@ -639,7 +639,7 @@ pub async fn rust_lsp_start(root: String, on_message: Channel<InvokeResponseBody
             return Err(format!("폴더가 없습니다: {}", root.display()));
         }
         let seat = Seat::take()
-            .ok_or_else(|| format!("분석 서버를 이미 {MAX_SERVERS}개 띄워 두었습니다. 쓰지 않는 Rust 프로젝트 항목을 닫은 뒤 다시 해 주세요."))?;
+            .ok_or_else(|| format!("분석 서버가 이미 {MAX_SERVERS}개 실행 중입니다. 쓰지 않는 Rust 프로젝트 항목을 닫은 뒤 다시 시도하세요."))?;
         let (program, version) = find_analyzer(&root)?;
         let mut command = Command::new(&program);
         command
@@ -651,7 +651,7 @@ pub async fn rust_lsp_start(root: String, on_message: Channel<InvokeResponseBody
         if let Some(path) = child_path() {
             command.env("PATH", path);
         }
-        let child = command.spawn().map_err(|e| format!("rust-analyzer를 띄우지 못했습니다({}): {e}", program.display()))?;
+        let child = command.spawn().map_err(|e| format!("rust-analyzer를 시작하지 못했습니다({}): {e}", program.display()))?;
         let (handle, pid) = relay(child, "rust-analyzer", generation, seat, on_message, None)?;
         Ok(LspStarted { handle, pid, path: program.to_string_lossy().into_owned(), version })
     })
@@ -703,7 +703,7 @@ pub(crate) fn relay(
             if let Some(on_end) = on_end {
                 on_end();
             }
-            return Err("화면이 새로 떠서 분석 서버를 띄우지 않았습니다.".into());
+            return Err("화면이 새로 고쳐져 분석 서버를 시작하지 않았습니다.".into());
         }
         servers.insert(handle, server.clone());
     }
@@ -819,11 +819,11 @@ pub(crate) fn relay(
 /// 화면은 앞의 호출이 끝난 뒤에 다음 호출을 하고(비동기 명령은 겹쳐 돌 수 있다), 그사이 쌓인 것은 한 번에 보낸다.
 #[tauri::command]
 pub async fn rust_lsp_send(handle: u32, messages: Vec<String>) -> Result<(), String> {
-    let server = lock(&SERVERS).get(&handle).cloned().ok_or("분석 서버가 끝났습니다.")?;
+    let server = lock(&SERVERS).get(&handle).cloned().ok_or("분석 서버가 종료되었습니다.")?;
     let input = lock(&server.input);
-    let sender = input.as_ref().ok_or("분석 서버를 끝내는 중입니다.")?;
+    let sender = input.as_ref().ok_or("분석 서버를 종료하는 중입니다.")?;
     for message in messages {
-        sender.send(message.into_bytes()).map_err(|_| "분석 서버가 끝났습니다.".to_string())?;
+        sender.send(message.into_bytes()).map_err(|_| "분석 서버가 종료되었습니다.".to_string())?;
     }
     Ok(())
 }
@@ -1046,7 +1046,7 @@ pub(crate) fn spawn_run(
             let _ = exit_app.emit("session-exit", crate::commands::ExitPayload { id, code });
         },
     )
-    .map_err(|e| format!("{what}를 띄우지 못했습니다({shown}): {e:#}"))?;
+    .map_err(|e| format!("{what}를 시작하지 못했습니다({shown}): {e:#}"))?;
     let pid = session.pid();
     // 작업 개체는 띄운 뒤에야 넣을 수 있다(가상 터미널 쪽이 프로세스를 만든다). 그 틈에 먼저 띄운 자식(rustup 프록시가 띄운
     // 진짜 cargo, 명령 해석기가 띄운 java 등)은 묶음 밖이라, 끝낼 때 프로세스 나무를 먼저 따라간다(Run::kill).
@@ -1062,7 +1062,7 @@ pub(crate) fn spawn_run(
             drop(runs);
             run.kill();
             session.kill();
-            return Err("화면이 새로 떠서 실행하지 않았습니다.".into());
+            return Err("화면이 새로 고쳐져 실행하지 않았습니다.".into());
         }
         runs.insert(id, run);
     }
@@ -1118,7 +1118,7 @@ pub async fn rust_run_reset(app: tauri::AppHandle) -> Result<usize, String> {
 pub(crate) fn canonical_root(root: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(root);
     if !path.is_absolute() {
-        return Err(format!("프로젝트 폴더가 전체 경로가 아닙니다: {root}"));
+        return Err(format!("프로젝트 폴더 경로가 전체 경로가 아닙니다: {root}"));
     }
     let canonical = fs::canonicalize(&path).map_err(|e| format!("프로젝트 폴더가 없습니다({root}): {e}"))?;
     if !canonical.is_dir() {
@@ -1145,7 +1145,7 @@ fn given(root: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 fn outside(path: &Path) -> String {
-    format!("프로젝트 폴더 밖의 파일은 고칠 수 없습니다: {}", path.display())
+    format!("프로젝트 폴더 밖의 파일은 수정할 수 없습니다: {}", path.display())
 }
 
 /// 이미 있는 파일·폴더를 고치거나 지울 때: 정규화한 경로가 뿌리 안(뿌리 자체는 아님)이고 `.git` 안이 아니어야 한다.
@@ -1157,7 +1157,7 @@ fn guard_existing(root: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(outside(&path));
     }
     if core::in_git(root, &canonical) {
-        return Err(".git 폴더 안은 고칠 수 없습니다.".into());
+        return Err(".git 폴더 안은 수정할 수 없습니다.".into());
     }
     Ok(canonical)
 }
@@ -1180,7 +1180,7 @@ fn guard_entry(root: &Path, path: &str) -> Result<(PathBuf, bool), String> {
         return Err(outside(&given_path));
     }
     if core::in_git(root, &link) {
-        return Err(".git 폴더 안은 고칠 수 없습니다.".into());
+        return Err(".git 폴더 안은 수정할 수 없습니다.".into());
     }
     Ok((link, true))
 }
@@ -1232,7 +1232,7 @@ fn guard_new(root: &Path, path: &str) -> Result<PathBuf, String> {
         target.push(name);
     }
     if core::in_git(root, &target) {
-        return Err(".git 폴더 안은 고칠 수 없습니다.".into());
+        return Err(".git 폴더 안은 수정할 수 없습니다.".into());
     }
     Ok(target)
 }
@@ -1446,14 +1446,14 @@ fn to_trash(path: &str, owner: Option<isize>) -> Trash {
     if result != 0 {
         // 흔한 것은 까닭을 말로 적는다(0x20: 다른 프로그램이 열고 있음, 0x5: 권한 없음).
         let why = match result {
-            0x20 | 0x21 => "다른 프로그램이 쓰고 있습니다, ",
+            0x20 | 0x21 => "다른 프로그램에서 사용 중입니다, ",
             0x5 => "권한이 없습니다, ",
             _ => "",
         };
         return Trash::Failed(format!("{why}Windows 오류 코드 0x{result:X}"));
     }
     if Path::new(path).symlink_metadata().is_ok() {
-        return Trash::Failed("일부만 휴지통으로 갔습니다(남은 파일이 쓰이고 있을 수 있습니다)".into());
+        return Trash::Failed("일부만 휴지통으로 옮겼습니다(남은 파일은 다른 프로그램에서 사용 중일 수 있습니다)".into());
     }
     Trash::Done
 }
@@ -1463,7 +1463,7 @@ fn remove_link(link: &Path) -> Result<(), String> {
     use std::os::windows::fs::FileTypeExt;
     let kind = fs::symlink_metadata(link).map_err(err)?.file_type();
     // 폴더를 가리키는 링크·정션은 폴더 지우기(RemoveDirectory)로 링크만 지운다. remove_dir_all은 쓰지 않는다(안을 따라갈 수 있다).
-    if kind.is_symlink_dir() { fs::remove_dir(link) } else { fs::remove_file(link) }.map_err(|e| format!("링크를 지우지 못했습니다: {e}"))
+    if kind.is_symlink_dir() { fs::remove_dir(link) } else { fs::remove_file(link) }.map_err(|e| format!("링크를 삭제하지 못했습니다: {e}"))
 }
 
 /// 파일·폴더를 지운다(`rust_remove`의 본체, `owner`는 Windows가 확인 창을 띄울 때의 본창).
@@ -1482,7 +1482,7 @@ fn remove_entry(root: &str, path: &str, permanent: bool, owner: Option<isize>) -
     if has_trash(&text) {
         return match to_trash(&text, owner) {
             Trash::Done => Ok(Removed { trashed: true, link: false }),
-            Trash::Aborted => Err(format!("취소했습니다: 휴지통에 넣을 수 없는 것이라(휴지통 크기보다 큼 등) Windows가 영구 삭제를 물었습니다. 지우지 않았습니다: {path}")),
+            Trash::Aborted => Err(format!("취소했습니다. 휴지통에 넣을 수 없는 항목이라(휴지통 크기보다 큼 등) 삭제하지 않았습니다: {path}")),
             Trash::Failed(why) => Err(format!("휴지통으로 보내지 못했습니다({why}): {path}")),
         };
     }
@@ -1490,7 +1490,7 @@ fn remove_entry(root: &str, path: &str, permanent: bool, owner: Option<isize>) -
         return Err(format!("{NO_TRASH}: 휴지통이 없는 드라이브입니다: {path}"));
     }
     let meta = fs::symlink_metadata(&target).map_err(err)?;
-    if meta.is_dir() { fs::remove_dir_all(&target) } else { fs::remove_file(&target) }.map_err(|e| format!("지우지 못했습니다: {e}"))?;
+    if meta.is_dir() { fs::remove_dir_all(&target) } else { fs::remove_file(&target) }.map_err(|e| format!("삭제하지 못했습니다: {e}"))?;
     Ok(Removed { trashed: false, link: false })
 }
 

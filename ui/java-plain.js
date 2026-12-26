@@ -32,8 +32,8 @@ export function layoutWarning(ph) {
   const layout = layoutOf(ph);
   if (!layout) return null;
   const lines = [];
-  if (layout.needs_servlet && !ph.data.launchedTomcat) lines.push('서블릿 API(톰캣의 servlet-api.jar)가 없어 javax.servlet·jakarta.servlet을 쓰는 코드가 오류로 보이고 컴파일되지 않습니다. 도구 줄의 [톰캣] 버튼에서 고르거나 설치하세요.');
-  if (layout.unresolved?.length) lines.push(`찾지 못한 것: ${layout.unresolved.join(', ')}. 이것을 쓰는 코드는 오류로 보입니다.`);
+  if (layout.needs_servlet && !ph.data.launchedTomcat) lines.push('서블릿 API(톰캣의 servlet-api.jar)가 없어 javax.servlet·jakarta.servlet을 쓰는 코드가 오류로 보이고 컴파일되지 않습니다. 도구 모음의 [톰캣] 버튼에서 선택하거나 설치하세요.');
+  if (layout.unresolved?.length) lines.push(`찾지 못한 것: ${layout.unresolved.join(', ')}. 이것을 쓰는 코드는 오류로 표시됩니다.`);
   if (!lines.length) return null;
   return { text: layout.unresolved?.length ? '분석 준비됨(빠진 라이브러리 있음)' : '분석 준비됨(서블릿 API 없음)', tip: lines.join('\n') };
 }
@@ -69,9 +69,9 @@ export function directSpec(ph, deps) {
     program: 'java',
     presets,
     placeholder: 'main 클래스와 인자 (예: com.example.Main 하나 둘)',
-    argsTip: '모든 소스를 컴파일한 뒤 실행할 main 클래스와 인자. 앞에 자바 선택 사항(-Xmx1g, -Dkey=값)이나 소스 인코딩(-encoding MS949)을 적을 수 있습니다. % ^ ! " & | < > ( ) 는 쓸 수 없습니다. Enter: 실행',
+    argsTip: '모든 소스를 컴파일한 뒤 실행할 main 클래스와 인자. 앞에 자바 옵션(-Xmx1g, -Dkey=값)이나 소스 인코딩(-encoding MS949)을 입력할 수 있습니다. % ^ ! " & | < > ( ) 는 쓸 수 없습니다. Enter: 실행',
     emptyHint: '실행할 main 클래스를 입력하세요(예: com.example.Main).',
-    stopTip: '실행 중인 프로그램을 끝냅니다 (Shift+F5)',
+    stopTip: '실행 중인 프로그램을 중지합니다 (Shift+F5)',
     strip: /^java(?:\.exe)?$/i,
     start: async (invoke, base) => {
       const started = await invoke('java_direct_start', { root: base.root, jdk: (await deps.jdk()) || null, tomcat: (await deps.tomcat()) || null, args: base.args, cols: base.cols, rows: base.rows, onOutput: base.onOutput });

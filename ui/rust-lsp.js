@@ -38,7 +38,7 @@ export class LspError extends Error {
 
 /** 응답이 왔지만 그사이 문서가 바뀌어 쓸 수 없는 답(requestFor). */
 export class StaleError extends LspError {
-  constructor() { super(CODES.ContentModified, '문서가 바뀌어 답을 버렸습니다'); }
+  constructor() { super(CODES.ContentModified, '문서가 바뀌어 응답을 사용하지 않았습니다'); }
 }
 
 /** 1단계에서 실제로 구현한 클라이언트 기능. 2단계는 use()로 더한다. */
@@ -149,8 +149,8 @@ export function wellFormed(text) {
 
 /** rust-analyzer가 보내는 진행 제목을 화면 글로. 모르는 제목은 그대로. */
 const TITLES = {
-  indexing: '인덱싱', fetching: '프로젝트 정보 읽기', 'building cratégraph': '크레이트 관계 만들기', 'building crategraph': '크레이트 관계 만들기',
-  'building build-artifacts': '빌드 스크립트 실행', 'loading proc-macros': '매크로 불러오기', 'roots scanned': '파일 훑기',
+  indexing: '인덱싱', fetching: '프로젝트 정보 읽기', 'building cratégraph': '크레이트 그래프 생성', 'building crategraph': '크레이트 그래프 생성',
+  'building build-artifacts': '빌드 스크립트 실행', 'loading proc-macros': '매크로 불러오기', 'roots scanned': '파일 스캔',
   'cargo check': '검사(cargo check)', 'cargo clippy': '검사(cargo clippy)',
 };
 export const progressTitle = (title) => TITLES[String(title || '').trim().toLowerCase()] || String(title || '');
@@ -283,7 +283,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, launch = null,
     outbox = [];
     tasks.clear();
     docs.clear();
-    for (const [, waiter] of pending) { clearTimeout(waiter.timer); waiter.reject(new LspError(CODES.InternalError, '분석 서버가 끝났습니다')); }
+    for (const [, waiter] of pending) { clearTimeout(waiter.timer); waiter.reject(new LspError(CODES.InternalError, '분석 서버가 종료되었습니다')); }
     pending.clear();
     const expected = expectedExit || was === 'stopping' || was === 'stopped' || message.stopped === true;
     lsp.state = expected ? 'stopped' : 'dead';
@@ -401,7 +401,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, launch = null,
       // 앱 쪽에는 서버가 떠 있을 수 있으니 끝내게 한다(그러지 않으면 앱이 끝날 때까지 남는다).
       if (lsp.state !== 'starting') {
         await invoke('rust_lsp_stop', { handle: lsp.process.handle }).catch(() => {});
-        throw new Error(lsp.state === 'dead' ? '분석 서버가 뜨자마자 끝났습니다' : '분석 서버를 띄우는 중에 멈췄습니다');
+        throw new Error(lsp.state === 'dead' ? '분석 서버가 시작 직후 종료되었습니다' : '분석 서버를 시작하는 중에 중지했습니다');
       }
       handle = lsp.process.handle;
       const rootUri = pathToUri(root);
@@ -416,7 +416,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, launch = null,
         trace: 'off',
         ...(initialize || {}),
       }, { timeout: 60000 });
-      if (lsp.state !== 'starting') throw new Error('분석 서버가 초기화 중에 끝났습니다');
+      if (lsp.state !== 'starting') throw new Error('분석 서버가 초기화 중에 종료되었습니다');
       lsp.serverCapabilities = result?.capabilities || {};
       lsp.serverInfo = result?.serverInfo || null;
       lsp.state = 'ready';
@@ -438,7 +438,7 @@ export function createLsp({ invoke, Channel, root, settings = {}, launch = null,
       post({ jsonrpc: '2.0', method: 'exit', params: null });
       await (sending || Promise.resolve());
       await invoke('rust_lsp_stop', { handle: own }).catch(() => {});
-      for (const [, waiter] of pending) { clearTimeout(waiter.timer); waiter.reject(new LspError(CODES.RequestCancelled, '분석 서버를 끝냈습니다')); }
+      for (const [, waiter] of pending) { clearTimeout(waiter.timer); waiter.reject(new LspError(CODES.RequestCancelled, '분석 서버를 종료했습니다')); }
       pending.clear();
       docs.clear();
       tasks.clear();

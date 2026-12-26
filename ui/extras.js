@@ -70,7 +70,7 @@ export function showSnippets() {
     use.title = '세션 입력창에 넣기';
     use.onclick = () => { close(); api.pasteText(text); };
     const remove = make('button', 'close', '×');
-    remove.title = '지우기';
+    remove.title = '삭제';
     remove.onclick = () => { list.splice(index, 1); saveSnippets(list); showSnippets(); };
     row.append(use, remove);
     return row;
@@ -87,34 +87,35 @@ export function showSnippets() {
 }
 
 const HELP = [
+  ['루트', '사이드바 맨 위 줄의 +: 워크스페이스를 만들지 않고 바로 세션·항목 열기 · 오른쪽 클릭 → 워크스페이스로 옮기기'],
   ['워크스페이스', '사이드바 위의 [+ 워크스페이스]로 만들기(폴더는 나중에 바꿀 수 없음) · 이름 줄의 +: 세션·항목 추가 · [폴더]: 탐색기에서 열기 · 오른쪽 클릭: 폴더 열기·이름 바꾸기·템플릿으로 저장·삭제'],
-  ['Ctrl+Shift+T·D', '새 세션 (SSH 세션을 보고 있고 마지막에 연 것이 SSH면 그 연결을 옆 탭으로 복제) · 화면 나누기: 항목이나 SSH 탭을 화면 가장자리로 끌어다 놓기'],
+  ['Ctrl+Shift+T·D', '새 세션 (SSH 세션을 보고 있고 마지막에 연 것이 SSH면 그 연결을 옆 탭으로 복제) · 화면 분할: 항목이나 SSH 탭을 화면 가장자리로 끌어다 놓기'],
   ['Ctrl+Shift+W', '세션 닫기'],
-  ['Ctrl+Shift+X', '나란히 보기에서 빼기 (세션은 유지)'],
+  ['Ctrl+Shift+X', '화면에서 숨기기 (세션은 유지)'],
   ['Ctrl+Tab', '다음 세션 (Shift: 이전)'],
   ['Ctrl+Shift+←/→', '나란히 보이는 창 사이 이동'],
   ['Ctrl+Shift+0~9', '북마크: 지금 항목에 숫자 붙이기 (다시 누르면 해제)'],
   ['Ctrl+0~9', '북마크로 이동'],
   ['Ctrl+Shift+N', '다음 대기 세션으로 이동'],
-  ['Ctrl+Shift+K', '빠른 이동: 항목·명령 찾기 (초성 가능: ㄱㅈ → 결제 · 열자마자 Enter: 바로 전 항목)'],
+  ['Ctrl+Shift+K', '빠른 이동: 항목·명령 검색 (초성 가능: ㄱㅈ → 결제 · 열자마자 Enter: 바로 전 항목)'],
   ['Ctrl+Shift+R', '가장 나중에 닫은 항목 다시 열기'],
   ['Ctrl+Shift+F', '화면에서 찾기 (Alt+C: 대/소문자 구분 · Alt+X: 정규식)'],
   ['Ctrl+Shift+A', '알림 기록'],
-  ['Ctrl+Shift+J', '사이드바 줄이기/펴기 (사이드바 위쪽의 « 버튼)'],
-  ['Ctrl+Shift+G', '변경 내용 패널 · 줄을 선택하고(Shift+클릭: 범위) 한마디 적어 Enter: Claude 세션 입력창에 넣기 · 파일 오른쪽 클릭: 되돌리기 · [커밋…]: 선택한 파일만 커밋'],
+  ['Ctrl+Shift+J', '사이드바 접기/펼치기 (사이드바 위쪽의 « 버튼)'],
+  ['Ctrl+Shift+G', '변경 내용 패널 · 줄을 선택하고(Shift+클릭: 범위) 의견을 입력한 뒤 Enter: Claude 세션 입력창에 넣기 · 파일 오른쪽 클릭: 되돌리기 · [커밋…]: 선택한 파일만 커밋'],
   ['Ctrl+Shift+P', '자주 쓰는 프롬프트'],
   ['Ctrl+Shift+O', '새 사이트 항목(브라우저)'],
   ['Ctrl+Shift+H', '새 HTTP 항목'],
   ['Ctrl+Shift+M', '새 메모 항목'],
   ['Ctrl+Shift+E', '프롬프트 편집기 (SSH 세션 제외) · Ctrl+Enter: 입력창에 넣기 · Alt+↑/↓: 보낸 프롬프트 기록'],
-  ['메모: Ctrl+F / Ctrl+R', '찾기 / 바꾸기 (Alt+C 대소문자, Alt+O 단어, Alt+X 정규식)'],
+  ['메모: Ctrl+F / Ctrl+R', '찾기 / 바꾸기 (Alt+C 대/소문자, Alt+O 단어, Alt+X 정규식)'],
   ['메모: Ctrl+S / Ctrl+O', '저장 / 열기 · Ctrl+G: 줄로 이동 · F5: 시간/날짜 · Alt+Z: 줄 바꿈'],
   ['이미지: F / 1 / + / -', '창에 맞춤 / 실제 크기 / 확대 / 축소 · Alt(또는 Ctrl)+휠: 확대·축소 · 드래그: 이동'],
   ['이미지: 휠, ←/→', '이전·다음 이미지 · I: 정보 · Ctrl+C: 복사 · Ctrl+S: 저장 · Ctrl+V: 붙여넣기'],
   ['문서: Ctrl+F / Alt+←', '찾기 / 이전 문서로 · Ctrl+휠, Ctrl+더하기/빼기/0: 글자 크기'],
-  ['TODO', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓·이름 끌기: 옮기기 · Delete: 지우기 · N: 노트 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
-  ['명령', 'Enter·Ctrl+Enter: 실행 · [■ 멈춤]: 프로세스 끝내기 · [Claude에 넣기]: 명령과 출력 끝부분을 세션 입력창에'],
-  ['표', '열 이름 누르기: 정렬 · Ctrl+F: 필터 · 칸 누르기: 전체 값 보기 · 방향키: 칸 이동 · Ctrl+C: 칸 복사 · Ctrl+O: 다른 파일'],
+  ['TODO', 'Space: 체크 · Enter·F2: 편집 · Ctrl+Enter: 아래에 추가 · Tab/Shift+Tab: 들여쓰기/내어쓰기 · Alt+↑/↓·이름 드래그: 옮기기 · Delete: 삭제 · N: 노트 · Ctrl+Z/Y: 되돌리기 · Ctrl+E: 텍스트로 편집'],
+  ['명령', 'Enter·Ctrl+Enter: 실행 · [■ 중지]: 프로세스 종료 · [Claude에 넣기]: 명령과 출력 끝부분을 세션 입력창에'],
+  ['표', '열 이름 클릭: 정렬 · Ctrl+F: 필터 · 셀 클릭: 전체 값 보기 · 방향키: 셀 이동 · Ctrl+C: 셀 복사 · Ctrl+O: 다른 파일'],
   ['코드: Ctrl+클릭 / F12', '정의로 이동 (Ctrl+B) · Ctrl+Alt+B: 구현으로 이동 · Alt+F7: 사용처 찾기 · Alt+←/→(마우스 뒤로·앞으로 버튼): 뒤로·앞으로'],
   ['코드: F8 · [비교]', '바뀐 파일 비교 보기 ↔ 코드 보기 · Ctrl+클릭: 그 줄을 코드에서 보기'],
   ['코드: F7 / Shift+F7', '다음·이전 바뀐 곳으로 (git 기준)'],
@@ -122,25 +123,25 @@ const HELP = [
   ['코드: Ctrl+F / Ctrl+Shift+F', '이 파일에서 찾기 / 프로젝트 전체에서 찾기 · Ctrl+휠: 코드 글자 크기'],
   ['Rust·Java 프로젝트: F12 / Ctrl+Alt+B', '정의로 이동(Ctrl+클릭) / 구현으로 이동 · Ctrl+Shift+F12: 타입 정의로 이동 · Alt+F7·Shift+F12: 사용처 찾기 · Alt+←/→: 뒤로·앞으로'],
   ['Rust·Java 프로젝트: Ctrl+P / Ctrl+T', '파일 찾기 / 심벌 찾기 · Ctrl+F12: 이 파일의 구조 · Ctrl+G: 줄로 이동 · F8, Shift+F8: 다음·이전 문제'],
-  ['Rust·Java 프로젝트: F2 / Alt+Enter', '이름 바꾸기 / 빠른 수정(💡) · Shift+Alt+F: 포맷 · Ctrl+Space: 자동 완성 · Ctrl+Shift+Space: 매개변수 정보 · Ctrl+S: 저장'],
-  ['Rust 프로젝트: F5 / Shift+F5', '고른 실행 구성으로 cargo 실행(실행·테스트·검사·빌드·직접 입력) / 멈춤 · 줄 번호 옆 ▶: 그 테스트·main만 실행 · 출력의 위치(src\\main.rs:3:5) 누르기: 그 자리로'],
-  ['Java 프로젝트: F5 / Shift+F5', '고른 실행 구성으로 실행(Maven: 실행·테스트·컴파일·패키지·clean·직접 입력, 순수 자바·Eclipse: 실행·컴파일·직접 입력, 웹 프로젝트: 톰캣에서 실행) / 멈춤(Spring Boot 앱·톰캣까지 모두 끝냄) · 줄 번호 옆 ▶: 그 main·테스트만 실행 · 출력의 컴파일 오류·스택 줄 누르기: 그 자리로'],
-  ['SSH 세션', '이름 줄의 + → "+ SSH 세션…": 저장한 서버나 ~/.ssh/config의 호스트에 접속(사용자 이름·비밀번호도 저장 가능) · 탭 오른쪽 클릭: 세션 닫기·세션 복제 · 탭을 화면 가장자리로 드래그: 나눠 보기 · 다른 SSH 창의 탭 줄로 드래그: 그 창으로 옮기기 · [가−]/[가+](Ctrl+휠): 글자 크기(크기 숫자 클릭: 기본으로)'],
-  ['SSH 동시 입력', '[≫ 동시 입력]: 나란히 보이는 SSH 창에 함께 입력 · [☐ 선택]: 누른 창끼리만 함께 입력(다시 누르면 빼기)'],
+  ['Rust·Java 프로젝트: F2 / Alt+Enter', '이름 바꾸기 / 빠른 수정(💡) · Shift+Alt+F: 서식 지정 · Ctrl+Space: 자동 완성 · Ctrl+Shift+Space: 매개변수 정보 · Ctrl+S: 저장'],
+  ['Rust 프로젝트: F5 / Shift+F5', '선택한 실행 구성으로 cargo 실행(실행·테스트·검사·빌드·직접 입력) / 중지 · 줄 번호 옆 ▶: 그 테스트·main만 실행 · 출력의 위치(src\\main.rs:3:5) 클릭: 해당 위치로 이동'],
+  ['Java 프로젝트: F5 / Shift+F5', '선택한 실행 구성으로 실행(Maven: 실행·테스트·컴파일·패키지·clean·직접 입력, 순수 자바·Eclipse: 실행·컴파일·직접 입력, 웹 프로젝트: 톰캣에서 실행) / 중지(Spring Boot 앱·톰캣까지 모두 종료) · 줄 번호 옆 ▶: 그 main·테스트만 실행 · 출력의 컴파일 오류·스택 줄 클릭: 해당 위치로 이동'],
+  ['SSH 세션', '이름 줄의 + → "+ SSH 세션…": 저장한 서버나 ~/.ssh/config의 호스트에 접속(사용자 이름·비밀번호도 저장 가능) · 탭 오른쪽 클릭: 세션 닫기·세션 복제 · 탭을 화면 가장자리로 드래그: 화면 분할 · 다른 SSH 창의 탭 줄로 드래그: 그 창으로 옮기기 · [가−]/[가+](Ctrl+휠): 글자 크기(크기 숫자 클릭: 기본으로)'],
+  ['SSH 동시 입력', '[≫ 동시 입력]: 나란히 보이는 SSH 창에 함께 입력 · [☐ 선택]: 선택한 창끼리만 함께 입력(다시 클릭하면 제외)'],
   ['S3 저장소', '줄 더블클릭: 폴더 열기·내용 보기 · 파일을 창에 끌어다 놓기: 업로드 · 줄을 탐색기나 바탕 화면으로 끌어다 놓기: 그 자리에 다운로드 · F5: 새로 고침 · Ctrl+L: 주소 편집'],
-  ['DB 클라이언트', 'Ctrl+Enter: 커서가 놓인 문장(고른 부분) 실행 · F5·Ctrl+Shift+Enter: 전체 실행 · Alt+Shift+F: SQL 포맷 · 왼쪽 목록의 테이블 더블클릭: 조회 문장 넣기 · 자동 커밋은 꺼져 있음: 변경하면 창 색이 바뀌고 [커밋]·[롤백]으로 끝냄'],
-  ['OpenSearch', 'Ctrl+Enter: Dev Tools에서 커서가 놓인 요청(고른 부분의 요청들) 보내기 · Ctrl+Space: 자동 완성 · Alt+Shift+F: 본문 포맷 · F5: 보고 있는 현황 다시 읽기'],
+  ['DB 클라이언트', 'Ctrl+Enter: 커서가 있는 문장(선택한 부분) 실행 · F5·Ctrl+Shift+Enter: 전체 실행 · Alt+Shift+F: SQL 서식 지정 · 왼쪽 목록의 테이블 더블클릭: 조회 문장 넣기 · 자동 커밋은 꺼져 있음: 변경하면 창 색이 바뀌고 [커밋]·[롤백]으로 끝냄'],
+  ['OpenSearch', 'Ctrl+Enter: Dev Tools에서 커서가 있는 요청(선택한 부분의 요청) 보내기 · Ctrl+Space: 자동 완성 · Alt+Shift+F: 본문 서식 지정 · F5: 현황 새로 고침'],
   ['접속 정보 내보내기·가져오기', '설정 → 접속 정보…(S3·SSH·DB·OpenSearch를 종류별로 보고 따로 옮김) · [내보내기…]: 암호화된 파일(또는 텍스트)과 암호화 토큰으로 · [가져오기…]: 그 파일(텍스트)과 토큰을 함께 입력'],
   ['출력 기록', 'SSH 창의 [● 출력 기록] 또는 셸 세션 오른쪽 클릭 → 출력을 파일로 기록…: 이후 출력을 파일에 기록 · 끄기: 오른쪽 클릭 → 출력 기록 끄기'],
-  ['헥사', '0~F: 덮어쓰기 · Tab: 16진수 칸 ↔ 텍스트 칸 · Shift+방향키: 선택 · Ctrl+Z/Y: 되돌리기 · Ctrl+S: 저장(Ctrl+Shift+S: 다른 이름으로) · Ctrl+F, F3: 찾기 · Ctrl+G: 오프셋으로 이동 · Ctrl+C/V: 복사·붙여넣기 · 오른쪽 칸 누르기: 그 바이트로'],
-  ['로컬 LLM', 'Enter: 보내기 · Shift+Enter: 줄 바꿈 · Esc: 중지 · Shift+Tab: 묻기/편집 자동 허용/읽기만 · /: 명령 · @: 파일 · !: PowerShell 명령 · Ctrl+O: 생각과 결과 펼치기 · 허용 창에서 1·2·3'],
+  ['헥사', '0~F: 덮어쓰기 · Tab: 16진수 칸 ↔ 텍스트 칸 · Shift+방향키: 선택 · Ctrl+Z/Y: 되돌리기 · Ctrl+S: 저장(Ctrl+Shift+S: 다른 이름으로) · Ctrl+F, F3: 찾기 · Ctrl+G: 오프셋으로 이동 · Ctrl+C/V: 복사·붙여넣기 · 오른쪽 해석 항목 클릭: 해당 바이트로 이동'],
+  ['로컬 LLM', 'Enter: 보내기 · Shift+Enter: 줄 바꿈 · Esc: 중지 · Shift+Tab: 묻기/편집 자동 허용/읽기 전용 · /: 명령 · @: 파일 · !: PowerShell 명령 · Ctrl+O: 생각과 결과 펼치기 · 허용 창에서 1·2·3'],
   ['난수·토큰', 'Enter·[생성]: 지금 설정으로 만들기 · 줄의 [복사]·[모두 복사]: 비밀번호와 토큰은 클립보드 기록에 남기지 않음 · 만든 값은 저장하지 않음'],
-  ['타이머·알람', '사이드바 아래 [타이머]: 몇 분 뒤나 정한 시각에 알림 (24시간 이내)'],
+  ['타이머·알람', '사이드바 아래 [타이머]: 몇 분 뒤나 지정한 시각에 알림 (24시간 이내)'],
   ['헬스체크', '도구 → 헬스체크…: 등록한 주소를 1분마다 GET으로 확인, 실패하면 1분마다 알림'],
   ['워크스페이스 템플릿', '워크스페이스 구성을 저장해 두고 한 번에 적용 · 도구 → 워크스페이스 템플릿 · 이름 줄 오른쪽 클릭 → 템플릿으로 저장'],
   ['끌어다 놓기', '사이드바에 놓으면 항목으로 · 터미널에 놓으면 경로·텍스트 입력'],
   ['사이트(브라우저)', '[캡처]: 화면을 이미지 항목으로(Shift+클릭: 페이지 전체) · [Claude에게]: Claude 세션에 넘기기 · [외부 브라우저]: 기본 브라우저로 열기'],
-  ['마인드맵', 'Tab: 하위 가지 · Enter: 형제 가지 · 글자 입력·F2: 편집(Shift+Enter: 줄 바꿈 · Esc: 취소) · Delete: 지우기 · 드래그: 옮기기 · Alt+↑/↓: 순서 바꾸기'],
+  ['마인드맵', 'Tab: 하위 가지 · Enter: 형제 가지 · 글자 입력·F2: 편집(Shift+Enter: 줄 바꿈 · Esc: 취소) · Delete: 삭제 · 드래그: 옮기기 · Alt+↑/↓: 순서 바꾸기'],
   ['마인드맵', 'Ctrl+E: 맵 ↔ 코드 · 오른쪽 클릭: 마커·색 · Ctrl+/: 접기 · Ctrl+Z/Y: 되돌리기 · Ctrl+C/V: 가지 복사·붙여넣기 · 휠: 확대·축소 · 빈 곳 드래그: 맵 옮기기 · Shift+빈 곳 드래그·Ctrl+클릭: 여러 개 선택 · Ctrl+0: 맞춤 · Ctrl+S: 저장'],
   ['사이드바 빈 곳 클릭 뒤 ↑/↓', '항목 사이 이동 (Home/End: 처음·끝, Enter: 그 항목으로)'],
   ['설정 → 모양', '테마, 글꼴, 글자 크기'],
@@ -148,10 +149,10 @@ const HELP = [
   ['Ctrl+V', '붙여넣기 (이미지 포함) · Ctrl+Shift+V: 이미지를 파일 경로로'],
   ['Ctrl+C', '선택 영역이 있으면 복사'],
   ['터미널에서 드래그', '선택하면(더블클릭·세 번 클릭 포함) 바로 클립보드에 복사(설정에서 끌 수 있음) · 오른쪽 클릭: 선택 영역이 있으면 복사, 없으면 붙여넣기 · Claude Code가 마우스 입력을 받을 때는 Shift+드래그로 선택'],
-  ['Shift+Enter', '줄바꿈'],
+  ['Shift+Enter', '줄 바꿈'],
   ['링크 클릭', '웹 주소는 브라우저, 경로는 탐색기 · Ctrl+클릭: 파일 열기'],
   ['목록의 [보는 중]·[화면]', '[보는 중]: 입력이 가는 창의 항목 · [화면]: 나란히 보이는 다른 창의 항목'],
-  ['목록에서 Ctrl+클릭', '화면에서 빼기 (세션은 유지)'],
+  ['목록에서 Ctrl+클릭', '화면에서 숨기기 (세션은 유지)'],
   ['목록에서 드래그', '다른 줄 위·아래: 순서 바꾸기 · 이름 줄 위: 그 워크스페이스로 옮기기 · 화면 가장자리: 화면 분할 · SSH 세션을 SSH 창의 탭 줄에: 그 창의 탭으로 · 이름 줄을 드래그: 워크스페이스 순서 바꾸기'],
   ['목록에서 더블클릭', '별칭 붙이기'],
   ['목록에서 오른쪽 클릭', '별칭·색·워크스페이스·폴더 열기·경로 복사 등 · 빈 곳: 새 워크스페이스'],
@@ -182,8 +183,8 @@ export async function showEngine() {
     ...(info.path ? [row('실행 파일', info.path)] : []),
     latest, verdict, check,
     make('p', 'note', chrome
-      ? '갱신: 브라우저가 자동으로 갱신합니다. 직접 하려면 chrome://settings/help(Edge는 edge://settings/help)에서 업데이트한 뒤 Cypher용 브라우저 창을 다시 엽니다.'
-      : '갱신: Windows가 Edge와 함께 자동으로 갱신합니다. 직접 하려면 edge://settings/help에서 업데이트한 뒤 Cypher를 다시 시작합니다.'),
+      ? '업데이트: 브라우저가 자동으로 업데이트합니다. 직접 하려면 chrome://settings/help(Edge는 edge://settings/help)에서 업데이트한 뒤 Cypher용 브라우저 창을 다시 엽니다.'
+      : '업데이트: Windows가 Edge와 함께 자동으로 업데이트합니다. 직접 하려면 edge://settings/help에서 업데이트한 뒤 Cypher를 다시 시작합니다.'),
     make('p', 'note', '최신 버전 확인을 누를 때만 googlechromelabs.github.io에서 버전 번호를 읽습니다(보내는 정보 없음).'),
   ]);
   check.onclick = async () => {
@@ -195,8 +196,8 @@ export async function showEngine() {
       const behind = major(newest) - major(info.version);
       verdict.textContent = !info.version ? ''
         : behind <= 0 ? '최신 버전입니다.'
-        : behind === 1 ? '한 단계 뒤입니다(새 버전이 배포되는 동안에는 정상).'
-        : `${behind}단계 뒤처져 있습니다. 아래 방법으로 갱신하세요.`;
+        : behind === 1 ? '한 버전 이전입니다(새 버전이 배포되는 동안에는 정상).'
+        : `최신 버전보다 ${behind}개 버전 이전입니다. 아래 방법으로 업데이트하세요.`;
       verdict.style.color = behind >= 2 ? 'var(--dead)' : '';
     } catch (err) {
       latest.lastChild.textContent = String(err);
@@ -319,11 +320,11 @@ export async function showUpdate() {
   // 업데이트하는 동안: 진행 막대와 기다려 달라는 안내.
   const bar = make('progress', 'update-bar');
   bar.hidden = true;
-  const wait = make('p', 'note update-wait', '끝나면 자동으로 다시 시작합니다. 그때까지 Cypher를 끄지 마세요.');
+  const wait = make('p', 'note update-wait', '끝나면 자동으로 다시 시작합니다. 그때까지 Cypher를 종료하지 마세요.');
   wait.hidden = true;
   // 단추는 한 번에 하나: 확인하기 전에는 [업데이트 확인], 새 버전을 찾으면 [업데이트 및 재시작].
   const check = make('button', 'row add', '업데이트 확인');
-  const update = make('button', 'row add', '업데이트 및 재시작');
+  const update = make('button', 'row add', '업데이트 및 다시 시작');
   update.hidden = true;
   // 여기서 설치할 수 없거나 실패했을 때만 보이는, 직접 내려받을 곳.
   const page = make('button', 'row add', '릴리스 페이지 열기');
@@ -339,7 +340,7 @@ export async function showUpdate() {
   const offer = (ready) => {
     check.hidden = ready;
     update.hidden = !ready;
-    update.textContent = installedVersion ? '재시작' : '업데이트 및 재시작';
+    update.textContent = installedVersion ? '다시 시작' : '업데이트 및 다시 시작';
   };
   check.onclick = async () => {
     check.disabled = true;
@@ -350,7 +351,7 @@ export async function showUpdate() {
       found = await invoke('update_check');
       latest.lastChild.textContent = `${found.latest}${found.published ? ` (${found.published})` : ''}`;
       if (!found.newer) {
-        verdict.textContent = '최신 버전을 쓰고 있습니다.';
+        verdict.textContent = '최신 버전입니다.';
       } else {
         notes.textContent = found.notes.length > 4000 ? `${found.notes.slice(0, 4000)}\n…` : found.notes;
         notes.hidden = !found.notes;
@@ -625,7 +626,7 @@ function initDiff() {
   const text = make('textarea');
   Object.assign(text, {
     id: 'diff-quote-text', rows: 1, spellcheck: false, autocomplete: 'off',
-    placeholder: '이 부분을 어떻게 할지 적으세요 (Enter: 세션에 넣기)',
+    placeholder: '이 부분을 어떻게 할지 입력하세요 (Enter: 세션에 넣기)',
   });
   const send = make('button', 'send', '세션에 넣기');
   send.id = 'diff-quote-send';
@@ -1018,7 +1019,7 @@ function showCommit() {
     count.textContent = `${n}/${files.length}개 선택`;
     run.disabled = busy || !n || !message.value.trim();
     run.textContent = busy ? '커밋하는 중…' : `커밋 (파일 ${n}개)`;
-    run.title = !n ? '커밋할 파일을 선택하세요' : !message.value.trim() ? '커밋 메시지를 적으세요' : 'Ctrl+Enter';
+    run.title = !n ? '커밋할 파일을 선택하세요' : !message.value.trim() ? '커밋 메시지를 입력하세요' : 'Ctrl+Enter';
   };
   // 이 커밋 창이 지금 화면에 떠 있는지. 창을 닫아도 내용은 그대로 붙어 있으므로(다른 창을 띄울 때 바뀐다) 열려 있는지도 본다.
   const showing = () => message.isConnected && $('popup').open;

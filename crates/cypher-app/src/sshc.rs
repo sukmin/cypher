@@ -547,7 +547,7 @@ async fn run(
                 Err(Closed) => return None,
             }
         } else {
-            io.note(&format!("[{} 연결은 다른 워크스페이스의 것이라 같이 쓰지 않습니다 · 새로 접속합니다]", conn.label));
+            io.note(&format!("[{} 연결은 다른 워크스페이스의 연결이라 공유하지 않습니다 · 새로 접속합니다]", conn.label));
         }
     }
     let conn = match shared {
@@ -600,7 +600,7 @@ async fn join(io: &mut Io, conn: Arc<Conn>, scope: &str) -> Result<Option<Arc<Co
         }
     };
     if alive {
-        io.note(&format!("[{} 연결을 같이 씁니다]", conn.label));
+        io.note(&format!("[{} 연결을 공유합니다]", conn.label));
         Ok(Some(conn))
     } else {
         io.note(&format!("[{} 연결이 응답하지 않아 새로 접속합니다]", conn.label));
@@ -650,7 +650,7 @@ async fn login(io: &mut Io, spec: &SshTarget, env: &SshEnv, scope: &Mutex<String
                 Ok(None) => {}
                 Err(Closed) => return None,
             },
-            Live::Elsewhere => io.note("[연결은 워크스페이스끼리 같이 쓰지 않습니다 · 새로 접속합니다]"),
+            Live::Elsewhere => io.note("[연결은 워크스페이스끼리 공유하지 않습니다 · 새로 접속합니다]"),
             Live::None => {}
         }
         match connect(io, &plan, env, scope).await {
@@ -778,7 +778,7 @@ impl client::Handler for Client {
                 }
                 HostKey::Revoked { line } => {
                     let _ = self.asks.send(Ask::Notice(format!(
-                        "{RED}{shown}의 서버 키는 막아 둔 키입니다({} {line}번째 줄의 @revoked). 접속하지 않습니다.{RESET}",
+                        "{RED}{shown}의 서버 키는 폐기된 키입니다({} {line}번째 줄의 @revoked). 접속하지 않습니다.{RESET}",
                         file.display()
                     )));
                     return Ok(false);
@@ -808,7 +808,7 @@ impl client::Handler for Client {
         let question = format!(
             "{head}\n\
              {algorithm} 키의 지문: {fingerprint}\n\
-             서버 관리자에게 받은 지문과 같으면 yes를 입력하세요. 이 키를 known_hosts에 적고 접속합니다. (yes/no) "
+             서버 관리자에게 받은 지문과 같으면 yes를 입력하세요. 이 키를 known_hosts에 추가하고 접속합니다. (yes/no) "
         );
         if self.asks.send(Ask::YesNo(question, reply)).is_err() || !answer.await.unwrap_or(false) {
             return Ok(false);
@@ -820,9 +820,9 @@ impl client::Handler for Client {
                 rules::known_host_line(&self.host, self.port, &algorithm, &blob)
             };
             if let Err(err) = append_known_host(learn, &line) {
-                let _ = self.asks.send(Ask::Notice(format!("{YELLOW}known_hosts에 적지 못했습니다({}): {err} · 이번 접속에서만 신뢰합니다{RESET}", learn.display())));
+                let _ = self.asks.send(Ask::Notice(format!("{YELLOW}known_hosts에 추가하지 못했습니다({}): {err} · 이번 접속에서만 신뢰합니다{RESET}", learn.display())));
             } else {
-                let _ = self.asks.send(Ask::Notice(format!("{GRAY}[{shown}의 키를 {}에 적었습니다]{RESET}", learn.display())));
+                let _ = self.asks.send(Ask::Notice(format!("{GRAY}[{shown}의 키를 {}에 추가했습니다]{RESET}", learn.display())));
             }
         }
         Ok(true)
@@ -1405,7 +1405,7 @@ async fn password(io: &mut Io, handle: &mut client::Handle<Client>, plan: &Plan)
 /// 연결에 채널을 열어 터미널과 셸을 요청하고, 끝날 때까지 화면과 잇는다.
 async fn shell(io: &mut Io, conn: &Arc<Conn>, mut paused: watch::Receiver<bool>) -> Option<u32> {
     // 채널 열기와 요청은 시간 제한을 두고, 그동안 세션을 닫으면 바로 그만둔다(답하지 않는 연결에서 멈춰 있지 않게).
-    let late = || format!("서버가 {}초 동안 세션을 열어 주지 않았습니다", OPEN_TIMEOUT.as_secs());
+    let late = || format!("서버가 {}초 동안 세션을 열지 않았습니다", OPEN_TIMEOUT.as_secs());
     let channel = tokio::select! {
         result = tokio::time::timeout(OPEN_TIMEOUT, conn.handle.channel_open_session()) => match result {
             Ok(Ok(channel)) => channel,
@@ -1487,7 +1487,7 @@ async fn shell(io: &mut Io, conn: &Arc<Conn>, mut paused: watch::Receiver<bool>)
                 Some(ChannelMsg::Success) => replies += 1,
                 Some(ChannelMsg::Failure) => {
                     replies += 1;
-                    io.fail(if replies == 1 { "서버가 터미널(PTY) 요청을 거절했습니다." } else { "서버가 셸 요청을 거절했습니다." });
+                    io.fail(if replies == 1 { "서버가 터미널(PTY) 요청을 거부했습니다." } else { "서버가 셸 요청을 거부했습니다." });
                 }
                 Some(ChannelMsg::Close) | None => break,
                 Some(_) => {}
@@ -1833,7 +1833,7 @@ mod tests {
             let second = Probe::open("127.0.0.1", port, &env, None);
             second.wait_for("사용자 이름: ").await;
             second.term.write(b"tester\r");
-            second.wait_for("연결을 같이 씁니다").await;
+            second.wait_for("연결을 공유합니다").await;
             second.wait_for("welcome").await;
             assert!(!second.saw("의 비밀번호: "));
             assert_eq!(second.user().as_deref(), Some("tester"));
@@ -1844,7 +1844,7 @@ mod tests {
             other.wait_for("사용자 이름: ").await;
             other.term.write(b"other\r");
             other.wait_for("other@127.0.0.1의 비밀번호: ").await;
-            assert!(!other.saw("연결을 같이 씁니다"));
+            assert!(!other.saw("연결을 공유합니다"));
             other.term.write(b"\x03");
             other.wait_for("사용자 이름부터 다시 묻습니다").await;
             other.wait_count("사용자 이름: ", 2).await;
@@ -1879,19 +1879,19 @@ mod tests {
             let apart = Probe::open_in("다른 일", "127.0.0.1", port, &env, None);
             apart.wait_for("사용자 이름: ").await;
             apart.term.write(b"tester\r");
-            apart.wait_for("워크스페이스끼리 같이 쓰지 않습니다").await;
+            apart.wait_for("워크스페이스끼리 공유하지 않습니다").await;
             apart.wait_for("tester@127.0.0.1의 비밀번호: ").await;
-            assert!(!apart.saw("연결을 같이 씁니다"));
+            assert!(!apart.saw("연결을 공유합니다"));
             apart.term.write(b"secret\r");
             apart.wait_for("welcome").await;
             assert_eq!(auths.load(Ordering::SeqCst), 2, "다른 워크스페이스는 따로 인증한다");
             // 다른 워크스페이스에서는 연결 복제도 그 연결을 쓰지 않는다(사용자 이름부터 묻는다).
             let stray = Probe::open_in("다른 일", "127.0.0.1", port, &env, probe.term.connection());
-            stray.wait_for("다른 워크스페이스의 것이라 같이 쓰지 않습니다").await;
+            stray.wait_for("다른 워크스페이스의 연결이라 공유하지 않습니다").await;
             stray.wait_for("사용자 이름: ").await;
             stray.term.write(b"tester\r");
             // 그 워크스페이스("다른 일")가 따로 맺은 연결은 같이 쓴다.
-            stray.wait_for("연결을 같이 씁니다").await;
+            stray.wait_for("연결을 공유합니다").await;
             stray.wait_for("welcome").await;
             assert_eq!(auths.load(Ordering::SeqCst), 2);
 
@@ -1902,10 +1902,10 @@ mod tests {
             clone.term.set_scope("셋째 일");
             assert!(conn.shares_with("일") && !conn.shares_with("셋째 일"));
             let home = Probe::open("127.0.0.1", port, &env, probe.term.connection());
-            home.wait_for("연결을 같이 씁니다").await;
+            home.wait_for("연결을 공유합니다").await;
             home.wait_for("welcome").await;
             let moved = Probe::open_in("셋째 일", "127.0.0.1", port, &env, clone.term.connection());
-            moved.wait_for("다른 워크스페이스의 것이라 같이 쓰지 않습니다").await;
+            moved.wait_for("다른 워크스페이스의 연결이라 공유하지 않습니다").await;
             moved.wait_for("사용자 이름: ").await;
             moved.term.write(b"\x03");
             assert_eq!(moved.wait_exit().await, Some(255));
@@ -1932,7 +1932,7 @@ mod tests {
             late.wait_for("사용자 이름: ").await;
             late.term.set_scope("넷째 일");
             late.term.write(b"tester\r");
-            late.wait_for("연결을 같이 씁니다").await;
+            late.wait_for("연결을 공유합니다").await;
             late.wait_for("welcome").await;
             assert!(Arc::ptr_eq(&late.term.connection().unwrap(), &solo), "옮겨 간 워크스페이스의 연결에 붙는다");
             assert_eq!(auths.load(Ordering::SeqCst), 2);
@@ -2152,7 +2152,7 @@ mod tests {
             std::fs::write(&global, format!("@revoked [127.0.0.1]:{port} ssh-ed25519 {blob}\n")).unwrap();
             let revoked_env = SshEnv { global_known_hosts: Some(global.clone()), ..env.clone() };
             let probe = Probe::start(port, &revoked_env, None);
-            probe.wait_for("막아 둔 키").await;
+            probe.wait_for("폐기된 키").await;
             assert_eq!(probe.wait_exit().await, Some(255));
             assert!(!probe.seen.lock().unwrap().contains("비밀번호"));
 

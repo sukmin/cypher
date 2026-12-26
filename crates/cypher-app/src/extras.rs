@@ -483,7 +483,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
     }
     let raw = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path], &[0])?;
     let changes = parse_status(&raw);
-    let change = changes.iter().find(|c| c.path == path).ok_or("바뀐 것이 없는 파일입니다")?;
+    let change = changes.iter().find(|c| c.path == path).ok_or("변경 내용이 없는 파일입니다")?;
     if change.untracked {
         return Err("새 파일은 되돌릴 원본이 없습니다".into());
     }
@@ -495,7 +495,7 @@ fn revert(root: &Path, path: &str, keep: &Path) -> Result<String, String> {
     // 그 파일을 마지막 커밋의 내용으로 덮어 고친 내용이 사라진다.
     if only_unstaged_from_index(root, change) {
         return Err(format!(
-            "스테이징 영역(인덱스)에서만 지운 파일이라 되돌리지 않습니다. 터미널에서 `git reset -- \"{path}\"`로 되돌리세요"
+            "스테이징 영역(인덱스)에서만 삭제한 파일이라 되돌리지 않습니다. 터미널에서 `git reset -- \"{path}\"`로 되돌리세요"
         ));
     }
     // 하위 모듈은 checkout이 성공으로 끝나도 안의 변경이 그대로 남는다("되돌렸습니다"라고 하면 거짓이 된다).
@@ -600,7 +600,7 @@ fn commit(root: &Path, paths: &[String], message: &str) -> Result<String, String
                 format!("병합 중에는 일부 파일만 커밋할 수 없습니다. 스테이징 영역(인덱스)의 파일을 모두 선택하거나 터미널에서 커밋하세요(선택하지 않은 파일: {})", other.path)
             } else {
                 format!(
-                    "스테이징 영역(인덱스)에서만 지운 파일({})은 따로 커밋할 수 없습니다. 스테이징 영역의 파일을 모두 선택하거나 터미널에서 커밋하세요(선택하지 않은 파일: {})",
+                    "스테이징 영역(인덱스)에서만 삭제한 파일({})은 따로 커밋할 수 없습니다. 스테이징 영역의 파일을 모두 선택하거나 터미널에서 커밋하세요(선택하지 않은 파일: {})",
                     index_only.unwrap_or_default(),
                     other.path
                 )

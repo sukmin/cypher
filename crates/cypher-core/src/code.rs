@@ -1626,7 +1626,7 @@ pub fn search(text: &str, pattern: &Regex, limit: usize) -> Vec<Hit> {
 pub fn search_pattern(query: &str, case: bool, word: bool, regex: bool) -> Result<Regex, String> {
     let body = if regex { query.to_string() } else { regex::escape(query) };
     let body = if word { format!(r"\b(?:{body})\b") } else { body };
-    regex::RegexBuilder::new(&body).case_insensitive(!case).multi_line(true).size_limit(1 << 20).build().map_err(|e| format!("정규식을 읽지 못했습니다: {e}"))
+    regex::RegexBuilder::new(&body).case_insensitive(!case).multi_line(true).size_limit(1 << 20).build().map_err(|e| format!("정규식이 올바르지 않습니다: {e}"))
 }
 
 /// 기호 찾기: 적은 글(`query`)이 이름과 얼마나 잘 맞는지. 작을수록 잘 맞는다. 맞지 않으면 None.

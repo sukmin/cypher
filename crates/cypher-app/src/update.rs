@@ -306,7 +306,7 @@ fn put(source: &Path, target: &Path, stamp: &str, done: &mut Vec<(PathBuf, Optio
         let mut kept = None;
         if target.exists() {
             std::fs::rename(target, &old).map_err(|e| {
-                let hint = if target.is_dir() { " 다른 Cypher 창에서 DB에 접속해 있거나 로컬 LLM이 답하는 중이면 끝낸 뒤 다시 해 주세요." } else { "" };
+                let hint = if target.is_dir() { " 다른 Cypher 창에서 DB에 접속해 있거나 로컬 LLM이 답변하는 중이면 끝난 뒤 다시 시도해 주세요." } else { "" };
                 format!("{}의 이름을 바꾸지 못했습니다: {e}.{hint}", target.display())
             })?;
             kept = Some(old.clone());
@@ -324,7 +324,7 @@ fn put(source: &Path, target: &Path, stamp: &str, done: &mut Vec<(PathBuf, Optio
     let placed = copy_dir(source, &fresh)
         .map_err(|e| format!("{}을(를) 복사하지 못했습니다: {e}", target.display()))
         .and_then(|()| keep(done))
-        .and_then(|()| std::fs::rename(&fresh, target).map_err(|e| format!("{}을(를) 놓지 못했습니다: {e}", target.display())));
+        .and_then(|()| std::fs::rename(&fresh, target).map_err(|e| format!("{}을(를) 교체하지 못했습니다: {e}", target.display())));
     if placed.is_err() {
         let _ = std::fs::remove_dir_all(&fresh);
     }

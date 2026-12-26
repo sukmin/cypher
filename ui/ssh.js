@@ -18,7 +18,7 @@ import { exportConnections, importConnections, onConnsImported } from './conns.j
 const LEGACY_KEY = 'cypher.ssh.hosts';
 const MAX_FIELD = 256;
 
-let api = null; // { invoke, make, openPopup, setStatus, connect(spec, opts) → Promise<세션 | null> }
+let api = null; // { invoke, make, openPopup, setStatus, placeText(묶음) → 화면에 적을 이름, connect(spec, opts) → Promise<세션 | null> }
 /** 저장한 서버(앱이 준 것. 비밀번호는 없다): { id, name, target, port, user, has_password } */
 let hosts = [];
 let loaded = null; // 처음 읽기(옮겨 오기 포함)를 기다리는 약속
@@ -166,7 +166,7 @@ export async function showSsh(opts = {}, fill = null) {
   const port = field('포트', '(선택) 기본 22', fill?.port ? String(fill.port) : '');
   const user = field('사용자 이름', '(선택) 비우면 접속할 때 묻습니다', fill?.user);
   const password = field('비밀번호', keeps ? '(저장됨 · 비워 두면 그대로)' : '(선택) 비우면 접속할 때 묻습니다', '', '', 'password');
-  const name = field('이름', '(선택) 사이드바에 보일 이름', fill?.name);
+  const name = field('이름', '(선택) 사이드바에 표시할 이름', fill?.name);
   port.input.inputMode = 'numeric';
   // 저장해 둔 비밀번호 지우기(편집할 때, 저장해 둔 것이 있을 때만).
   const forget = make('label', 's3-check ssh-forget');
@@ -200,7 +200,7 @@ export async function showSsh(opts = {}, fill = null) {
     }
     if (account && !okUser(account)) { problem.textContent = '사용자 이름이 올바르지 않습니다.'; user.input.focus(); return null; }
     if (password.input.value && !account) { problem.textContent = '비밀번호를 쓰려면 사용자 이름도 입력하세요.'; user.input.focus(); return null; }
-    if (/[\r\n]/.test(password.input.value)) { problem.textContent = '비밀번호에는 줄바꿈을 넣을 수 없습니다.'; password.input.focus(); return null; }
+    if (/[\r\n]/.test(password.input.value)) { problem.textContent = '비밀번호에는 줄 바꿈을 넣을 수 없습니다.'; password.input.focus(); return null; }
     return cleanSpec({ target: address.target, port: address.port, name: name.input.value, user: account });
   };
   /** 적은 것을 저장한다(편집 중이면 그 줄을). 저장했으면 저장한 서버, 아니면 null. */
@@ -297,7 +297,7 @@ export async function showSsh(opts = {}, fill = null) {
   exportButton.onclick = () => { close(); exportConnections('ssh'); };
   io.append(importButton, exportButton);
 
-  const close = openPopup(`SSH 접속${opts.group ? ` — 워크스페이스 "${opts.group}"` : ''}`, [
+  const close = openPopup(`SSH 접속${opts.group ? ` — ${api.placeText(opts.group)}` : ''}`, [
     ...(savedRows.length ? [make('div', 'menu-caption', '저장한 서버')] : []),
     ...savedRows,
     ...(configRows.length ? [make('div', 'menu-caption', '~/.ssh/config의 호스트'), ...configRows] : []),

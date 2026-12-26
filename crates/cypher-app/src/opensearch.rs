@@ -114,11 +114,11 @@ fn transport_text(error: &ureq::Transport, session: &Session) -> String {
     let https = session.info.url.starts_with("https:");
     let detail = error.to_string();
     let hint = if text.starts_with("인증서 확인 실패") {
-        "\n사내 인증서를 Windows에 설치하거나, 믿을 수 있는 서버면 접속 정보에서 [인증서 확인 안 함]을 켜세요."
+        "\n사내 인증서를 Windows에 설치하거나, 신뢰할 수 있는 서버라면 접속 정보에서 [인증서 확인 안 함]을 켜세요."
     } else if https && detail.contains("InvalidContentType") {
-        "\n이 포트는 https가 아닌 것 같습니다. 주소를 http:// 로 적어 보세요."
+        "\n이 포트는 https가 아닌 것 같습니다. 주소를 http://로 바꿔 보세요."
     } else if !https && !text.starts_with("시간 초과") && matches!(error.kind(), ureq::ErrorKind::BadStatus | ureq::ErrorKind::BadHeader | ureq::ErrorKind::HTTP | ureq::ErrorKind::Io) {
-        "\n서버가 https만 받을 수도 있습니다. 주소를 https:// 로 적어 보세요."
+        "\n서버가 https만 받을 수도 있습니다. 주소를 https://로 바꿔 보세요."
     } else {
         ""
     };
@@ -158,7 +158,7 @@ fn send(session: &Session, agent: &ureq::Agent, method: &str, path: &str, body: 
             Ok(0) => break,
             Ok(read) => bytes.extend_from_slice(&chunk[..read]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(format!("답을 받다가 끊겼습니다(HTTP {status}): {e}")),
+            Err(e) => return Err(format!("응답을 받는 중에 연결이 끊겼습니다(HTTP {status}): {e}")),
         }
     }
     let ms = started.elapsed().as_millis() as u64;
@@ -188,13 +188,13 @@ fn hello(session: &Session) -> Result<(Product, String), String> {
     match answer.status {
         200..=299 => match rules::product(&answer.text) {
             Some(product) => Ok((product, String::new())),
-            None => Err("OpenSearch의 답이 아닙니다. 주소와 포트를 확인하세요(보통 9200. 대시보드의 5601이 아닙니다).".into()),
+            None => Err("OpenSearch의 응답이 아닙니다. 주소와 포트를 확인하세요(보통 9200. 대시보드의 5601이 아닙니다).".into()),
         },
-        401 if session.auth.is_none() => Err("이 서버는 계정이 있어야 합니다(HTTP 401). 접속 정보에 사용자 이름과 비밀번호를 적어 주세요.".into()),
+        401 if session.auth.is_none() => Err("이 서버는 계정이 있어야 합니다(HTTP 401). 접속 정보에 사용자 이름과 비밀번호를 입력해 주세요.".into()),
         401 => Err("사용자 이름이나 비밀번호가 맞지 않습니다(HTTP 401).".into()),
         403 if session.auth.is_some() => Ok((Product { name: "OpenSearch".into(), ..Product::default() }, "이 계정은 서버 정보를 볼 권한이 없습니다. 권한이 있는 요청만 됩니다.".into())),
-        300..=399 => Err(format!("서버가 다른 주소로 가라고 답했습니다(HTTP {}). 주소를 확인하세요.", answer.status)),
-        status => Err(format!("서버가 접속을 받지 않았습니다(HTTP {status}){why}")),
+        300..=399 => Err(format!("서버가 다른 주소로 이동하라고 응답했습니다(HTTP {}). 주소를 확인하세요.", answer.status)),
+        status => Err(format!("서버가 접속을 거부했습니다(HTTP {status}){why}")),
     }
 }
 
@@ -281,7 +281,7 @@ fn cancel_on_server(session: &Session, opaque: &str) -> bool {
 fn request(session: &Arc<Session>, ticket: u32, method: &str, path: &str, body: String, pretty: bool, confirmed: bool) -> Result<Reply, String> {
     let method = method.trim().to_ascii_uppercase();
     if !METHODS.contains(&method.as_str()) {
-        return Err(format!("보낼 수 없는 방식입니다: {method} ({} 가운데 하나)", METHODS.join("·")));
+        return Err(format!("지원하지 않는 메서드입니다: {method} ({} 중 하나)", METHODS.join("·")));
     }
     if body.len() > MAX_SEND {
         return Err(format!("본문이 너무 큽니다({}MB까지).", MAX_SEND >> 20));
@@ -327,7 +327,7 @@ fn request(session: &Arc<Session>, ticket: u32, method: &str, path: &str, body: 
             let kept = if class.writes { " 이미 적용된 변경은 그대로 남습니다." } else { "" };
             Err(if canceled { format!("{STOPPED}{kept}") } else { format!("{STOPPED} 서버에서는 요청이 이어질 수 있습니다.{kept}") })
         }
-        Err(_) => Err("요청을 보내던 작업이 멈췄습니다. 다시 실행해 주세요.".into()),
+        Err(_) => Err("요청을 보내던 작업이 중단되었습니다. 다시 실행해 주세요.".into()),
     }
 }
 
@@ -418,7 +418,7 @@ mod tests {
         };
         assert!(tried("401 Unauthorized", "", "admin").unwrap_err().contains("맞지 않습니다"));
         assert!(tried("401 Unauthorized", "", "").unwrap_err().contains("계정이 있어야"));
-        assert!(tried("200 OK", "<html></html>", "").unwrap_err().contains("OpenSearch의 답이 아닙니다"));
+        assert!(tried("200 OK", "<html></html>", "").unwrap_err().contains("OpenSearch의 응답이 아닙니다"));
         assert!(tried("302 Found", "", "").unwrap_err().contains("다른 주소"));
         assert!(!tried("403 Forbidden", "{}", "admin").unwrap().1.is_empty());
         // 비밀번호를 저장하지 않았고 적지도 않았으면 보내지 않는다.
@@ -468,7 +468,7 @@ mod tests {
         };
         assert_eq!(failed("200 OK", Duration::from_millis(1800)), "시간 초과(1초)");
         // HTTP로 읽을 수 없는 답이면 권한다.
-        assert!(failed("이상한 답", Duration::ZERO).contains("https:// 로 적어 보세요"));
+        assert!(failed("이상한 답", Duration::ZERO).contains("https://로 바꿔 보세요"));
     }
 
     #[test]

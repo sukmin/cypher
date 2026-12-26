@@ -63,12 +63,12 @@ const changed = () => { sweep(); for (const watcher of [...watchers.values()]) w
 
 /** 톰캣을 받아 설치한다(사용자가 버튼을 눌렀을 때만). 설치한 폴더를 돌려준다. 다른 판을 받는 중이면 오류. */
 function installTomcat(api, row, onLine = () => {}) {
-  if (installing) return installing.major === row.major ? installing.promise : Promise.reject(`Tomcat ${installing.name} 설치가 진행 중입니다. 끝난 뒤에 다시 해 주세요.`);
+  if (installing) return installing.major === row.major ? installing.promise : Promise.reject(`Tomcat ${installing.name} 설치가 진행 중입니다. 끝난 뒤에 다시 시도하세요.`);
   const channel = new api.Channel();
   const state = { major: row.major, name: row.name, percent: '', promise: null };
   channel.onmessage = (line) => {
     const percent = /\((\d+%)\)/.exec(String(line))?.[1];
-    state.percent = percent || (/^푸는 중/.test(line) ? '푸는 중' : state.percent);
+    state.percent = percent || (/^압축을 푸는 중/.test(line) ? '압축 해제 중' : state.percent);
     onLine(String(line));
     changed();
   };
@@ -99,7 +99,7 @@ async function choose(host, home, note) {
   writeMap(CHOSEN_KEY, host.root(), home);
   await refreshTomcat(host, { fresh: true });
   const now = host.data.tomcats?.picked;
-  host.setStatus(note || (now ? `톰캣: ${now.version} (${now.home}). ${now.problem || '다음 실행부터 이 톰캣을 씁니다.'}` : '이 프로젝트에 맞는 톰캣이 없습니다.'));
+  host.setStatus(note || (now ? `톰캣: ${now.version} (${now.home}). ${now.problem || '다음 실행부터 이 톰캣을 사용합니다.'}` : '이 프로젝트에 맞는 톰캣이 없습니다.'));
 }
 
 /** 톰캣을 받아 이 프로젝트에 쓴다. 설치해 이 프로젝트에 골랐으면 참(받는 동안 다른 프로젝트를 열었으면 고르지 않는다). */
@@ -137,10 +137,10 @@ export async function registerTomcat(host, path) {
 }
 
 async function removeTomcat(host, one) {
-  if (!confirm(`Cypher가 받은 톰캣을 지울까요?\n\nTomcat ${one.version}\n${one.home}\n\n필요하면 다시 설치할 수 있습니다.`)) return;
+  if (!confirm(`Cypher가 설치한 톰캣을 삭제할까요?\n\nTomcat ${one.version}\n${one.home}\n\n필요하면 다시 설치할 수 있습니다.`)) return;
   try {
     await host.invoke('java_tomcat_remove', { home: one.home });
-    host.setStatus(`지웠습니다: Tomcat ${one.version}`);
+    host.setStatus(`삭제했습니다: Tomcat ${one.version}`);
   } catch (err) {
     host.setStatus(String(err));
   }
@@ -150,7 +150,7 @@ async function removeTomcat(host, one) {
 
 // ───────────────────────── 도구 줄의 버튼과 알림 ─────────────────────────
 
-const SOURCE = { listed: '추가한 폴더', CATALINA_HOME: 'CATALINA_HOME', found: '설치된 것', cypher: 'Cypher가 받은 것' };
+const SOURCE = { listed: '추가한 폴더', CATALINA_HOME: 'CATALINA_HOME', found: '설치된 톰캣', cypher: 'Cypher가 설치한 톰캣' };
 const API = { javax: 'javax.servlet', jakarta: 'jakarta.servlet' };
 
 async function showTomcatMenu(host, ev) {
@@ -176,10 +176,10 @@ async function showTomcatMenu(host, ev) {
   }
   if (wars(host).length) {
     const options = settings(host).options;
-    items.push({ caption: '실행' }, { label: `자바 선택 사항…${options ? `  ${options.slice(0, 60)}` : ''}`, action: () => askOptions(host) });
+    items.push({ caption: '실행' }, { label: `자바 옵션…${options ? `  ${options.slice(0, 60)}` : ''}`, action: () => askOptions(host) });
   }
   items.push({ caption: '관리' }, { label: '톰캣 폴더 추가…', action: () => addFolder(host) });
-  for (const home of listed()) items.push({ label: `목록에서 제외: ${home}`, action: () => { setListed(listed().filter((each) => lowerPath(each) !== lowerPath(home))); cache.clear(); changed(); } });
+  for (const home of listed()) items.push({ label: `목록에서 제거: ${home}`, action: () => { setListed(listed().filter((each) => lowerPath(each) !== lowerPath(home))); cache.clear(); changed(); } });
   for (const one of list.filter((each) => each.source === 'cypher')) items.push({ label: `삭제: Tomcat ${one.version}`, action: () => removeTomcat(host, one) });
   host.api.showMenu(at, items);
 }
@@ -201,7 +201,7 @@ function paint(host) {
   node.hidden = !usesTomcat(host) || !found;
   if (node.hidden) return;
   const one = found.picked;
-  node.textContent = installing ? `Tomcat ${installing.name} ${installing.percent || '받는 중'}` : one ? `톰캣 ${one.name}` : '톰캣 없음';
+  node.textContent = installing ? `Tomcat ${installing.name} ${installing.percent || '다운로드 중'}` : one ? `톰캣 ${one.name}` : '톰캣 없음';
   node.title = [
     one ? `톰캣 ${one.version}\n${one.home}` : found.error || '이 프로젝트에 맞는 톰캣이 없습니다.',
     one?.problem || '',
@@ -216,7 +216,7 @@ export function tomcatNotice(host) {
   const found = host.data.tomcats;
   if (!usesTomcat(host) || !found || found.error) return false;
   const root = host.root();
-  if (installing) { host.notice(`Tomcat ${installing.name}을(를) 받아 설치하는 중입니다. ${installing.percent}`, []); return true; }
+  if (installing) { host.notice(`Tomcat ${installing.name}을(를) 다운로드해 설치하는 중입니다. ${installing.percent}`, []); return true; }
   const one = found.picked;
   const usable = found.releases.filter((row) => !row.problem);
   const row = one ? null : usable.find((each) => each.major === found.suggest) || usable[0] || null;
@@ -229,8 +229,8 @@ export function tomcatNotice(host) {
   }
   if (!text || (!found.chosen_problem && textIn(QUIET_KEY, root) === text)) return false;
   const buttons = [];
-  if (row) buttons.push([`Tomcat ${row.name} 설치`, `repo.maven.apache.org에서 Apache Tomcat ${row.version}(${megabytes(row.size)})을 받아 sha512를 확인한 뒤 Cypher 폴더에 설치합니다`, () => installForProject(host, row)]);
-  buttons.push(['톰캣 선택…', '찾은 톰캣 목록에서 고르거나 폴더를 추가합니다', (ev) => showTomcatMenu(host, ev)]);
+  if (row) buttons.push([`Tomcat ${row.name} 설치`, `repo.maven.apache.org에서 Apache Tomcat ${row.version}(${megabytes(row.size)})을 다운로드해 SHA-512를 확인한 뒤 Cypher 폴더에 설치합니다`, () => installForProject(host, row)]);
+  buttons.push(['톰캣 선택…', '찾은 톰캣 목록에서 선택하거나 폴더를 추가합니다', (ev) => showTomcatMenu(host, ev)]);
   buttons.push(['닫기', '이 프로젝트에서는 다시 알리지 않습니다', () => {
     if (found.chosen_problem) writeMap(CHOSEN_KEY, root, ''); else writeMap(QUIET_KEY, root, text);
     refreshTomcat(host);
@@ -253,10 +253,10 @@ const contextOf = (host, war) => { const own = settings(host).contexts[war.modul
 
 async function askOptions(host) {
   const maven = isMaven(host);
-  const text = await host.api.ask(`톰캣을 띄울 때의 자바 선택 사항${maven ? ' (Maven 프로필은 -P이름)' : ''}`, '예: -Xmx1g -Dspring.profiles.active=local', settings(host).options);
+  const text = await host.api.ask(`톰캣을 실행할 때 쓸 자바 옵션${maven ? ' (Maven 프로필은 -P이름)' : ''}`, '예: -Xmx1g -Dspring.profiles.active=local', settings(host).options);
   if (text == null || host.disposed()) return;
   save(host, { options: text });
-  host.setStatus(text ? `다음 실행부터 씁니다: ${text}` : '자바 선택 사항을 비웠습니다.');
+  host.setStatus(text ? `다음 실행부터 적용됩니다: ${text}` : '자바 옵션을 비웠습니다.');
 }
 
 /** 도구 줄의 포트·컨텍스트 칸. show(war)로 그 모듈의 값을 보인다. */
@@ -277,9 +277,9 @@ function runFields(host) {
     return input;
   };
   let war = null;
-  const port = field('java-run-port', '포트. 이 컴퓨터에서만 접속됩니다(127.0.0.1)', '포트', (value) => save(host, { port: value }));
+  const port = field('java-run-port', '포트. 이 PC에서만 접속됩니다(127.0.0.1)', '포트', (value) => save(host, { port: value }));
   port.addEventListener('blur', () => { if (!port.value.trim()) port.value = settings(host).port; }); // 비우면 기본 포트로 돌아간다
-  const context = field('java-run-context', '컨텍스트 경로(주소에서 포트 뒤에 오는 것). 예: /shop, 뿌리는 /', '컨텍스트 경로', (value) => { if (war) save(host, { contexts: { ...settings(host).contexts, [war.module]: value } }); });
+  const context = field('java-run-context', '컨텍스트 경로(주소에서 포트 뒤에 오는 것). 예: /shop, 루트는 /', '컨텍스트 경로', (value) => { if (war) save(host, { contexts: { ...settings(host).contexts, [war.module]: value } }); });
   node.append(host.make('span', 'rust-dim', '포트'), port, host.make('span', 'rust-dim', '경로'), context);
   return {
     node,
@@ -336,7 +336,7 @@ export function withTomcat(host, deps, spec) {
     let use = port;
     const state = await host.invoke('java_tomcat_port', { port }).catch(() => null);
     if (state?.problem) {
-      if (!state.next) return { error: `포트 ${port}: ${state.problem}. 다른 포트를 적어 주세요.` };
+      if (!state.next) return { error: `포트 ${port}: ${state.problem}. 다른 포트를 입력하세요.` };
       if (!confirm(`포트 ${port}: ${state.problem}.\n\n포트 ${withRo(state.next)} 실행할까요?`)) return { error: `포트 ${port}: ${state.problem}. 실행하지 않았습니다.` };
       use = state.next;
       save(host, { port: String(use) });
@@ -351,7 +351,7 @@ export function withTomcat(host, deps, spec) {
       title: `톰캣 :${use}/${path}`,
       line: `톰캣 ${one?.version || ''}${options.length ? ` ${argsLine(options)}` : ''}`.trim(),
       args: options, cwd: '', env: null, url, ready: READY, broken: BROKEN,
-      brokenText: '톰캣은 떴지만 앱을 시작하지 못했습니다. [출력]의 오류를 보세요.',
+      brokenText: '톰캣은 시작되었지만 앱을 시작하지 못했습니다. [출력]의 오류를 보세요.',
       tomcat: { port: use, context, module: war.module },
     };
   }
@@ -379,7 +379,7 @@ export function withTomcat(host, deps, spec) {
         web = started.web || '';
         copies = Array.isArray(started.copies) ? started.copies : [];
         const old = Array.isArray(started.orphans) ? started.orphans : [];
-        given.failText = old.length ? `WEB-INF\\classes에 이 프로젝트에 소스가 없는 클래스가 있습니다: ${old.join(', ')}${old.length > 4 ? ' 등' : ''}.\n예전에 컴파일한 것이 남아 있으면 톰캣이 함께 읽어 앱이 뜨지 못할 수 있습니다. 필요 없는 것이면 지우고 다시 실행하세요.` : '';
+        given.failText = old.length ? `WEB-INF\\classes에 이 프로젝트에 소스가 없는 클래스가 있습니다: ${old.join(', ')}${old.length > 4 ? ' 등' : ''}.\n이전 컴파일 결과가 남아 있으면 톰캣이 함께 읽어 앱이 시작되지 않을 수 있습니다. 필요 없으면 삭제하고 다시 실행하세요.` : '';
         return started;
       },
     },
@@ -405,9 +405,9 @@ export function withTomcat(host, deps, spec) {
         if (!/^no-tomcat/.test(err)) return spec.failed(err, tools);
         const found = await projectTomcats(host, { fresh: true });
         const row = found.releases?.find((each) => each.major === found.suggest);
-        if (!row || row.problem) { tools.write(row?.problem || '도구 줄의 [톰캣] 버튼에서 톰캣을 고르거나 설치한 뒤 다시 실행하세요.'); return false; }
-        if (!confirm(`${err.replace(/^no-tomcat:\s*/, '')}\n\nrepo.maven.apache.org에서 Apache Tomcat ${row.version}(${megabytes(row.size)})을 받아 sha512를 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?`)) {
-          tools.write('도구 줄의 [톰캣] 버튼에서 톰캣을 고르거나 설치한 뒤 다시 실행하세요.');
+        if (!row || row.problem) { tools.write(row?.problem || '도구 모음의 [톰캣] 버튼에서 톰캣을 선택하거나 설치한 뒤 다시 실행하세요.'); return false; }
+        if (!confirm(`${err.replace(/^no-tomcat:\s*/, '')}\n\nrepo.maven.apache.org에서 Apache Tomcat ${row.version}(${megabytes(row.size)})을 다운로드해 SHA-512를 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?`)) {
+          tools.write('도구 모음의 [톰캣] 버튼에서 톰캣을 선택하거나 설치한 뒤 다시 실행하세요.');
           return false;
         }
         return installForProject(host, row, (line) => tools.write(line));

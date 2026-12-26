@@ -26,12 +26,12 @@ export function defaultPackage(group, artifact) {
 
 /** 화면에서 먼저 보는 검사(앱이 다시 검사한다). 문제가 있으면 그 글. */
 function problemOf({ group, artifact, pkg }) {
-  if (!group) return '그룹(groupId)을 적어 주세요.';
+  if (!group) return '그룹(groupId)을 입력하세요.';
   if (!MAVEN_ID.test(group) || /^\.|\.$|\.\./.test(group)) return '그룹에는 영문·숫자·.·-·_만 쓸 수 있습니다(.는 글자 사이에만).';
-  if (!artifact) return '이름(artifactId)을 적어 주세요.';
+  if (!artifact) return '이름(artifactId)을 입력하세요.';
   if (!MAVEN_ID.test(artifact) || /^\.|\.$|\.\./.test(artifact)) return '이름에는 영문·숫자·.·-·_만 쓸 수 있습니다.';
-  if (!pkg) return '패키지를 적어 주세요.';
-  if (!PACKAGE.test(pkg)) return '패키지 이름이 올바르지 않습니다(조각마다 영문으로 시작하고 영문·숫자·_만).';
+  if (!pkg) return '패키지를 입력하세요.';
+  if (!PACKAGE.test(pkg)) return '패키지 이름이 올바르지 않습니다(점으로 나눈 부분마다 영문으로 시작하고 영문·숫자·_만 사용).';
   const reserved = pkg.split('.').find((part) => KEYWORDS.has(part));
   if (reserved) return `패키지 이름에 자바 예약어를 쓸 수 없습니다: ${reserved}`;
   return '';
@@ -113,8 +113,8 @@ export function showNewJavaProject(host, box, opts) {
   const $package = text('', 'com.example.demo');
   let packageEdited = false;
   const $parent = text(item.cwd || '');
-  const browse = button('찾아보기…', '둘 폴더 고르기', async () => {
-    const picked = await invoke('pick_folder', { start: $parent.value || item.cwd || '', title: '새 프로젝트를 둘 폴더' }).catch(() => null);
+  const browse = button('찾아보기…', '만들 위치 선택', async () => {
+    const picked = await invoke('pick_folder', { start: $parent.value || item.cwd || '', title: '새 프로젝트를 만들 폴더' }).catch(() => null);
     if (picked) { $parent.value = picked; preview(); }
   });
   const $java = select();
@@ -130,7 +130,7 @@ export function showNewJavaProject(host, box, opts) {
   const $boot = select();
   const $packaging = select();
   const $config = select();
-  const $search = text('', '의존성 찾기 (예: web, jpa, lombok)');
+  const $search = text('', '의존성 검색 (예: web, jpa, lombok)');
   const depsEl = make('div', 'java-deps');
   const picked = new Set();
   const $picked = make('div', 'rust-dim java-picked');
@@ -147,7 +147,7 @@ export function showNewJavaProject(host, box, opts) {
   const actions = make('div', 'empty-actions');
   actions.append(create, cancel);
   form.append(make('div', 'empty-title', '새 Java 프로젝트'), kinds, groupRow, field('이름', $artifact), packageRow,
-    field('둘 곳', $parent, browse), javaRow, spring, git, where, actions, message);
+    field('위치', $parent, browse), javaRow, spring, git, where, actions, message);
 
   const kind = () => form.querySelector(`input[name="java-kind-${item.key}"]:checked`)?.value || 'maven';
   const values = () => ({
@@ -210,16 +210,16 @@ export function showNewJavaProject(host, box, opts) {
         Object.assign(check, { type: 'checkbox', checked: picked.has(dep.id), disabled: !ok });
         check.onchange = () => { if (check.checked) picked.add(dep.id); else picked.delete(dep.id); showPicked(); };
         row.append(check, make('b', '', dep.name), make('span', '', dep.description));
-        row.title = ok ? `${dep.id}${dep.version_range ? `\nSpring Boot ${dep.version_range}` : ''}` : `이 Spring Boot 판에서는 쓸 수 없습니다(되는 판: ${dep.version_range})`;
+        row.title = ok ? `${dep.id}${dep.version_range ? `\nSpring Boot ${dep.version_range}` : ''}` : `이 Spring Boot 버전에서는 쓸 수 없습니다(지원 버전: ${dep.version_range})`;
         depsEl.append(row);
       }
     }
-    if (!shown) depsEl.append(make('div', 'rust-dim java-note', '찾는 의존성이 없습니다.'));
+    if (!shown) depsEl.append(make('div', 'rust-dim java-note', '검색 결과가 없습니다.'));
   }
   function showPicked() {
     const names = [];
     for (const group of metaCache?.dependencies || []) for (const dep of group.values) if (picked.has(dep.id)) names.push(dep.name);
-    $picked.textContent = names.length ? `고른 의존성: ${names.join(', ')}` : '고른 의존성: 없음';
+    $picked.textContent = names.length ? `선택한 의존성: ${names.join(', ')}` : '선택한 의존성: 없음';
   }
   $search.oninput = renderDeps;
   $boot.onchange = () => {
@@ -232,13 +232,13 @@ export function showNewJavaProject(host, box, opts) {
   let loading = null;
   async function loadMeta() {
     if (metaCache) return metaCache;
-    springNote.textContent = 'start.spring.io에서 Spring Boot 판과 의존성 목록을 받는 중…';
+    springNote.textContent = 'start.spring.io에서 Spring Boot 버전과 의존성 목록을 불러오는 중…';
     springFields.hidden = true;
     loading ??= invoke('java_initializr_meta', { fresh: false }).finally(() => { loading = null; });
     try {
       metaCache = await loading;
     } catch (err) {
-      springNote.textContent = `start.spring.io의 목록을 받지 못했습니다: ${err}`;
+      springNote.textContent = `start.spring.io의 목록을 불러오지 못했습니다: ${err}`;
       return null;
     }
     return metaCache;
@@ -247,12 +247,12 @@ export function showNewJavaProject(host, box, opts) {
     const isSpring = kind() === 'spring', isPlain = kind() === 'plain';
     spring.hidden = !isSpring;
     for (const row of [groupRow, packageRow, javaRow]) row.hidden = isPlain;
-    create.title = isSpring ? 'start.spring.io에서 프로젝트를 받아 만들기' : isPlain ? 'src\\Main.java가 든 폴더 만들기(빌드 도구 없음)' : 'Maven 템플릿으로 만들기';
+    create.title = isSpring ? 'start.spring.io에서 프로젝트를 다운로드해 만들기' : isPlain ? 'src\\Main.java가 든 폴더 만들기(빌드 도구 없음)' : 'Maven 템플릿으로 만들기';
     message.textContent = '';
     if (!isSpring) { fillJava(); return; }
     const meta = await loadMeta();
     if (!meta || kind() !== 'spring') { fillJava(); return; }
-    springNote.textContent = '[만들기]를 누르면 start.spring.io에 그룹·이름·패키지·고른 의존성을 보내 프로젝트(zip)를 받습니다.';
+    springNote.textContent = '[만들기]를 누르면 start.spring.io에 그룹·이름·패키지·선택한 의존성을 보내 프로젝트(zip)를 다운로드합니다.';
     springFields.hidden = false;
     fillSelect($boot, meta.boot.values.map((v) => [v.id, v.name]), $boot.value || meta.boot.default || '');
     fillSelect($packaging, meta.packaging.values.map((v) => [v.id, v.name]), $packaging.value || meta.packaging.default || 'jar');
@@ -265,13 +265,13 @@ export function showNewJavaProject(host, box, opts) {
   async function submit() {
     const v = values();
     const isPlain = kind() === 'plain';
-    const problem = isPlain && !v.artifact ? '이름을 적어 주세요.' : problemOf(isPlain ? { ...v, group: 'a', pkg: 'a' } : v);
+    const problem = isPlain && !v.artifact ? '이름을 입력하세요.' : problemOf(isPlain ? { ...v, group: 'a', pkg: 'a' } : v);
     if (problem) { message.textContent = problem; return; }
-    if (!host.absolute(v.parent)) { message.textContent = '둘 곳은 전체 경로로 적어 주세요.'; $parent.focus(); return; }
+    if (!host.absolute(v.parent)) { message.textContent = '위치는 전체 경로로 입력하세요.'; $parent.focus(); return; }
     const isSpring = kind() === 'spring';
-    if (isSpring && !metaCache) { message.textContent = 'start.spring.io의 목록을 받은 뒤에 만들 수 있습니다.'; return; }
+    if (isSpring && !metaCache) { message.textContent = 'start.spring.io의 목록을 불러온 뒤에 만들 수 있습니다.'; return; }
     create.disabled = true;
-    create.textContent = isSpring ? '받는 중…' : '만드는 중…';
+    create.textContent = isSpring ? '다운로드 중…' : '만드는 중…';
     message.textContent = '';
     try {
       const made = isSpring

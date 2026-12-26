@@ -136,7 +136,7 @@ pub(crate) fn write_store(path: &Path, text: &str, base: Option<&str>) -> Result
             };
             let plain = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
             if plain(&now) != plain(base) {
-                return Err(format!("{CHANGED_ON_DISK}: 저장된 내용이 밖에서 바뀌었습니다"));
+                return Err(format!("{CHANGED_ON_DISK}: 저장된 내용이 다른 곳에서 바뀌었습니다"));
             }
         }
     }

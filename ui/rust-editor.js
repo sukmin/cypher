@@ -106,9 +106,9 @@ export const phrases = EditorState.phrases.of({
   'Find': '찾기', 'Replace': '바꾸기', 'next': '다음', 'previous': '이전', 'all': '모두', 'match case': '대/소문자',
   'regexp': '정규식', 'by word': '단어 단위', 'replace': '바꾸기', 'replace all': '모두 바꾸기', 'close': '닫기',
   'current match': '현재 찾은 곳', 'replaced $ matches': '$곳을 바꿨습니다', 'replaced match on line $': '$줄에서 바꿨습니다', 'on line': '줄',
-  'Go to line': '줄로 이동', 'go': '이동', 'Folded lines': '접은 줄', 'Unfolded lines': '편 줄', 'to': '~', 'folded code': '접은 코드',
+  'Go to line': '줄로 이동', 'go': '이동', 'Folded lines': '접은 줄', 'Unfolded lines': '펼친 줄', 'to': '~', 'folded code': '접은 코드',
   'unfold': '펼치기', 'Fold line': '줄 접기', 'Unfold line': '줄 펼치기', 'Diagnostics': '진단', 'No diagnostics': '진단 없음',
-  'Control character': '제어 문자', 'Selection deleted': '선택한 글을 지웠습니다', 'Completions': '자동완성',
+  'Control character': '제어 문자', 'Selection deleted': '선택한 텍스트를 삭제했습니다', 'Completions': '자동 완성',
 });
 
 // ───────────────────────── 편집기 상태 ─────────────────────────

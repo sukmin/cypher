@@ -97,8 +97,8 @@ export function pick(host, { title, placeholder = '', initial = '', source, row,
       return node;
     }));
     const note = (text) => { const node = document.createElement('div'); node.className = 'code-note-row'; node.textContent = text; list.append(node); };
-    if (!items.length) note(shownFor === null ? '찾는 중…' : input.value.trim() || !filter ? '찾은 것이 없습니다.' : '찾을 텍스트를 적으세요.');
-    else if (items.length > MAX_ROWS) note(`${items.length}개 중 앞의 ${MAX_ROWS}개만 보입니다.`);
+    if (!items.length) note(shownFor === null ? '찾는 중…' : input.value.trim() || !filter ? '찾은 것이 없습니다.' : '찾을 텍스트를 입력하세요.');
+    else if (items.length > MAX_ROWS) note(`${items.length}개 중 앞의 ${MAX_ROWS}개만 표시합니다.`);
     at = 0;
     while (at < Math.min(items.length, MAX_ROWS) - 1 && !enabled(at)) at++;
     mark();

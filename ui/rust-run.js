@@ -46,7 +46,7 @@ const RUST = {
   placeholder: 'cargo 인자 (예: run --release)',
   argsTip: 'cargo 뒤에 붙일 인자. 셸을 거치지 않고 그대로 넘깁니다. Enter: 실행',
   emptyHint: 'cargo 인자를 입력하세요(예: run --release).',
-  stopTip: '실행 중인 cargo와 그것이 띄운 프로그램을 끝냅니다 (Shift+F5)',
+  stopTip: '실행 중인 cargo와 cargo가 실행한 프로그램을 중지합니다 (Shift+F5)',
   strip: /^cargo(\.exe)?$/i,
   start: (invoke, base) => invoke('rust_run_start', base),
   findLocations: (text) => findLocations(text),
@@ -269,7 +269,7 @@ export function createRunner(ctx, saved = {}) {
   $go.onkeydown = (ev) => { if (ev.repeat && ev.key === 'Enter') ev.preventDefault(); }; // 누르고 있는 Enter가 방금 시작한 것을 멈추지 않게
   $go.onclick = (ev) => { if (ev.detail > 1) return; if (busy()) stop(); else start(); };
   const $extra = make('span', 'rust-run-extra');
-  $extra.addEventListener('rust-run-start', () => { if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start(); });
+  $extra.addEventListener('rust-run-start', () => { if (busy()) setStatus('실행 중입니다. 먼저 [■ 중지]를 누르세요.'); else start(); });
   const $open = make('button', 'rust-run-open');
   $open.onclick = () => { if (plan?.url) ctx.linkOpen?.(plan.url); };
   const controls = [$pick, $extra, $args, $open, $go];
@@ -285,7 +285,7 @@ export function createRunner(ctx, saved = {}) {
     node.onclick = action;
     return node;
   };
-  const $toClaude = actionButton('Claude에 넣기', '실행한 명령과 출력의 끝부분(고른 글이 있으면 그 글)을 Claude 세션 입력창에 넣기', (ev) => ctx.toClaude(report(), ev));
+  const $toClaude = actionButton('Claude에 넣기', '실행한 명령과 출력의 끝부분(선택한 텍스트가 있으면 그 텍스트)을 Claude 세션 입력창에 넣기', (ev) => ctx.toClaude(report(), ev));
   const $clear = actionButton('지우기', '출력 지우기', () => { term.clear(); });
 
   const look = ctx.look();
@@ -357,14 +357,14 @@ export function createRunner(ctx, saved = {}) {
       return `실행 중 · ${two(at.getHours())}:${two(at.getMinutes())} 시작`;
     }
     if (phase === 'ok') return `성공 · ${duration(took)}`;
-    if (phase === 'stopped') return `멈춤 · ${duration(took)}`;
+    if (phase === 'stopped') return `중지됨 · ${duration(took)}`;
     return code == null ? '시작하지 못함' : `실패 · 종료 코드 ${code} · ${duration(took)}`;
   }
 
   function refresh() {
     const held = controls.find((node) => node !== $go && node.contains(document.activeElement));
-    $go.textContent = busy() ? '■ 멈춤' : '▶ 실행';
-    $go.title = busy() ? spec.stopTip : '고른 구성으로 실행 (F5)';
+    $go.textContent = busy() ? '■ 중지' : '▶ 실행';
+    $go.title = busy() ? spec.stopTip : '선택한 구성으로 실행 (F5)';
     $go.classList.toggle('stop', busy());
     $pick.disabled = busy();
     $args.hidden = config !== 'custom';
@@ -377,7 +377,7 @@ export function createRunner(ctx, saved = {}) {
       let shown = plan.url;
       try { shown = decodeURI(plan.url); } catch { /* 그대로 */ }
       $open.textContent = shown.replace(/^https?:\/\//, '');
-      $open.title = up === 'broken' ? `${plan.brokenText || ''}\n${shown}` : up ? `기본 브라우저로 열기: ${shown}` : `뜨는 중입니다: ${shown}`;
+      $open.title = up === 'broken' ? `${plan.brokenText || ''}\n${shown}` : up ? `기본 브라우저로 열기: ${shown}` : `시작하는 중입니다: ${shown}`;
       $open.className = `rust-run-open ${up}`;
     }
     $state.textContent = plan ? `${plan.title} — ${stateText()}` : stateText();
@@ -401,7 +401,7 @@ export function createRunner(ctx, saved = {}) {
   /** 실행한다(plan을 주지 않으면 고른 구성). 돌고 있으면 하지 않는다. 시작했으면 참. */
   async function start(given = null) {
     if (disposed) return false;
-    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
+    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 중지]를 누르세요.'); return false; }
     let next = given;
     if (!next) {
       if (planning) return false; // 거듭 누름: 같은 것을 두 번 묻지 않는다
@@ -516,7 +516,7 @@ export function createRunner(ctx, saved = {}) {
     const made = spec.runnablePlan(runnable, setStatus);
     const next = made ? validRecent(made) : null;
     if (!next) return false;
-    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); return false; }
+    if (busy()) { setStatus('이미 실행 중입니다. 먼저 [■ 중지]를 누르세요.'); return false; }
     recent = next;
     config = 'recent';
     picked = true;
@@ -531,14 +531,14 @@ export function createRunner(ctx, saved = {}) {
     if (!busy()) return;
     stopping = true;
     if (id != null) invoke('rust_run_stop', { id }).catch(() => {});
-    setStatus(`멈추는 중: ${plan?.title || programName()}`);
+    setStatus(`중지하는 중: ${plan?.title || programName()}`);
   }
 
   function onExit(run, exit) {
     if (run !== runSeq || disposed) return;
     id = null;
     pending = '';
-    if (stopping) setStatus(`멈췄습니다: ${plan?.title || programName()}`);
+    if (stopping) setStatus(`중지했습니다: ${plan?.title || programName()}`);
     took = Date.now() - startedAt;
     // 톰캣은 뜨지 못해도 종료 코드 0으로 끝날 때가 있다: 다 떴다는 줄을 보지 못했으면 성공이 아니다.
     const unborn = !stopping && exit === 0 && !!plan?.ready && up !== 'ready';
@@ -684,7 +684,7 @@ export function createRunner(ctx, saved = {}) {
     if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start();
+    if (busy()) setStatus('실행 중입니다. 먼저 [■ 중지]를 누르세요.'); else start();
   });
   $args.addEventListener('input', () => {
     custom = $args.value.slice(0, MAX_CUSTOM);
@@ -740,7 +740,7 @@ export function createRunner(ctx, saved = {}) {
     /** F5: 실행, Shift+F5: 멈춤(main.js의 앱 글쇠가 넘겨 준다). */
     runKey(ev) {
       if (ev.keyCode === 229 || ev.isComposing) return;
-      if (ev.shiftKey) stop(); else if (!busy()) start(); else setStatus('이미 실행 중입니다. 멈추려면 Shift+F5를 누르세요.');
+      if (ev.shiftKey) stop(); else if (!busy()) start(); else setStatus('이미 실행 중입니다. 중지하려면 Shift+F5를 누르세요.');
     },
     busy,
     phase: () => phase,

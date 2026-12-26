@@ -38,7 +38,7 @@ const SECTIONS = [
   ['하위 폴더', ['subdir'], false],
   ['상위 폴더', ['ancestor'], false],
 ];
-const USAGE_TIP = '이 폴더의 Claude Code 세션 기록에서 메모리를 읽은 횟수와, 여러 대화에서 되풀이한 문장을 셉니다. 이 컴퓨터 안에서만 읽습니다.';
+const USAGE_TIP = '이 폴더의 Claude Code 세션 기록에서 메모리를 읽은 횟수와, 여러 대화에서 반복한 문장을 집계합니다. 이 PC에서만 읽습니다.';
 
 const MAX_LINES = 5000;   // 원문 보기에 그리는 줄 수
 const MAX_TODO = 8;       // 개요의 "먼저 볼 것"에 보이는 수
@@ -164,8 +164,8 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
   });
   const $title = make('span', 'doc-title');
   const $find = make('input', 'mem-find');
-  Object.assign($find, { placeholder: '파일 이름·내용 찾기', spellcheck: false, autocomplete: 'off' });
-  $find.title = '메모리 파일의 이름과 내용에서 찾기 (Ctrl+F)';
+  Object.assign($find, { placeholder: '파일 이름·내용 검색', spellcheck: false, autocomplete: 'off' });
+  $find.title = '메모리 파일의 이름과 내용에서 검색 (Ctrl+F)';
   $find.oninput = () => {
     clearTimeout(findTimer);
     findTimer = setTimeout(find, 200);
@@ -177,7 +177,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
   const bar = make('div', 'doc-bar');
   bar.append(
     ...tabs.map(([, b]) => b), $title, $find,
-    button('다시 읽기', '파일을 다시 읽고 점검 (F5)', () => load()),
+    button('새로 고침', '파일을 다시 읽고 점검 (F5)', () => load()),
     button('폴더…', '메모리를 볼 폴더 바꾸기', () => changeFolder()),
     button('더 보기', '메모리 폴더 열기 · 내보내기 · 가져오기', (ev) => showMenu(ev, [
       { caption: data ? `메모리 폴더: ${data.memoryDirShown}` : '메모리 폴더' },
@@ -322,7 +322,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     try {
       got = await invoke('memory_usage', { cwd: root });
     } catch (err) {
-      if (!disposed && seq === usageSeq) setStatus(`사용 기록을 세지 못했습니다: ${err}`);
+      if (!disposed && seq === usageSeq) setStatus(`사용 기록을 집계하지 못했습니다: ${err}`);
     }
     if (disposed || seq !== usageSeq) return; // 세는 사이 폴더를 바꿨다: 옛 폴더의 답은 버린다.
     if (got) usage = { ...got, byFile: new Map(Object.entries(got.files || {}).map(([name, value]) => [name.toLowerCase(), value])) };
@@ -334,8 +334,8 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     if (counting) line.append(make('span', '', '세션 기록 읽는 중…'));
     else if (usage) {
       const range = usage.first && usage.last ? `${usage.first.slice(0, 10)} ~ ${usage.last.slice(0, 10)}` : '기록 없음';
-      line.append(make('span', '', `세션 ${count(usage.sessions)}개 기준 (${range})`), button('다시 세기', USAGE_TIP, countUsage));
-    } else line.append(button('사용 기록 세기', USAGE_TIP, countUsage));
+      line.append(make('span', '', `세션 ${count(usage.sessions)}개 기준 (${range})`), button('다시 집계', USAGE_TIP, countUsage));
+    } else line.append(button('사용 기록 집계', USAGE_TIP, countUsage));
     return line;
   }
 
@@ -358,7 +358,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     const out = command === 'memory_export';
     const got = await invoke('pick_folder', { start: null, title: out ? '메모리를 내보낼 폴더' : '가져올 메모리가 있는 폴더' }).catch(() => null);
     if (!got) return;
-    if (!out && !confirm(`선택한 폴더의 메모리 파일(.md)을 이 폴더의 메모리로 가져옵니다.\n이름이 같은 파일은 덮어쓰고 색인(MEMORY.md)은 합칩니다. 기존 메모리는 먼저 백업합니다.\n\n${got}`)) return;
+    if (!out && !confirm(`선택한 폴더의 메모리 파일(.md)을 이 폴더의 메모리로 가져옵니다.\n이름이 같은 파일은 덮어쓰고 색인(MEMORY.md)는 병합합니다. 기존 메모리는 먼저 백업합니다.\n\n${got}`)) return;
     try {
       let done = await invoke(command, out ? { cwd: root, dest: got } : { cwd: root, source: got });
       if (out && done.clash) {
@@ -472,11 +472,11 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     tiles.append(
       tile('매 세션 읽는 양', `${count(data.startupTokens)} 토큰`, `파일 ${count(data.startupFiles)}개 · 권장 ${count(data.budget)} 이하`,
         { level: over ? 'warn' : '', meter: data.startupTokens / data.budget, to: 'rules', tip: '세션을 시작할 때마다 Claude가 읽는 지시와 색인의 추정 토큰 수' }),
-      tile('확인할 것', errors + warns ? `${count(errors + warns)}건` : '없음', errors + warns ? `오류 ${errors} · 경고 ${warns}` : '오류·경고 없음',
+      tile('확인할 항목', errors + warns ? `${count(errors + warns)}건` : '없음', errors + warns ? `오류 ${errors} · 경고 ${warns}` : '오류·경고 없음',
         { level: errors ? 'error' : warns ? 'warn' : 'ok', to: 'audit' }),
-      tile('메모리', `${count(memories.length)}개`, unread == null ? 'Claude가 남긴 것' : `안 읽힌 메모리 ${count(unread)}개`, { to: 'memories' }),
+      tile('메모리', `${count(memories.length)}개`, unread == null ? 'Claude가 저장한 파일' : `안 읽힌 메모리 ${count(unread)}개`, { to: 'memories' }),
       tile('자동 메모리', data.auto.on ? '켜짐' : '꺼짐', data.auto.on ? '대화에서 배운 것을 저장합니다' : '새 메모리를 만들지 않습니다',
-        { level: data.auto.on ? 'ok' : 'warn', tip: `정한 곳: ${data.auto.source}` }),
+        { level: data.auto.on ? 'ok' : 'warn', tip: `설정 위치: ${data.auto.source}` }),
     );
     home.append(tiles);
     if (data.memoryDirOther) home.append(note(`Claude Code가 이 폴더에서 쓰는 기본 메모리 폴더가 비어 있어, 메모리가 쌓여 있는 다른 폴더를 보고 있습니다: ${data.memoryDirShown}`));
@@ -485,14 +485,14 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     // 먼저 볼 것: 오류와 경고.
     const all = make('button', 'mem-link', '점검 전체 보기');
     all.onclick = () => go('audit');
-    const todo = card('먼저 볼 것', all);
+    const todo = card('먼저 확인할 항목', all);
     const urgent = data.findings.filter((f) => f.severity !== 'info');
-    if (!urgent.length) todo.append(note('지금 고칠 것이 없습니다. 참고 수준의 제안은 점검에서 볼 수 있습니다.'));
+    if (!urgent.length) todo.append(note('지금 수정할 항목이 없습니다. 참고 수준의 제안은 점검에서 볼 수 있습니다.'));
     for (const f of urgent.slice(0, MAX_TODO)) todo.append(findingRow(f, true));
     if (urgent.length > MAX_TODO) todo.append(note(`외 ${count(urgent.length - MAX_TODO)}건`));
 
     // 세션을 시작할 때 읽는 것: 읽는 순서대로, 끌려오는 파일(import)은 들여 쓴다.
-    const plan = card('세션을 시작할 때 읽는 것', make('span', 'mem-card-note', `약 ${count(data.startupTokens)} 토큰`));
+    const plan = card('세션을 시작할 때 읽는 파일', make('span', 'mem-card-note', `약 ${count(data.startupTokens)} 토큰`));
     if (!data.plan.length) plan.append(note('세션을 시작할 때 읽는 파일이 없습니다.'));
     const most = Math.max(1, ...data.plan.map((r) => r.tokens));
     for (const r of data.plan) {
@@ -521,7 +521,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     detail.append(make('summary', '', `자동 메모리: ${data.auto.on ? '켜짐' : '꺼짐'} — ${data.auto.source}`));
     if (data.auto.env != null) detail.append(note(`환경 변수 CLAUDE_CODE_DISABLE_AUTO_MEMORY = ${data.auto.env}`));
     for (const layer of data.auto.layers) {
-      const value = layer.error ? `읽지 못함: ${layer.error}` : !layer.exists ? '파일 없음' : layer.value == null ? '정하지 않음' : layer.value ? '켜짐' : '꺼짐';
+      const value = layer.error ? `읽지 못함: ${layer.error}` : !layer.exists ? '파일 없음' : layer.value == null ? '설정 안 함' : layer.value ? '켜짐' : '꺼짐';
       const line = make('div', 'mem-layer');
       line.append(make('span', 'mem-layer-scope', layer.scope), make('span', 'mem-layer-value', `${value}${layer.env != null ? ` · env ${layer.env}` : ''}`), make('span', 'mem-layer-path', layer.path || ''));
       detail.append(line);
@@ -558,7 +558,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     // 끌려오는 파일(import)을 보고 있으면 그 파일도 목록에 보인다.
     const extra = picked.rules && !entryOf(picked.rules) ? data.plan.find((r) => sameFile(r.path, picked.rules)) : null;
     if (extra) {
-      list.append(section('끌려오는 파일'));
+      list.append(section('가져온 파일'));
       const node = row({ title: extra.title, sub: '@import로 읽힘', tip: extra.shown, action: () => open(extra.path) });
       node.classList.add('sel');
       list.append(node);
@@ -577,18 +577,18 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
       const memories = arrange(data.entries.filter((e) => e.kind === 'memory'), { filter, type, show, sort, reads: readsOf, oldDays: data.oldDays });
       const total = data.entries.filter((e) => e.kind === 'memory').length;
       rows.replaceChildren();
-      if (!total) rows.append(note('아직 메모리가 없습니다. Claude가 대화에서 배운 것을 저장하면 여기에 보입니다.'));
-      else if (show === 'unread' && !usage) rows.append(note('안 읽힌 메모리를 보려면 먼저 [사용 기록 세기]를 누르세요.'));
+      if (!total) rows.append(note('아직 메모리가 없습니다. Claude가 대화에서 배운 것을 저장하면 여기에 표시됩니다.'));
+      else if (show === 'unread' && !usage) rows.append(note('안 읽힌 메모리를 보려면 먼저 [사용 기록 집계]를 누르세요.'));
       else if (!memories.length) rows.append(note('조건에 맞는 메모리가 없습니다.'));
       for (const entry of memories) {
         const kind = entry.topic?.type;
         const lead = make('span', `mem-type ${kind || 'none'}`, kind ? TYPES[kind][0] : '종류 없음');
-        lead.title = kind ? TYPES[kind][1] : entry.topic?.typeRaw ? `알 수 없는 종류: ${entry.topic.typeRaw}` : '종류(type)가 적혀 있지 않습니다';
+        lead.title = kind ? TYPES[kind][1] : entry.topic?.typeRaw ? `알 수 없는 종류: ${entry.topic.typeRaw}` : '종류(type)가 지정되지 않았습니다';
         const reads = readsOf(entry);
         const parts = [
           reads == null ? '' : reads ? `${count(reads)}회 읽힘` : '안 읽힘',
           entry.modified ? `${ago(entry.modified)} 수정` : '',
-          `${count(entry.tokens)}토큰`,
+          `${count(entry.tokens)} 토큰`,
         ].filter(Boolean);
         rows.append(row({ title: entry.title, sub: parts.join(' · '), entry, lead, tip: `${entry.topic?.description || entry.file}\n${entry.shown}`, action: () => open(entry.path) }));
       }
@@ -622,7 +622,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     if (!path) {
       return $view.replaceChildren(note(page === 'rules'
         ? '왼쪽에서 지시 파일을 선택하세요. 대부분은 "프로젝트 지시"와 "내 지시"만 있으면 충분합니다.'
-        : '왼쪽에서 메모리를 선택하세요. 메모리는 Claude가 대화에서 배운 것을 스스로 적어 둔 파일입니다.', 'mem-empty'));
+        : '왼쪽에서 메모리를 선택하세요. 메모리는 Claude가 대화에서 배운 것을 자동으로 저장한 파일입니다.', 'mem-empty'));
     }
     const entry = entryOf(path);
     const head = make('div', 'mem-view-head');
@@ -632,14 +632,14 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     if (entry) facts.append(badge(entry.loadLabel, entry.load === 'off' || entry.load === 'missing' ? 'warn' : ''));
     else facts.append(badge('@import로 읽힘'));
     if (entry?.topic?.type) { const b = badge(TYPES[entry.topic.type][0]); b.title = TYPES[entry.topic.type][1]; facts.append(b); }
-    if (tokens != null) facts.append(make('span', '', `약 ${count(tokens)}토큰`));
+    if (tokens != null) facts.append(make('span', '', `약 ${count(tokens)} 토큰`));
     if (entry?.exists) facts.append(make('span', '', `${count(entry.lines)}줄`));
     if (entry?.modified) facts.append(make('span', '', `${ago(entry.modified)} 수정`));
     const reads = entry && isMemory(entry) && entry.kind === 'memory' ? readsOf(entry) : null;
     if (reads != null) facts.append(make('span', '', reads ? `${count(reads)}회 읽힘` : '안 읽힘'));
     const actions = make('div', 'mem-view-actions');
     const asRaw = raw || peek;
-    const mode = button(asRaw ? '미리보기' : '원문', asRaw ? '서식 있게 보기' : '줄 번호와 함께 원문 보기', () => { raw = !asRaw; peek = false; jump = 0; drawnPath = ''; drawView(); onChange(); });
+    const mode = button(asRaw ? '미리보기' : '원문', asRaw ? '서식을 적용해 보기' : '줄 번호와 함께 원문 보기', () => { raw = !asRaw; peek = false; jump = 0; drawnPath = ''; drawView(); onChange(); });
     actions.append(
       mode,
       button('문서로 열기', '이 파일을 문서 항목으로 열기', () => api.openDoc?.(item, path)),
@@ -665,9 +665,9 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     else if (!file || !sameFile(file.path, path)) parts.push(note('읽는 중…', 'mem-empty'));
     else {
       if (file.rule) parts.push(ruleBox(path, file.rule));
-      if (file.lossy) parts.push(note('UTF-8이 아닌 글자가 있어 일부가 �로 보입니다.', 'mem-warn'));
-      if (file.clipped) parts.push(note('파일이 커서 앞부분만 보입니다.', 'mem-warn'));
-      if (file.cut && !asRaw) parts.push(note(`${file.cut.line}번째 줄부터는 세션을 시작할 때 읽히지 않습니다 (${file.cut.reason}). 어디서 잘리는지는 [원문]에서 보입니다.`, 'mem-warn'));
+      if (file.lossy) parts.push(note('UTF-8이 아닌 문자가 있어 일부가 �로 표시됩니다.', 'mem-warn'));
+      if (file.clipped) parts.push(note('파일이 커서 앞부분만 표시합니다.', 'mem-warn'));
+      if (file.cut && !asRaw) parts.push(note(`${file.cut.line}번째 줄부터는 세션을 시작할 때 읽히지 않습니다 (${file.cut.reason}). 잘리는 위치는 [원문]에서 확인할 수 있습니다.`, 'mem-warn'));
       const body = asRaw ? rawView(file, issues, jump) : preview(file);
       parts.push(body);
       if (file.imports.length) parts.push(importBox(file.imports));
@@ -699,7 +699,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
       ev.preventDefault();
       const href = link.dataset.href || '';
       if (href.startsWith('#')) return;
-      if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return void setStatus(`바깥 링크는 여기서 열지 않습니다: ${href}`);
+      if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return void setStatus(`외부 링크는 여기서 열지 않습니다: ${href}`);
       let relative = href.replace(/#.*$/, '');
       try { relative = decodeURIComponent(relative); } catch { /* 그대로 쓴다 */ }
       const target = resolvePath(dirOf(f.path), relative);
@@ -728,7 +728,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     // 긴 파일은 MAX_LINES줄만 그린다. 그보다 뒤의 줄을 보러 왔으면 그 줄 둘레를 그린다.
     const first = target > MAX_LINES ? Math.max(1, Math.min(target - Math.floor(MAX_LINES / 2), lines.length - MAX_LINES + 1)) : 1;
     const shown = Math.min(lines.length, first + MAX_LINES - 1);
-    if (first > 1) body.append(note(`${count(first)}번째 줄부터 보입니다. 전체는 [문서로 열기]로 보세요.`));
+    if (first > 1) body.append(note(`${count(first)}번째 줄부터 표시합니다. 전체는 [문서로 열기]로 보세요.`));
     for (let no = first; no <= shown; no += 1) {
       if (f.cut && no === f.cut.line) body.append(make('div', 'mem-cut', `여기부터는 세션을 시작할 때 읽히지 않습니다 (${f.cut.reason})`));
       const line = make('div', 'mem-line');
@@ -740,7 +740,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
       line.append(make('span', 'mem-no', String(no)), make('span', 'mem-code', lines[no - 1]));
       body.append(line);
     }
-    if (lines.length > shown) body.append(note(`${count(shown)}번째 줄까지만 보입니다(모두 ${count(lines.length)}줄). 전체는 [문서로 열기]로 보세요.`));
+    if (lines.length > shown) body.append(note(`${count(shown)}번째 줄까지만 표시합니다(전체 ${count(lines.length)}줄). 전체는 [문서로 열기]로 보세요.`));
     return body;
   }
 
@@ -757,7 +757,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     for (const problem of rule.errors) node.append(note(problem, 'mem-warn'));
     const check = make('div', 'mem-check');
     const input = make('input', '');
-    Object.assign(input, { placeholder: '파일 경로를 적고 Enter (예: src\\main.rs)', spellcheck: false, autocomplete: 'off' });
+    Object.assign(input, { placeholder: '파일 경로를 입력하고 Enter (예: src\\main.rs)', spellcheck: false, autocomplete: 'off' });
     if (sameFile(checkText.path, path)) input.value = checkText.value;
     input.oninput = () => { checkText = { path, value: input.value }; };
     watchTyping(input);
@@ -780,7 +780,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
 
   /** 이 파일이 끌어오는 파일(@경로). */
   function importBox(list) {
-    const node = card('끌어오는 파일 (@import)');
+    const node = card('가져오는 파일 (@import)');
     for (const entry of list) {
       const state = !entry.exists ? '파일 없음' : entry.cycle ? '순환 참조 — 건너뜀' : entry.truncated ? '최대 깊이 — 이 파일의 import는 따라가지 않음' : '';
       const line = make('button', 'mem-plan');
@@ -799,7 +799,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     const audit = make('div', 'mem-audit');
     const tools = make('div', 'mem-tools');
     for (const [id, label] of SEVERITIES) {
-      const b = button(`${label} ${count(severityCount(id))}`, `${label} 보이기·숨기기`, () => {
+      const b = button(`${label} ${count(severityCount(id))}`, `${label} 표시·숨기기`, () => {
         if (hidden.has(id)) hidden.delete(id); else hidden.add(id);
         draw();
         onChange();
@@ -809,7 +809,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     }
     tools.append(
       make('span', 'mem-spacer'),
-      button('Markdown으로 복사', '보이는 점검 결과를 Markdown 표로 복사', () => invoke('memory_report', { cwd: root, skip: [...hidden] })
+      button('Markdown으로 복사', '표시된 점검 결과를 Markdown 표로 복사', () => invoke('memory_report', { cwd: root, skip: [...hidden] })
         .then((report) => invoke('clipboard_write', { text: report }))
         .then(() => setStatus('점검 결과를 복사했습니다.'))
         .catch((err) => setStatus(String(err)))),
@@ -833,9 +833,9 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     }
 
     // 대화에서 되풀이한 문장(사용 기록을 센 뒤에만).
-    const talk = card('대화에서 되풀이한 문장', usageLine());
-    if (!usage) talk.append(note('[사용 기록 세기]를 누르면, 여러 대화에서 되풀이해 입력한 문장을 찾습니다. 그런 문장은 지시(CLAUDE.md)에 한 번 적어 두는 편이 낫습니다.'));
-    else if (!usage.repeated.length) talk.append(note('세 번 넘게 되풀이한 문장이 없습니다.'));
+    const talk = card('대화에서 반복한 문장', usageLine());
+    if (!usage) talk.append(note('[사용 기록 집계]를 누르면 여러 대화에서 반복해 입력한 문장을 찾습니다. 이런 문장은 지시(CLAUDE.md)에 추가하는 것이 좋습니다.'));
+    else if (!usage.repeated.length) talk.append(note('세 번 넘게 반복한 문장이 없습니다.'));
     for (const saying of usage?.repeated || []) {
       const line = make('div', 'mem-saying');
       line.append(
@@ -853,8 +853,8 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
   function findPage() {
     const found = make('div', 'mem-audit');
     const head = make('div', 'mem-tools');
-    const words = hits.error ? `찾지 못했습니다: ${hits.error}` : hits.hits.length ? `"${query}" — ${count(hits.hits.length)}곳${hits.full ? ' (더 있음)' : ''}` : `"${query}" — 찾은 곳이 없습니다`;
-    head.append(make('span', 'mem-card-title', words), make('span', 'mem-spacer'), button('닫기', '찾기 끝내기 (Esc)', clearFind));
+    const words = hits.error ? `검색하지 못했습니다: ${hits.error}` : hits.hits.length ? `"${query}" — ${count(hits.hits.length)}곳${hits.full ? ' (더 있음)' : ''}` : `"${query}" — 검색 결과가 없습니다`;
+    head.append(make('span', 'mem-card-title', words), make('span', 'mem-spacer'), button('닫기', '검색 닫기 (Esc)', clearFind));
     found.append(head);
     let group = null, last = '';
     for (const hit of hits.hits) {

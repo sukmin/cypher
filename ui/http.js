@@ -217,7 +217,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
     const options = files.map((file) => option(file.path, file.name));
     if (!current.path) options.push(option('', `${current.name} (저장 전)`));
     // 열어 둔 파일이 바깥에서 지워졌거나 이름이 바뀌면 목록에 없다. 편집기 내용은 남아 있고, 저장하면 다시 만들어진다.
-    else if (!files.some((f) => f.path === current.path)) options.push(option(current.path, `${current.name} (없어짐)`));
+    else if (!files.some((f) => f.path === current.path)) options.push(option(current.path, `${current.name} (파일 없음)`));
     options.push(option(NEW_FILE, '+ 새 파일…'));
     $file.replaceChildren(...options);
     $file.value = current.path || '';
@@ -354,7 +354,7 @@ export function createHttp(item, host, saved = {}, onChange = () => {}) {
   /** 파일이 다른 곳에서 바뀌어 저장하지 못했을 때: 디스크 내용을 다시 읽을지, 편집기 내용으로 덮어쓸지 고르게 한다. */
   function askConflict() {
     const note = make('p', 'note', '파일이 다른 곳에서 바뀌었습니다. 편집기의 내용은 저장하지 않았습니다. ');
-    const $reload = make('button', '', '다시 읽기(내 변경 버림)');
+    const $reload = make('button', '', '변경 버리고 다시 읽기');
     const $overwrite = make('button', '', '덮어쓰기');
     $reload.onclick = reloadFromDisk;
     $overwrite.onclick = async () => { if (await save(false, true)) hint('편집기의 내용으로 덮어썼습니다.'); };

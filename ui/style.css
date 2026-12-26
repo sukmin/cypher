@@ -201,7 +201,7 @@ li.done .sub { color: var(--attention); }
 .badge.warn { color: var(--busy); }
 .badge.danger { color: var(--dead); font-weight: bold; }
 
-#tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+#tools { display: grid; grid-auto-flow: dense; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 #tools button { padding: 4px 2px; font-size: 12px; }
 #tools button.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #waiting.has { border-color: var(--attention); color: var(--attention); }
@@ -630,6 +630,7 @@ body.resizing-col, body.resizing-col * { cursor: row-resize !important; user-sel
 .commit-error { margin: 4px 2px; color: var(--dead); white-space: pre-wrap; user-select: text; }
 /* 세션 워크스페이스: 이름 붙인 워크스페이스, 끌어다 놓기 */
 #sessions li.group.logical .name { color: var(--accent); }
+#sessions li.group.root .name { color: var(--text); }
 
 #sessions li.group .close { font-size: 14px; line-height: 14px; }
 #sessions li.group .close:hover { color: var(--accent); }

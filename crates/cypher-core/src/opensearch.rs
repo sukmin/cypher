@@ -16,11 +16,11 @@ pub fn normalize_base(text: &str) -> Result<String, String> {
         return Err("서버 주소가 비어 있습니다.".into());
     }
     if text.chars().count() > MAX_BASE || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("서버 주소가 올바르지 않습니다(공백 없이 적습니다).".into());
+        return Err("서버 주소가 올바르지 않습니다(공백 없이 입력하세요).".into());
     }
     let lower = text.to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("서버 주소는 http:// 나 https:// 로 시작해야 합니다(예: https://search.example.com:9200).".into());
+        return Err("서버 주소는 http:// 또는 https://로 시작해야 합니다(예: https://search.example.com:9200).".into());
     }
     let url = Url::parse(text).map_err(|_| "서버 주소를 읽을 수 없습니다(예: https://search.example.com:9200).".to_string())?;
     if url.host_str().is_none_or(str::is_empty) {
@@ -28,10 +28,10 @@ pub fn normalize_base(text: &str) -> Result<String, String> {
     }
     // 주소에 적은 계정은 암호화되지 않은 채 저장되고 화면에도 보인다: 제 칸으로만 받는다.
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("서버 주소에는 계정을 적을 수 없습니다. 사용자 이름과 비밀번호 칸에 적어 주세요.".into());
+        return Err("서버 주소에는 계정을 넣을 수 없습니다. 사용자 이름과 비밀번호 칸에 입력해 주세요.".into());
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return Err("서버 주소에는 ? 나 # 를 적을 수 없습니다.".into());
+        return Err("서버 주소에는 `?`, `#` 문자를 넣을 수 없습니다.".into());
     }
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
@@ -96,16 +96,16 @@ fn decoded(segment: &str) -> String {
 pub fn target(base: &str, path: &str) -> Result<String, String> {
     let path = path.trim();
     if path.chars().any(char::is_control) {
-        return Err("경로에 줄바꿈이나 제어 문자를 넣을 수 없습니다.".into());
+        return Err("경로에 줄 바꿈이나 제어 문자를 넣을 수 없습니다.".into());
     }
     if path.contains("://") && path.split(['?', '/']).next().is_some_and(|head| head.ends_with(':')) {
-        return Err("서버 주소를 빼고 경로만 적습니다(예: GET _cat/indices?v).".into());
+        return Err("서버 주소를 빼고 경로만 입력하세요(예: GET _cat/indices?v).".into());
     }
     let (path, query) = path.split_once('?').map_or((path, None), |(path, query)| (path, Some(query)));
     let path = encode(path.trim_start_matches('/'), false);
     // `..`는 주소를 다듬을 때 다른 경로가 된다: 읽기 전용인지 볼 때의 경로와 보내는 경로가 달라지지 않게 막는다.
     if path.split('/').any(|segment| matches!(decoded(segment).as_str(), "." | "..")) {
-        return Err("경로에 . 이나 .. 을 쓸 수 없습니다.".into());
+        return Err("경로에 `.`이나 `..`을 사용할 수 없습니다.".into());
     }
     let mut out = format!("{base}/{path}");
     if let Some(query) = query.filter(|query| !query.is_empty()) {
@@ -232,39 +232,39 @@ fn is_wide(index: &str) -> bool {
 }
 
 fn risk_of(method: &str, path: &str, index: Option<&str>, rest: &[&str], body: &str) -> Option<String> {
-    let place = index.map_or_else(|| "모든 인덱스".to_string(), |index| if is_wide(index) { format!("{index} 에 맞는 모든 인덱스") } else { index.to_string() });
+    let place = index.map_or_else(|| "모든 인덱스".to_string(), |index| if is_wide(index) { format!("{index}에 맞는 모든 인덱스") } else { index.to_string() });
     if method == "DELETE" {
         return match (index, rest) {
             // `_all`은 경로 말고 본문이나 `?scroll_id=`에도 적을 수 있다.
-            (None, ["_search", "scroll" | "point_in_time", ids @ ..]) if ids == ["_all"] || path.contains("=_all") || body.contains("\"_all\"") => Some("열려 있는 검색 문맥을 모두 닫습니다. 다른 사용자의 검색도 끊깁니다.".into()),
+            (None, ["_search", "scroll" | "point_in_time", ids @ ..]) if ids == ["_all"] || path.contains("=_all") || body.contains("\"_all\"") => Some("열려 있는 검색 컨텍스트를 모두 닫습니다. 다른 사용자의 검색도 끊깁니다.".into()),
             // 문서 하나, 검색이 남긴 임시 자원
             (Some(_), ["_doc", _]) | (None, ["_search", "scroll" | "point_in_time"] | ["_search", "scroll" | "point_in_time", _]) => None,
-            (Some(_), []) => Some(format!("인덱스를 지웁니다: {place}. 문서가 모두 사라지고 되돌릴 수 없습니다.")),
-            (_, ["_alias" | "_aliases", name]) => Some(format!("별칭을 지웁니다: {name} ({place})")),
-            _ => Some(format!("지웁니다: {}. 되돌릴 수 없습니다.", index.into_iter().chain(rest.iter().copied()).collect::<Vec<_>>().join("/"))),
+            (Some(_), []) => Some(format!("인덱스를 삭제합니다: {place}. 문서가 모두 삭제되고 되돌릴 수 없습니다.")),
+            (_, ["_alias" | "_aliases", name]) => Some(format!("별칭을 삭제합니다: {name} ({place})")),
+            _ => Some(format!("삭제합니다: {}. 되돌릴 수 없습니다.", index.into_iter().chain(rest.iter().copied()).collect::<Vec<_>>().join("/"))),
         };
     }
     match rest {
         // 가운데에 타입을 적는 옛 경로(Elasticsearch 7)도 같다.
-        ["_delete_by_query"] | [_, "_delete_by_query"] => Some(format!("조건에 맞는 문서를 모두 지웁니다: {place}. 되돌릴 수 없습니다.")),
-        ["_update_by_query"] | [_, "_update_by_query"] => Some(format!("조건에 맞는 문서를 모두 고칩니다: {place}. 되돌릴 수 없습니다.")),
-        ["_reindex"] => Some("다른 인덱스로 문서를 옮겨 씁니다(reindex). 같은 번호의 문서는 덮어씁니다.".into()),
+        ["_delete_by_query"] | [_, "_delete_by_query"] => Some(format!("조건에 맞는 문서를 모두 삭제합니다: {place}. 되돌릴 수 없습니다.")),
+        ["_update_by_query"] | [_, "_update_by_query"] => Some(format!("조건에 맞는 문서를 모두 수정합니다: {place}. 되돌릴 수 없습니다.")),
+        ["_reindex"] => Some("다른 인덱스로 문서를 복사합니다(reindex). ID가 같은 문서는 덮어씁니다.".into()),
         ["_close"] => Some(format!("인덱스를 닫습니다: {place}. 다시 열 때까지 검색도 쓰기도 할 수 없습니다.")),
-        ["_forcemerge"] => Some(format!("세그먼트를 강제로 합칩니다: {place}. 시작하면 멈출 수 없고 서버에 부하를 줍니다.")),
+        ["_forcemerge"] => Some(format!("세그먼트를 강제로 병합합니다: {place}. 시작하면 중지할 수 없고 서버에 부하를 줍니다.")),
         ["_settings"] | ["_settings", _] => Some(format!("인덱스 설정을 바꿉니다: {place}")),
         ["_cluster", "settings"] => Some("클러스터 설정을 바꿉니다. 모든 노드에 바로 적용됩니다.".into()),
         ["_cluster", "reroute"] => Some("샤드 배치를 직접 바꿉니다.".into()),
-        ["_cluster", "decommission", ..] => Some("노드 묶음을 클러스터에서 뺍니다(decommission). 그 노드의 샤드가 모두 옮겨집니다.".into()),
+        ["_cluster", "decommission", ..] => Some("노드 그룹을 클러스터에서 제외합니다(decommission). 그 노드의 샤드가 모두 옮겨집니다.".into()),
         ["_tasks", "_cancel"] => Some("작업 여러 개를 한꺼번에 취소합니다. 조건(actions, nodes)이 없으면 다른 사용자의 작업까지 모두 취소합니다.".into()),
-        ["_block", block] => Some(format!("인덱스를 막습니다({block}): {place}. 설정을 풀 때까지 그대로입니다.")),
+        ["_block", block] => Some(format!("인덱스에 차단을 설정합니다({block}): {place}. 해제할 때까지 유지됩니다.")),
         ["_snapshot", _, _, "_restore"] => Some("스냅샷에서 인덱스를 복원합니다.".into()),
-        ["_aliases"] if body.contains("\"remove_index\"") => Some("별칭을 바꾸면서 인덱스를 지웁니다(remove_index). 되돌릴 수 없습니다.".into()),
-        ["_bulk"] | ["_bulk", "stream"] | [_, "_bulk"] => Some(bulk_deletes(body)).filter(|count| *count > 0).map(|count| format!("문서 {count}개를 지우는 요청이 들어 있습니다(_bulk).")),
-        ["_dangling", _] => Some("디스크에 남아 있던 인덱스를 되살립니다(dangling). 오래된 내용일 수 있습니다.".into()),
-        ["_remotestore", "_restore"] => Some("원격 저장소에 올라간 내용으로 인덱스를 복원합니다.".into()),
+        ["_aliases"] if body.contains("\"remove_index\"") => Some("별칭을 바꾸면서 인덱스를 삭제합니다(remove_index). 되돌릴 수 없습니다.".into()),
+        ["_bulk"] | ["_bulk", "stream"] | [_, "_bulk"] => Some(bulk_deletes(body)).filter(|count| *count > 0).map(|count| format!("문서 {count}개를 삭제하는 요청이 포함되어 있습니다(_bulk).")),
+        ["_dangling", _] => Some("디스크에 남아 있던 인덱스를 복구합니다(dangling). 오래된 내용일 수 있습니다.".into()),
+        ["_remotestore", "_restore"] => Some("원격 저장소에 저장된 내용으로 인덱스를 복원합니다.".into()),
         // `_security`는 Elasticsearch의 경로다.
         ["_plugins" | "_opendistro", "_security", ..] | ["_security", ..] => Some("보안 설정(사용자·역할·권한)을 바꿉니다.".into()),
-        ["_plugins" | "_opendistro", "_sql"] | ["_sql"] if statements(path, body).iter().any(|query| first_word(query) == "delete") => Some("조건에 맞는 문서를 모두 지웁니다(SQL DELETE). 되돌릴 수 없습니다.".into()),
+        ["_plugins" | "_opendistro", "_sql"] | ["_sql"] if statements(path, body).iter().any(|query| first_word(query) == "delete") => Some("조건에 맞는 문서를 모두 삭제합니다(SQL DELETE). 되돌릴 수 없습니다.".into()),
         _ => None,
     }
 }
@@ -552,8 +552,8 @@ mod tests {
         let risk = |method: &str, path: &str, body: &str| classify(method, path, body).risk;
         assert_eq!(risk("DELETE", "logs/_doc/1", ""), None);
         assert_eq!(risk("DELETE", "_search/scroll", "{}"), None);
-        assert!(risk("DELETE", "/logs", "").unwrap().starts_with("인덱스를 지웁니다: logs."));
-        assert!(risk("DELETE", "logs-*", "").unwrap().contains("logs-* 에 맞는 모든 인덱스"));
+        assert!(risk("DELETE", "/logs", "").unwrap().starts_with("인덱스를 삭제합니다: logs."));
+        assert!(risk("DELETE", "logs-*", "").unwrap().contains("logs-*에 맞는 모든 인덱스"));
         assert!(risk("DELETE", "_all", "").unwrap().contains("모든 인덱스"));
         assert!(risk("DELETE", "logs/_alias/a", "").unwrap().starts_with("별칭을"));
         assert!(risk("DELETE", "_index_template/t", "").unwrap().contains("_index_template/t"));

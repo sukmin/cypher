@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// 본창(세션 화면)이 쓰는 명령.
 const MAIN: &[&str] = &[
-    "app_close", "app_config", "open_config", "open_claude_file", "home_dir", "autostart", "notify", "pick_folder",
+    "app_close", "app_config", "open_config", "open_claude_file", "home_dir", "root_folder", "autostart", "notify", "pick_folder",
     "session_create", "session_write", "session_resize", "session_pause", "session_ack", "session_close", "session_reset", "session_scope",
     "session_log_pick", "session_log_start", "session_log_stop",
     "hex_pick", "hex_save_pick", "hex_stat", "hex_read", "hex_analyze", "hex_find", "hex_save",
@@ -37,7 +37,7 @@ const MAIN: &[&str] = &[
     "rust_tools", "rust_tools_install", "rust_new_project", "rust_project_info",
     "rust_lsp_start", "rust_lsp_send", "rust_lsp_stop", "rust_lsp_reset",
     "rust_file_read", "rust_file_write", "rust_file_create", "rust_dir_create", "rust_rename", "rust_remove", "rust_stamps",
-    "llm_state", "llm_folder", "llm_choose", "llm_fetch", "llm_fetch_stop", "llm_model_remove", "llm_unload", "llm_keep",
+    "llm_state", "llm_folder", "llm_hub_refresh", "llm_hub_search", "llm_choose", "llm_fetch", "llm_fetch_stop", "llm_model_remove", "llm_unload", "llm_keep",
     "llm_open", "llm_send", "llm_shell", "llm_stop", "llm_answer", "llm_set", "llm_compact", "llm_close", "llm_reset", "llm_chats", "llm_chat_remove",
     "rust_run_start", "rust_run_stop", "rust_run_reset",
     "java_tools", "java_install", "java_jdk_check", "java_jdk_cancel", "java_jdk_remove", "java_lombok_pick", "java_project_info", "java_lsp_start",

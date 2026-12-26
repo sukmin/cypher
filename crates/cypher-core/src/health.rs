@@ -17,7 +17,7 @@ impl Expect {
             let part = part.trim();
             match part.parse::<u16>() {
                 Ok(n) if (100..=599).contains(&n) => Ok(n),
-                _ => Err(format!("상태 코드는 100~599의 숫자로 적습니다: \"{part}\" (예: 200, 200-299, 200,204)")),
+                _ => Err(format!("상태 코드는 100~599의 숫자로 입력하세요: \"{part}\" (예: 200, 200-299, 200,204)")),
             }
         };
         let mut ranges = Vec::new();
@@ -30,7 +30,7 @@ impl Expect {
                 }
             };
             if range.0 > range.1 {
-                return Err(format!("범위는 작은 수부터 적습니다: \"{}\"", part.trim()));
+                return Err(format!("범위는 작은 수부터 입력하세요: \"{}\"", part.trim()));
             }
             ranges.push(range);
         }
@@ -49,9 +49,9 @@ impl Expect {
 pub fn check_url(text: &str) -> Result<(), String> {
     let text = text.trim();
     if text.is_empty() {
-        return Err("주소를 적어 주세요. 예: https://example.com/health".into());
+        return Err("주소를 입력해 주세요. 예: https://example.com/health".into());
     }
-    let parsed = url::Url::parse(text).map_err(|_| "주소를 읽지 못했습니다. http:// 또는 https://로 시작하는 전체 주소를 적어 주세요.".to_string())?;
+    let parsed = url::Url::parse(text).map_err(|_| "주소를 읽지 못했습니다. http:// 또는 https://로 시작하는 전체 주소를 입력해 주세요.".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("http:// 또는 https:// 주소만 확인할 수 있습니다.".into());
     }
@@ -73,8 +73,8 @@ pub fn judge(expect: &Expect, contains: &str, code: u16, body: Option<&str>, cut
     }
     match body {
         Some(body) if body.contains(contains) => None,
-        _ if cut => Some(format!("HTTP {code} · 본문 앞부분(1MB)에 찾는 글 없음")),
-        _ => Some(format!("HTTP {code} · 본문에 찾는 글 없음")),
+        _ if cut => Some(format!("HTTP {code} · 본문 앞부분(1MB)에 찾는 텍스트 없음")),
+        _ => Some(format!("HTTP {code} · 본문에 찾는 텍스트 없음")),
     }
 }
 
@@ -125,8 +125,8 @@ mod tests {
         assert_eq!(judge(&expect, "", 503, None, false), Some("HTTP 503".into()));
         assert_eq!(judge(&expect, "OK", 200, Some("status: OK"), false), None);
         assert_eq!(judge(&expect, " OK ", 200, Some("status: OK"), false), None);
-        assert_eq!(judge(&expect, "OK", 200, Some("status: DOWN"), false), Some("HTTP 200 · 본문에 찾는 글 없음".into()));
-        assert_eq!(judge(&expect, "OK", 200, Some("…"), true), Some("HTTP 200 · 본문 앞부분(1MB)에 찾는 글 없음".into()));
+        assert_eq!(judge(&expect, "OK", 200, Some("status: DOWN"), false), Some("HTTP 200 · 본문에 찾는 텍스트 없음".into()));
+        assert_eq!(judge(&expect, "OK", 200, Some("…"), true), Some("HTTP 200 · 본문 앞부분(1MB)에 찾는 텍스트 없음".into()));
         // 상태 코드가 틀리면 본문은 보지 않는다.
         assert_eq!(judge(&expect, "OK", 500, Some("OK"), false), Some("HTTP 500".into()));
     }

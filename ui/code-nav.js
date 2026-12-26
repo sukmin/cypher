@@ -1243,7 +1243,7 @@ export function createNav(env) {
       if (impls.length) return { ...(await done(impls, tab, where)), note: `"${def.name}"의 구현` };
       // 같은 자료형 이름 아래의 같은 이름이 다른 언어의 파일에 있으면 그것이 짝이다(MyBatis의 매퍼 XML ↔ 인터페이스). C는 선언(.h) ↔ 구현(.c).
       const twins = (await defsOf(def.name, [def.container])).filter((each) => env.lower(env.full(each.file)) !== mine && (env.langOf(each.file) !== tab.lang || tab.lang === 'c'));
-      if (twins.length) return { ...(await done(twins, tab, where)), note: `"${def.container}.${def.name}"의 짝` };
+      if (twins.length) return { ...(await done(twins, tab, where)), note: `"${def.container}.${def.name}"에 대응하는 정의` };
     }
     // C·C++: 선언(.h)과 구현(.c)을 서로 오간다.
     if (tab.lang === 'c' && CALLABLE.includes(def.kind) && !def.container) {

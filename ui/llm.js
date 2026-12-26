@@ -22,17 +22,17 @@ const TOOL_NAMES = { list_files: '목록', search: '찾기', read_file: '읽기'
 const MODES = [
   { id: 'ask', name: '편집·실행 전에 묻기', mark: '' },
   { id: 'edit', name: '편집 자동 허용', mark: '⏵⏵ ' },
-  { id: 'plan', name: '읽기만', mark: '⏸ ' },
+  { id: 'plan', name: '읽기 전용', mark: '⏸ ' },
 ];
 const COMMANDS = [
   ['/clear', '새 대화 시작'],
-  ['/model', '모델 바꾸기, 받기'],
+  ['/model', '모델 바꾸기, 다운로드'],
   ['/resume', '이전 대화 이어서 하기'],
   ['/compact', '대화를 요약해 컨텍스트 비우기'],
   ['/context', '컨텍스트 사용량 보기'],
   ['/think', '생각 켜기, 끄기'],
-  ['/keep', '답한 뒤에도 모델을 메모리에 유지'],
-  ['/copy', '마지막 답 복사'],
+  ['/keep', '답변 후에도 모델을 메모리에 유지'],
+  ['/copy', '마지막 답변 복사'],
   ['/init', '프로젝트를 살펴보고 AGENTS.md 만들기'],
   ['/help', '사용법'],
 ];
@@ -84,6 +84,10 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
 
   // ───────── 뼈대 ─────────
   const root = make('div', 'doc llm');
+  const $top = make('div', 'llm-top');
+  const $new = make('button', '', '새 대화');
+  $new.title = '대화를 비우고 새로 시작 (/clear) · 불러온 모델은 메모리에 유지';
+  $top.append($new);
   const $log = make('div', 'llm-log');
   $log.tabIndex = -1;
   const $work = make('div', 'llm-work');
@@ -93,7 +97,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   const $box = make('div', 'llm-box');
   const $sign = make('span', 'llm-sign', '>');
   const $input = make('textarea', 'llm-input');
-  Object.assign($input, { rows: 1, spellcheck: false, autocomplete: 'off', placeholder: '요청을 적으세요. / 명령, @ 파일, ! 직접 실행', value: typeof saved.draft === 'string' ? saved.draft : '' });
+  Object.assign($input, { rows: 1, spellcheck: false, autocomplete: 'off', placeholder: '요청을 입력하세요. / 명령, @ 파일, ! 직접 실행', value: typeof saved.draft === 'string' ? saved.draft : '' });
   $input.setAttribute('aria-label', '요청');
   $box.append($sign, $input);
   const $menu = make('div', 'llm-menu');
@@ -102,16 +106,16 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   $mode.title = 'Shift+Tab';
   const $info = make('span', 'llm-info');
   const $think = make('button', 'llm-link');
-  $think.title = '답하기 전에 생각하기';
+  $think.title = '답변 전에 생각하기';
   const $keep = make('button', 'llm-link');
-  $keep.title = '답한 뒤에도 모델을 메모리에 남기기 (/keep)';
+  $keep.title = '답변 후에도 모델을 메모리에 유지 (/keep)';
   const $model = make('button', 'llm-link');
   $model.title = '모델 바꾸기 (/model)';
   const $context = make('span', 'llm-context');
   $info.append($context, $think, $keep, $model);
   $foot.append($mode, $info);
   const $chat = make('div', 'llm-chat');
-  $chat.append($log, $work, $queue, $menu, $ask, $box, $foot);
+  $chat.append($top, $log, $work, $queue, $menu, $ask, $box, $foot);
   const $side = make('div', 'llm-side'); // 모델 목록이나 대화 목록
   for (const node of [$work, $queue, $menu, $ask, $side]) node.hidden = true;
   root.append($chat, $side);
@@ -122,7 +126,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     use: async (id) => {
       await invoke('llm_choose', { model: id }).catch(() => {});
       if (!shot) { showPane('chat'); return open(null); }
-      if (running) return setStatus('답하는 중에는 모델을 바꿀 수 없습니다.');
+      if (running) return setStatus('답변하는 중에는 모델을 바꿀 수 없습니다.');
       try { apply(await invoke('llm_set', { chat: shot.chat, model: id })); } catch (e) { return setStatus(String(e)); }
       showPane('chat');
       return local(`모델: ${shot.model_name}`);
@@ -175,7 +179,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     if (title || entry.role !== 'shell') head.append(make('span', 'llm-target', entry.role === 'shell' ? title : `(${open ? title : clip(title.replace(/\s+/g, ' '), 160)})`));
     node.append(head);
     if (live) return node;
-    node.append(under(view.note || (entry.ok ? '끝' : '실패'), entry.ok ? '' : 'bad'));
+    node.append(under(view.note || (entry.ok ? '완료' : '실패'), entry.ok ? '' : 'bad'));
     if (view.rows?.length) node.append(diffRows(view.rows, open ? Infinity : DIFF_ROWS));
     if (view.out) {
       const isRun = entry.name === 'run_command' || entry.role === 'shell';
@@ -236,7 +240,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     head.append(make('span', 'llm-star', '✻'), make('b', '', '로컬 LLM'), make('span', '', shot?.model_name || ''));
     box.append(head, make('div', '', shot?.cwd || item.cwd));
     if (shot?.rules) box.append(make('div', '', `지침: ${shot.rules}`));
-    box.append(make('div', '', '이 PC에서만 돕니다. 사용법은 /help'));
+    box.append(make('div', '', '이 PC에서만 실행됩니다. 사용법은 /help'));
     return box;
   }
 
@@ -331,7 +335,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     const mode = MODES.find((each) => each.id === shot?.mode) || MODES[0];
     $mode.textContent = `${mode.mark}${mode.name}`;
     $mode.className = `llm-mode ${mode.id}`;
-    $model.textContent = shot?.model_name || '모델 고르기';
+    $model.textContent = shot?.model_name || '모델 선택';
     $think.textContent = shot ? `생각 ${shot.think ? '켬' : '끔'}` : '';
     $keep.textContent = `모델 유지 ${keeps() ? '켬' : '끔'}`;
     const used = shot?.now?.used || 0, size = shot?.now?.context || 0;
@@ -369,7 +373,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     return [
       ['yes', '예'],
       ...(card.always === 'edit' ? [['always', '예, 이 대화에서는 편집을 묻지 않음 (Shift+Tab)']] : card.always === 'command' ? [['always', '예, 이 대화에서는 같은 명령을 묻지 않음']] : []),
-      ['no', '아니요, 다르게 할 일을 적겠습니다 (Esc)'],
+      ['no', '아니요, 다르게 할 일을 입력하겠습니다 (Esc)'],
     ];
   }
 
@@ -378,7 +382,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     $box.hidden = !!card;
     if (!card) return $ask.replaceChildren();
     const titles = { edit_file: '파일 수정', write_file: card.fresh ? '새 파일' : '파일 덮어쓰기', run_command: '명령 실행', read_file: '파일 읽기' };
-    const asks = { edit_file: '이 파일을 고칠까요?', write_file: card.fresh ? '이 파일을 만들까요?' : '이 파일을 덮어쓸까요?', run_command: '이 명령을 실행할까요?', read_file: '이 파일을 읽을까요?' };
+    const asks = { edit_file: '이 파일을 수정할까요?', write_file: card.fresh ? '이 파일을 만들까요?' : '이 파일을 덮어쓸까요?', run_command: '이 명령을 실행할까요?', read_file: '이 파일을 읽을까요?' };
     const body = make('div', 'llm-ask-body');
     if (card.name === 'run_command') body.append(make('pre', 'llm-command', card.title));
     if (card.rows?.length) body.append(diffRows(card.rows, Infinity));
@@ -505,7 +509,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
       takeBack(); // 멈췄거나 실패했으면 보내지 않고 입력 칸에 돌려준다.
     }
     const last = log[log.length - 1];
-    api.finished(item, { title: news.ok ? '답을 마쳤습니다' : '멈췄습니다', text: clip((last?.text || shot?.title || '').replace(/\s+/g, ' '), 160), asking: false, took: item.took });
+    api.finished(item, { title: news.ok ? '답변을 마쳤습니다' : '중단되었습니다', text: clip((last?.text || shot?.title || '').replace(/\s+/g, ' '), 160), asking: false, took: item.took });
     onChange();
   }
 
@@ -514,6 +518,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   function apply(next) {
     shot = next;
     drawFoot();
+    $log.querySelector('.llm-welcome')?.replaceWith(welcome()); // 맨 위의 모델 이름도 바뀐 것으로
     onChange();
   }
 
@@ -557,7 +562,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
 
   /** 다른 대화로 바꾼다. 하던 대화는 저장된 채로 닫힌다. */
   async function switchTo(chat) {
-    if (running) return setStatus('답하는 중입니다. Esc로 중지한 뒤에 바꿔 주세요.');
+    if (running) return setStatus('답변하는 중입니다. Esc로 중지한 뒤에 바꿔 주세요.');
     const old = shot?.chat;
     showPane('chat');
     opening++; // 닫는 대화의 소식은 더 받지 않는다.
@@ -568,6 +573,13 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     onChange();
     $input.focus();
     return undefined;
+  }
+
+  /** 새 대화를 시작한다. 앞의 대화는 저장되어 있고, 불러온 모델도 메모리에 그대로 있다. */
+  async function startNew() {
+    if (!log.length && !running && !problem) { $input.focus(); return; } // 이미 새 대화다
+    await switchTo(null);
+    if (!log.length && !problem) setStatus('새 대화를 시작했습니다. 이전 대화는 /resume으로 다시 열 수 있습니다.');
   }
 
   function showPane(next) {
@@ -647,26 +659,26 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   async function command(line) {
     const name = line.trim().split(/\s+/)[0].toLowerCase();
     switch (name) {
-      case '/clear': case '/new': return switchTo(null);
+      case '/clear': case '/new': return startNew();
       case '/model': return showPane('models');
       case '/resume': return showPane('chats');
       case '/compact':
-        if (running) return setStatus('답하는 중입니다.');
+        if (running) return setStatus('답변하는 중입니다.');
         try { await invoke('llm_compact', { chat: shot.chat }); } catch (e) { local(String(e)); }
         return undefined;
       case '/context': {
         const { used, context } = shot.now;
         const cells = 40, full = context ? Math.min(cells, Math.round((used * cells) / context)) : 0;
-        return local(`컨텍스트\n${'█'.repeat(full)}${'░'.repeat(cells - full)}  ${tokens(used)} / ${tokens(context)}토큰\n모델: ${shot.model_name}${shot.rules ? `\n지침: ${shot.rules}` : ''}\n\n가득 차면 앞부분을 저절로 요약합니다.`);
+        return local(`컨텍스트\n${'█'.repeat(full)}${'░'.repeat(cells - full)}  ${tokens(used)} / ${tokens(context)}토큰\n모델: ${shot.model_name}${shot.rules ? `\n지침: ${shot.rules}` : ''}\n\n가득 차면 앞부분을 자동으로 요약합니다.`);
       }
       case '/think': return toggleThink();
       case '/keep':
         await setKeep(!keeps());
-        return local(keeps() ? '답한 뒤에도 모델을 메모리에 남겨 둡니다. 10분 동안 쓰지 않으면 내립니다.' : '답할 때만 모델을 올리고, 끝나면 바로 내립니다.');
+        return local(keeps() ? '답변 후에도 모델을 메모리에 유지합니다. 10분 동안 쓰지 않으면 메모리에서 해제합니다.' : '답변할 때만 모델을 메모리에 불러오고, 끝나면 바로 해제합니다.');
       case '/copy': {
         const last = log.findLast((entry) => entry.role === 'assistant' && entry.text);
-        if (!last) return setStatus('복사할 답이 없습니다.');
-        try { await invoke('clipboard_write', { text: last.text }); setStatus('마지막 답을 복사했습니다.'); } catch (e) { setStatus(String(e)); }
+        if (!last) return setStatus('복사할 답변이 없습니다.');
+        try { await invoke('clipboard_write', { text: last.text }); setStatus('마지막 답변을 복사했습니다.'); } catch (e) { setStatus(String(e)); }
         return undefined;
       }
       case '/init': return submit(INIT_TEXT);
@@ -702,6 +714,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   const toggleThink = () => set({ think: !shot?.think });
   const stop = () => { if (shot) { statusText = '중지하는 중'; drawWork(); invoke('llm_stop', { chat: shot.chat }).catch(() => {}); } };
 
+  $new.onclick = () => startNew();
   $mode.onclick = () => { nextMode(); $input.focus(); };
   $think.onclick = () => { toggleThink(); $input.focus(); };
   $keep.onclick = () => { setKeep(!keeps()); $input.focus(); };

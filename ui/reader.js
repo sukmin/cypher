@@ -629,7 +629,7 @@ export function createReader(item, host, saved = {}, onChange = () => {}) {
     title: '문서로 볼 파일을 여기에 끌어다 놓으세요',
     hint: 'Markdown·텍스트 파일을 서식 있게 보여 줍니다. 파일이 바뀌면 자동으로 갱신됩니다.',
     pick: { label: '파일 선택…', tip: 'Markdown·텍스트 파일 선택 (Ctrl+O)', action: () => pick() },
-    path: { placeholder: '또는 파일 경로를 적고 Enter', action: (given) => open(given) },
+    path: { placeholder: '또는 파일 경로를 입력하고 Enter', action: (given) => open(given) },
   });
   const $scroll = make('div', 'reader-scroll');
   $scroll.tabIndex = 0;

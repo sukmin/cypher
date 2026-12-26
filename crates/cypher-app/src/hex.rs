@@ -108,7 +108,7 @@ impl Source for FileSource<'_> {
 #[tauri::command]
 pub async fn hex_pick(start: Option<String>) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("헥사 에디터로 열 파일").add_filter("모든 파일", &["*"]);
+        let mut dialog = rfd::FileDialog::new().set_title("헥사로 열 파일").add_filter("모든 파일", &["*"]);
         if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {
             dialog = dialog.set_directory(dir);
         }
@@ -272,7 +272,7 @@ fn save(path: &Path, patches: &[Patch], expected: (u64, Option<u64>), force: boo
         return Err("changed-on-disk".into());
     }
     if let Some(bad) = patches.iter().find(|p| p.offset + p.bytes.len() as u64 > now.size) {
-        return Err(format!("파일 끝을 넘는 오프셋({:#x})을 수정했습니다. 파일이 줄었으면 다시 여세요.", bad.offset));
+        return Err(format!("수정한 오프셋({:#x})이 파일 끝을 넘는 위치라 저장하지 않았습니다. 파일 크기가 줄었으면 다시 여세요.", bad.offset));
     }
     match target {
         Some(target) if target != path => {
@@ -338,7 +338,7 @@ fn write(dest: &Path, size: u64, patches: &[Patch]) -> Result<HexFile, String> {
             };
         }
     } else {
-        let mut file = std::fs::OpenOptions::new().write(true).open(dest).map_err(|e| format!("파일을 쓰려고 열지 못했습니다: {e}"))?;
+        let mut file = std::fs::OpenOptions::new().write(true).open(dest).map_err(|e| format!("파일을 쓰기용으로 열지 못했습니다: {e}"))?;
         for patch in patches {
             file.seek(SeekFrom::Start(patch.offset)).and_then(|_| file.write_all(&patch.bytes)).map_err(|e| format!("{:#x}에 쓰지 못했습니다: {e}", patch.offset))?;
         }

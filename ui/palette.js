@@ -116,7 +116,7 @@ export function showPalette() {
       row.onmousemove = () => { if (chosen !== index) { chosen = index; mark(); } };
       return row;
     }));
-    if (!hits.length) list.append(make('p', 'note', '맞는 항목이 없습니다.'));
+    if (!hits.length) list.append(make('p', 'note', '일치하는 항목이 없습니다.'));
     mark();
   };
 

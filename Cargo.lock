@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "cypher"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1066,11 +1066,11 @@ dependencies = [
 
 [[package]]
 name = "cypher-bridge"
-version = "0.39.0"
+version = "0.40.0"
 
 [[package]]
 name = "cypher-core"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "cypher-memory"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "dirs",
  "globset",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "cypher-pty"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "portable-pty",

@@ -31,7 +31,7 @@ export async function saveTemplate(group) {
     setStatus(`템플릿으로 저장할 항목이 없습니다${packed.skipped.length ? ` (${packed.skipped.join(' · ')})` : ''}.`);
     return false;
   }
-  const name = await ask('템플릿 이름', '예: 결제 개편', group.name);
+  const name = await ask('템플릿 이름', '예: 결제 개편', group.root ? '' : group.name);
   if (!name) return false;
   try {
     const existing = await invoke('template_list');
@@ -95,9 +95,9 @@ export async function showTemplates() {
     here.title = '선택한 폴더에서 모든 항목 열기';
     here.onclick = () => { close(); openTemplate(info, true); };
     const remove = make('button', 'close', '×');
-    remove.title = '이 템플릿 지우기';
+    remove.title = '이 템플릿 삭제';
     remove.onclick = async () => {
-      if (!confirm(`"${info.name}" 템플릿을 지울까요?`)) return;
+      if (!confirm(`"${info.name}" 템플릿을 삭제할까요?`)) return;
       try { await invoke('template_remove', { file: info.file }); } catch (err) { setStatus(String(err)); }
       close();
       showTemplates();

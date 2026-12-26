@@ -133,12 +133,12 @@ pub(crate) fn check_instruction(path: &Path, text: &str, shared: bool, texts: &T
                 "vague-rule",
                 path,
                 Some(l.no),
-                format!("`{}` — 기준이 없는 지시입니다. Claude는 이미 그렇게 하려 하므로 자리만 차지합니다. 숫자·명령·예시로 구체적으로 쓰거나 지우세요.", l.text.trim().trim_start_matches(['-', '*', '+', ' '])),
+                format!("`{}` — 기준이 없는 지시입니다. Claude는 이미 그렇게 하려 하므로 토큰만 차지합니다. 숫자·명령·예시로 구체적으로 쓰거나 삭제하세요.", l.text.trim().trim_start_matches(['-', '*', '+', ' '])),
             ));
         }
         emphasis += EMPHASIS.find_iter(&plain).count();
         if let Some(m) = PLACEHOLDER.find(l.text) {
-            out.push(finding(Severity::Warn, "placeholder", path, Some(l.no), format!("채우지 않은 자리표시자 `{}` — Claude가 글자 그대로 읽습니다. 채우거나 지우세요.", m.as_str().trim())));
+            out.push(finding(Severity::Warn, "placeholder", path, Some(l.no), format!("채우지 않은 자리표시자 `{}` — Claude가 글자 그대로 읽습니다. 채우거나 삭제하세요.", m.as_str().trim())));
         }
         if shared && let Some(c) = PERSONAL.captures(l.text) {
             let user = c.iter().skip(1).flatten().next().map(|m| m.as_str().to_lowercase()).unwrap_or_default();
@@ -190,7 +190,7 @@ pub(crate) fn check_links(path: &Path, text: &str, texts: &Texts, out: &mut Vec<
                 && !anchors_of(tt).iter().any(|h| h == &a.to_lowercase())
             {
                 let name = target.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(finding(Severity::Info, "link-anchor", path, Some(n), format!("링크 `{rel}#{a}` — {name}에 그런 제목이 없습니다")));
+                out.push(finding(Severity::Info, "link-anchor", path, Some(n), format!("링크 `{rel}#{a}` — {name}에 해당 제목이 없습니다")));
             }
         }
     }

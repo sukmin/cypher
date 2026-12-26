@@ -19,6 +19,7 @@ mod health;
 mod java_ide;
 mod llm;
 mod llm_agent;
+mod llm_hub;
 mod java_plain;
 mod java_tomcat;
 mod hex;
@@ -242,7 +243,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let item = |id: &str, text: &str| MenuItemBuilder::with_id(id, text).build(app);
     let tools = SubmenuBuilder::new(app, "도구")
-        .item(&item("palette", "빠른 이동·명령 찾기\tCtrl+Shift+K")?)
+        .item(&item("palette", "빠른 이동·명령 검색\tCtrl+Shift+K")?)
         .item(&item("reopen", "닫은 항목 다시 열기…\tCtrl+Shift+R")?)
         .item(&item("history", "삭제한 워크스페이스 기록…")?)
         .item(&item("notices", "알림 기록\tCtrl+Shift+A")?)
@@ -428,6 +429,7 @@ fn main() {
             commands::open_config,
             commands::open_claude_file,
             commands::home_dir,
+            commands::root_folder,
             commands::autostart,
             commands::notify,
             commands::pick_folder,
@@ -505,6 +507,8 @@ fn main() {
             opensearch_vault::os_conn_remove,
             llm::llm_state,
             llm::llm_folder,
+            llm::llm_hub_refresh,
+            llm::llm_hub_search,
             llm::llm_choose,
             llm::llm_fetch,
             llm::llm_fetch_stop,

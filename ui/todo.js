@@ -267,11 +267,11 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       return api.toClaude?.(item, `남은 할 일:\n${left.map((row) => `${'  '.repeat(row.depth)}- [ ] ${row.text}`).join('\n')}\n`, ev);
     }),
     button('복사', 'Markdown 텍스트로 복사', () => invoke('clipboard_write', { text }).then(() => setStatus('할 일 목록을 복사했습니다.')).catch((err) => setStatus(String(err)))),
-    button('정리', '완료한 일 지우기 · 모두 체크 해제', (ev) => showMenu(ev, [
+    button('정리', '완료한 일 삭제 · 모두 체크 해제', (ev) => showMenu(ev, [
       { caption: `완료한 일 ${model.done}개 · 남은 일 ${model.total - model.done}개` },
-      { label: '완료한 일 지우기', action: () => clearDone() },
+      { label: '완료한 일 삭제', action: () => clearDone() },
       { label: '모두 체크 해제', action: () => checkAll(false) },
-      { label: '모두 완료로', action: () => checkAll(true) },
+      { label: '모두 완료로 표시', action: () => checkAll(true) },
     ])),
   );
   const $list = make('div', 'todo-list');
@@ -280,21 +280,21 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
   // 할 일을 적는 칸은 이 창의 맨 아래에 있다. 빈 영역 가운데의 칸은 파일 경로를 적는 칸이라 헷갈리기 쉬우므로,
   // 어디에 적는지를 제목·단추·아래 칸 바로 위의 안내 줄로 거듭 알려 준다.
   const zone = emptyZone(make, {
-    title: '할 일은 이 창 맨 아래의 입력 칸에 적습니다 ↓',
-    hint: '맨 아래 칸에 할 일을 적고 Enter를 누르세요. Claude 세션에게 부탁하거나, 체크 목록이 든 파일을 끌어다 놓아도 됩니다.',
+    title: '할 일은 이 창 맨 아래 입력란에 입력합니다 ↓',
+    hint: '맨 아래 입력란에 할 일을 입력하고 Enter를 누르세요. Claude 세션에 요청하거나, 체크 목록이 든 파일을 끌어다 놓아도 됩니다.',
     pick: { label: '파일에서 가져오기…', tip: '체크 목록이 든 Markdown·텍스트 파일 선택', action: () => pickFile() },
-    path: { placeholder: '가져올 파일의 경로를 적고 Enter (할 일은 맨 아래 칸에)', action: (given) => takeFile(given) },
+    path: { placeholder: '가져올 파일의 경로를 입력하고 Enter (할 일은 맨 아래 입력란에)', action: (given) => takeFile(given) },
   });
   const $empty = zone.node;
   const $add = make('input', 'todo-add');
-  Object.assign($add, { placeholder: '할 일을 적고 Enter', spellcheck: false, autocomplete: 'off' });
+  Object.assign($add, { placeholder: '할 일을 입력하고 Enter', spellcheck: false, autocomplete: 'off' });
   // 빈 영역의 첫 단추: 맨 아래 입력 칸으로 간다.
-  const $write = make('button', 'todo-write', '할 일 적기 ↓');
-  $write.title = '맨 아래의 입력 칸으로 이동';
+  const $write = make('button', 'todo-write', '할 일 입력 ↓');
+  $write.title = '맨 아래 입력란으로 이동';
   $write.onclick = () => $add.focus();
   $empty.querySelector('.empty-actions')?.prepend($write);
   // 할 일이 없는 동안 입력 칸 바로 위에 보이는 안내 줄.
-  const $addHint = make('div', 'todo-add-hint', '↓ 여기에 할 일을 적고 Enter를 누르세요');
+  const $addHint = make('div', 'todo-add-hint', '↓ 여기에 할 일을 입력하고 Enter를 누르세요');
   const $listView = make('div', 'todo-view');
   $listView.append($empty, $list, $addHint, $add);
   const $code = make('textarea', 'todo-code');
@@ -502,7 +502,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     check.title = row.done ? '체크 해제 (Space)' : '완료로 체크 (Space)';
     const label = make('span', 'todo-text', row.text || '(빈 할 일)');
     if (!row.text) label.classList.add('blank');
-    label.title = '끌어서 순서 바꾸기';
+    label.title = '드래그: 순서 바꾸기';
     if (showNum) {
       const num = make('span', 'todo-num', String(row.n));
       num.title = `우선순위 ${row.n}`;
@@ -518,7 +518,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     give.title = 'Claude 세션 입력창에 넣기';
     give.dataset.act = 'give';
     const remove = make('button', 'todo-act close', '×');
-    remove.title = '지우기 (Delete)';
+    remove.title = '삭제 (Delete)';
     remove.dataset.act = 'remove';
     node.append(check, label, memo, give, remove);
     if (shown) node.append(drawMemo(row));
@@ -590,7 +590,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     if (kept.length === all.length) return setStatus('완료한 일이 없습니다.');
     selected = -1;
     commit(kept.join('\n'));
-    return setStatus('완료한 일을 지웠습니다.');
+    return setStatus('완료한 일을 삭제했습니다.');
   }
 
   /** 목록 끝에 할 일을 더한다. */
@@ -782,13 +782,13 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       { label: row.done ? '체크 해제  (Space)' : '완료로 체크  (Space)', action: () => toggle(line) },
       { label: '편집  (Enter, F2)', action: () => edit(line) },
       { label: `${opened.has(line) ? '노트 닫기' : row.memo.some((words) => words.trim()) ? '노트 보기' : '노트 추가'}  (N)`, action: () => toggleMemo(line) },
-      { label: '아래에 할 일 넣기  (Ctrl+Enter)', action: () => insertAfter(line) },
-      { label: '하위 일로  (Tab)', action: () => indent(line, 1) },
-      { label: '한 단계 위로  (Shift+Tab)', action: () => indent(line, -1) },
+      { label: '아래에 할 일 추가  (Ctrl+Enter)', action: () => insertAfter(line) },
+      { label: '들여쓰기  (Tab)', action: () => indent(line, 1) },
+      { label: '내어쓰기  (Shift+Tab)', action: () => indent(line, -1) },
       { label: '위로 옮기기  (Alt+↑)', action: () => move(line, -1) },
       { label: '아래로 옮기기  (Alt+↓)', action: () => move(line, 1) },
       { label: 'Claude 세션 입력창에 넣기', action: () => api.toClaude?.(item, `${row.text} `, ev) },
-      { label: '지우기  (Delete)', action: () => remove(line) },
+      { label: '삭제  (Delete)', action: () => remove(line) },
     ]);
   });
   $list.addEventListener('keydown', (ev) => {
@@ -1102,7 +1102,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
     stored = found;
     selected = -1;
     commit(found);
-    setStatus(`TODO 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 ${codeShown ? '목록에서 ' : ''}Ctrl+Z로 되찾을 수 있습니다.`);
+    setStatus(`TODO 파일이 다른 곳에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 수정한 내용은 ${codeShown ? '목록에서 ' : ''}Ctrl+Z로 복원할 수 있습니다.`);
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션이 파일을 직접 고친 경우 등) 저장소의 글이 바뀌었으면 읽어 들인다. */
@@ -1127,7 +1127,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
       if (found === text) return setStatus('TODO의 내용을 다시 읽었습니다.');
       const wrote = text.trim() !== '';
       commit(found); // 읽지 못한 동안 여기 적은 것은 되돌리기에 남긴다
-      return setStatus(wrote ? 'TODO의 내용을 다시 읽었습니다. 읽지 못한 동안 적은 것은 Ctrl+Z로 되찾을 수 있습니다.' : 'TODO의 내용을 다시 읽었습니다.');
+      return setStatus(wrote ? 'TODO의 내용을 다시 읽었습니다. 읽지 못한 동안 입력한 내용은 Ctrl+Z로 복원할 수 있습니다.' : 'TODO의 내용을 다시 읽었습니다.');
     }
     if (found === base || stored !== base || text !== base || editing) return;
     stored = found;
@@ -1157,7 +1157,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
    * 아니라 빈 글이라서, 거기에 덧붙여 저장하면 읽지 못했던 원래 목록을 덮어쓴다(통째로 바꾸는 `setText`는 받는다).
    */
   function refuseUnread() {
-    if (unread) throw new Error('이 TODO 항목은 저장된 내용을 아직 읽지 못했습니다. 잠시 뒤에 다시 하거나, 목록을 통째로 바꾸세요(mode: replace).');
+    if (unread) throw new Error('이 TODO 항목은 저장된 내용을 아직 읽지 못했습니다. 잠시 뒤에 다시 하거나, 목록 전체를 바꾸세요(mode: replace).');
   }
 
   /** 비어 있어 파일의 내용으로 채울 수 있는지(저장소를 읽지 못한 동안에는 받지 않는다). */
@@ -1212,7 +1212,7 @@ export function createTodo(item, host, saved = {}, onChange = () => {}) {
         kept = await invoke('todo_read', { id }); // 아직 적어 둔 것이 없으면 null, 읽지 못하면 오류다.
       } catch (err) {
         unread = true;
-        setStatus(`TODO의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
+        setStatus(`TODO의 내용을 읽지 못해 자동 저장을 중지했습니다: ${err}`);
       }
     }
     stored = (kept ?? '').replace(/\r\n?/g, '\n');

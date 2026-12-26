@@ -156,7 +156,7 @@ export function showLook() {
   rain.type = 'checkbox';
   rain.onchange = () => { setLook({ rain: rain.checked ? null : false }); refresh(); };
   const rainLabel = make('label', 'look-check');
-  rainLabel.append(rain, ' 바탕에 녹색 글자가 흐르게 하기');
+  rainLabel.append(rain, ' 배경에 녹색 글자 흐르게 하기');
   const rainRow = row('흐르는 글자', rainLabel);
 
   const fontInput = (value, list, listId, placeholder, key) => {
@@ -208,15 +208,15 @@ export function showLook() {
       uiSize.input.value = look.uiSize;
       termSize.input.value = look.termSize;
     }
-    sample.textContent = 'Claude Code 터미널 글자 보기\nconst total = items.length; // 0O 1lI 가나다';
+    sample.textContent = '터미널 글꼴 미리보기\nconst total = items.length; // 0O 1lI 가나다';
     Object.assign(sample.style, {
       color: look.termTheme.foreground, fontFamily: look.termFamily, fontSize: `${look.termPixels}px`,
     });
     const missing = [look.uiFont, look.termFont].filter((name) => name && !hasFont(name));
     note.textContent = missing.length
-      ? `이 컴퓨터에 없는 글꼴입니다: ${missing.join(', ')}`
+      ? `설치되지 않은 글꼴입니다: ${missing.join(', ')}`
       : look.theme === 'dark' ? ''
-      : look.rainy ? 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다. 터미널 뒤의 흐르는 글자는 새로 연 세션부터 보입니다.'
+      : look.rainy ? 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다. 터미널 뒤의 흐르는 글자는 새로 연 세션부터 표시됩니다.'
       : 'Claude Code 화면의 색은 Claude Code의 /theme 설정을 따릅니다.';
   }
   refresh();

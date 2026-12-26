@@ -121,7 +121,7 @@ fn check_tomcat(home: &str, source: &'static str) -> Result<Tomcat, String> {
     }
     let path = PathBuf::from(home);
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
-        return Err("톰캣 폴더가 전체 경로가 아닙니다.".into());
+        return Err("톰캣 폴더 경로가 전체 경로가 아닙니다.".into());
     }
     let canonical = fs::canonicalize(&path).map_err(|_| format!("폴더가 없습니다: {home}"))?;
     let shown = text_of(&canonical);
@@ -131,10 +131,10 @@ fn check_tomcat(home: &str, source: &'static str) -> Result<Tomcat, String> {
     if ["bin\\bootstrap.jar", "bin\\tomcat-juli.jar", "lib\\catalina.jar"].iter().any(|f| !canonical.join(f).is_file()) {
         return Err(format!("톰캣 폴더가 아닙니다(bin\\bootstrap.jar나 lib\\catalina.jar가 없습니다): {shown}"));
     }
-    let version = read_version(&canonical).ok_or_else(|| format!("톰캣의 판을 읽지 못했습니다: {shown}"))?;
+    let version = read_version(&canonical).ok_or_else(|| format!("톰캣 버전을 읽지 못했습니다: {shown}"))?;
     let number = tomcat::version_of(&version).unwrap_or_default();
     if number.0 < tomcat::MIN_TOMCAT {
-        return Err(format!("Tomcat {} 이상만 쓸 수 있습니다(고른 것: Tomcat {version}).", tomcat::MIN_TOMCAT));
+        return Err(format!("Tomcat {} 이상만 쓸 수 있습니다(선택한 버전: Tomcat {version}).", tomcat::MIN_TOMCAT));
     }
     Ok(Tomcat { home: shown, name: tomcat::short_version(number), java: tomcat::tomcat_java(number), version, source, problem: None, number })
 }
@@ -375,7 +375,7 @@ pub async fn java_tomcats(root: String, jdk: Option<u32>, chosen: Option<String>
             if !list.iter().any(|t| same_path(Path::new(&t.home), Path::new(home))) {
                 match check_tomcat(home, "listed") {
                     Ok(one) => list.push(one),
-                    Err(e) => chosen_problem = Some(format!("이 프로젝트에 고른 톰캣을 쓸 수 없어 자동으로 고릅니다. {e}")),
+                    Err(e) => chosen_problem = Some(format!("이 프로젝트에 지정한 톰캣을 쓸 수 없어 자동으로 선택합니다. {e}")),
                 }
             }
         }
@@ -406,7 +406,7 @@ pub async fn java_tomcat_check(path: String) -> Result<Tomcat, String> {
 
 /// 톰캣을 받아 `%LOCALAPPDATA%\cypher\tomcat\apache-tomcat-<판>`에 놓는다(`java_install`이 부른다). 설치한 폴더.
 pub(crate) fn install_tomcat(major: u32, say: &dyn Fn(String)) -> Result<String, String> {
-    let spec = RELEASES.iter().find(|r| r.major == major).ok_or_else(|| format!("Cypher가 받아 줄 수 없는 톰캣입니다: {major}"))?;
+    let spec = RELEASES.iter().find(|r| r.major == major).ok_or_else(|| format!("Cypher에서 설치할 수 없는 톰캣입니다: {major}"))?;
     INSTALLING.compare_exchange(0, major, Ordering::SeqCst, Ordering::SeqCst).map_err(|now| format!("이미 Tomcat {now} 설치가 진행 중입니다."))?;
     struct Done;
     impl Drop for Done {
@@ -426,18 +426,18 @@ pub(crate) fn install_tomcat(major: u32, say: &dyn Fn(String)) -> Result<String,
     let result = (|| -> Result<(), String> {
         let archive = work.join("tomcat.zip");
         download(&Download { what: "Tomcat", url: spec.url, size: spec.size, sha256: None, sha512: Some(spec.sha512) }, &archive, say, None)?;
-        say("푸는 중…".into());
+        say("압축을 푸는 중…".into());
         let out = work.join("out");
         unzip(&fs::read(&archive).map_err(err)?, &out, MAX_UNPACKED)?;
         let inner = out.join(&folder);
         let got = check_tomcat(&text_of(&inner), "cypher")?;
         if got.version != spec.version {
-            return Err(format!("받은 톰캣의 판이 다릅니다: {}", got.version));
+            return Err(format!("다운로드한 톰캣의 버전이 다릅니다: {}", got.version));
         }
         if target.exists() {
-            fs::remove_dir_all(&target).map_err(|e| format!("반쯤 남은 폴더를 치우지 못했습니다: {e}"))?;
+            fs::remove_dir_all(&target).map_err(|e| format!("설치가 끝나지 않은 폴더를 삭제하지 못했습니다: {e}"))?;
         }
-        place(&inner, &target).map_err(|e| format!("톰캣을 제자리에 놓지 못했습니다: {e}"))
+        place(&inner, &target).map_err(|e| format!("톰캣을 설치 폴더로 옮기지 못했습니다: {e}"))
     })();
     let _ = fs::remove_dir_all(&work);
     result?;
@@ -450,7 +450,7 @@ pub(crate) fn install_tomcat(major: u32, say: &dyn Fn(String)) -> Result<String,
 #[tauri::command]
 pub async fn java_tomcat_remove(home: String) -> Result<(), String> {
     blocking(move || {
-        let base = fs::canonicalize(tomcats_dir()?).map_err(|_| "Cypher가 받은 톰캣이 없습니다.".to_string())?;
+        let base = fs::canonicalize(tomcats_dir()?).map_err(|_| "Cypher가 설치한 톰캣이 없습니다.".to_string())?;
         ide::remove_received(&base, &home, "톰캣")
     })
     .await
@@ -474,10 +474,10 @@ fn port_problem(port: u16) -> Option<String> {
         let id = sysinfo::Pid::from_u32(pid);
         system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[id]), true, sysinfo::ProcessRefreshKind::nothing());
         let name = system.process(id).map(|p| p.name().to_string_lossy().into_owned()).unwrap_or_else(|| "다른 프로그램".into());
-        return Some(format!("{name}(PID {pid})이(가) 쓰고 있습니다"));
+        return Some(format!("{name}(PID {pid})이(가) 사용 중입니다"));
     }
     std::net::TcpListener::bind(("127.0.0.1", port)).err().map(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "Windows가 막아 둔 포트입니다(Hyper-V·WSL 등이 예약한 범위)".into(),
+        std::io::ErrorKind::PermissionDenied => "Windows에서 사용이 제한된 포트입니다(Hyper-V·WSL 등이 예약한 범위)".into(),
         _ => format!("열 수 없습니다: {e}"),
     })
 }
@@ -516,7 +516,7 @@ fn write_base(base: &Path, home: &Path, site: &Site) -> Result<(), String> {
     for name in ["conf", "work", "temp"] {
         let dir = base.join(name);
         if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|e| format!("앞서 쓰던 톰캣 작업 폴더를 지우지 못했습니다({}): {e}", dir.display()))?;
+            fs::remove_dir_all(&dir).map_err(|e| format!("이전 톰캣 작업 폴더를 삭제하지 못했습니다({}): {e}", dir.display()))?;
         }
     }
     for name in ["conf", "work", "temp", "logs", "webapps"] {
@@ -627,10 +627,10 @@ pub async fn java_tomcat_start(
         let server = tomcat.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or("no-tomcat: 이 프로젝트에 맞는 톰캣을 찾지 못했습니다.")?;
         let server = check_tomcat(server, "listed").map_err(|e| format!("no-tomcat: {e}"))?;
         if java.major < server.java {
-            return Err(format!("Tomcat {}은(는) 자바 {} 이상에서 돕니다(지금 프로젝트 JDK: {}). 도구 줄의 [JDK]나 [톰캣]에서 다른 것을 고르세요.", server.name, server.java, java.major));
+            return Err(format!("Tomcat {}은(는) 자바 {} 이상에서 실행됩니다(지금 프로젝트 JDK: {}). 도구 모음의 [JDK]나 [톰캣]에서 다른 버전을 선택하세요.", server.name, server.java, java.major));
         }
         if let Some(problem) = port_problem(port) {
-            return Err(format!("포트 {port}: {problem}. 다른 포트를 적어 주세요."));
+            return Err(format!("포트 {port}: {problem}. 다른 포트를 입력하세요."));
         }
         let server_home = PathBuf::from(&server.home);
         let maven = root.join("pom.xml").is_file();
@@ -660,7 +660,7 @@ pub async fn java_tomcat_start(
                 return Err(format!("war 프로젝트가 아닙니다(pom.xml의 packaging): {}", dir.display()));
             }
             let war = rules::war_pom(&text_of(&dir), &pom_chain(&dir));
-            site.doc_base = war.exploded.ok_or("pom.xml의 산출물 이름(finalName)이나 폴더에 풀 수 없는 속성(${…})이 있어 톰캣에 올릴 폴더를 알 수 없습니다.")?;
+            site.doc_base = war.exploded.ok_or("pom.xml의 산출물 이름(finalName)이나 폴더에 값을 알 수 없는 속성(${…})이 있어 톰캣에 배포할 폴더를 알 수 없습니다.")?;
             let found = find_maven(Some(&root)).ok_or("no-maven: Maven을 찾지 못했습니다(프로젝트에 mvnw.cmd가 없고 PATH에도 mvn이 없습니다).")?;
             let path = found.path().to_string();
             if !cmd_safe_path(&path) {
@@ -716,7 +716,7 @@ pub async fn java_tomcat_start(
         argv.extend(["cd".into(), "/d".into(), base.clone(), "&&".into(), runner]);
         argv.extend(rules::java_args(&server.home, &base, server.number, java.major, &options));
         if argv.iter().map(|a| a.chars().count() + 3).sum::<usize>() > 8000 {
-            return Err("실행할 명령이 너무 깁니다(명령 해석기의 한도 8191자). 자바 선택 사항을 줄여 주세요.".into());
+            return Err("실행할 명령이 너무 깁니다(명령 해석기의 한도 8191자). 자바 옵션을 줄여 주세요.".into());
         }
         let mut vars = java.vars;
         vars.push(("CLASSPATH".into(), format!("{0}\\bin\\bootstrap.jar;{0}\\bin\\tomcat-juli.jar", server.home)));

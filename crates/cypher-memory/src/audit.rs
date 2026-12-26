@@ -65,7 +65,7 @@ pub enum Fix {
 impl Fix {
     pub fn label(&self) -> &'static str {
         match self {
-            Fix::DeleteLine { .. } => "이 줄 지우기",
+            Fix::DeleteLine { .. } => "이 줄 삭제",
             Fix::AppendLine { .. } | Fix::IndexLine { .. } => "한 줄 추가",
             Fix::Prepend { .. } => "frontmatter 넣기",
         }
@@ -225,11 +225,11 @@ pub fn code_label(code: &str) -> &'static str {
         "max-lines" => "길이",
         "import-missing" | "import-cycle" | "import-depth" => "@import",
         "rule-glob" => "규칙 paths",
-        "stale-path" => "낡은 경로",
-        "stale-command" => "낡은 명령",
+        "stale-path" => "없는 경로",
+        "stale-command" => "없는 명령",
         "tool-mismatch" => "도구 불일치",
         "contradiction" => "상충",
-        "dead-rule" => "죽은 규칙",
+        "dead-rule" => "불필요한 규칙",
         "local-not-ignored" => ".gitignore",
         "duplicate-line" => "중복 지시",
         "secret" => "비밀 값",
@@ -240,8 +240,8 @@ pub fn code_label(code: &str) -> &'static str {
         "memo-frontmatter" | "memo-name" | "memo-description" | "memo-type" => "frontmatter",
         "memo-similar" => "비슷한 메모리",
         "memo-old" => "오래된 메모리",
-        "nested-store" => "흩어진 메모리 폴더",
-        "vague-rule" => "막연한 지시",
+        "nested-store" => "별도 메모리 폴더",
+        "vague-rule" => "모호한 지시",
         "emphasis-heavy" => "강조 과다",
         "placeholder" => "자리표시자",
         "personal-path" => "개인 경로",
@@ -279,7 +279,7 @@ pub(crate) fn audit_planned(snap: &Snapshot, opts: &AuditOptions, plan: &[LoadRo
     for e in snap.entries.iter().filter(|e| e.exists) {
         if let Some(t) = texts.get(&e.path) {
             if t.lossy {
-                out.push(f(Severity::Warn, "encoding", &e.path, None, "UTF-8이 아닌 바이트가 있습니다. 그 글자는 대체 문자(�)로 읽힙니다."));
+                out.push(f(Severity::Warn, "encoding", &e.path, None, "UTF-8이 아닌 바이트가 있습니다. 해당 문자는 대체 문자(�)로 읽힙니다."));
             }
             entry_texts.insert(e.path.clone(), t);
         }
@@ -396,7 +396,7 @@ fn check_stale_paths(path: &Path, text: &str, snap: &Snapshot, out: &mut Vec<Fin
             }
             let clean = s.trim_start_matches("./");
             if !bases.iter().any(|b| b.join(clean).exists()) {
-                out.push(f(Severity::Info, "stale-path", path, Some(line.no), format!("`{s}` — 이 경로가 없습니다. 지시가 낡았을 수 있습니다.")));
+                out.push(f(Severity::Info, "stale-path", path, Some(line.no), format!("`{s}` — 이 경로가 없습니다. 지시가 오래되었을 수 있습니다.")));
             }
         }
     }
@@ -455,7 +455,7 @@ fn check_secrets(path: &Path, text: &str, out: &mut Vec<Finding>) {
                     "secret",
                     path,
                     Some(idx + 1),
-                    format!("{name}로 보이는 값 (`{prefix}…`) — 메모리 파일은 매 세션 Claude에게 전달됩니다. 지우고 키를 교체하세요."),
+                    format!("{name}로 보이는 값 (`{prefix}…`) — 메모리 파일은 매 세션 Claude에게 전달됩니다. 삭제하고 키를 교체하세요."),
                 ));
                 break; // 한 줄에 하나만
             }
@@ -477,7 +477,7 @@ fn check_dir_tree(path: &Path, text: &str, out: &mut Vec<Finding>) {
             "dir-tree",
             path,
             tree_lines.first().copied(),
-            format!("디렉터리 트리 {}줄 — Claude는 파일 구조를 직접 볼 수 있어 토큰 낭비가 되기 쉽고 금방 낡습니다. 핵심 폴더만 한 줄씩 설명하세요.", tree_lines.len()),
+            format!("디렉터리 트리 {}줄 — Claude는 파일 구조를 직접 볼 수 있어 토큰 낭비가 되기 쉽고 금방 실제와 달라집니다. 핵심 폴더만 한 줄씩 설명하세요.", tree_lines.len()),
         ));
     }
 }
@@ -518,7 +518,7 @@ fn check_structure(path: &Path, text: &str, out: &mut Vec<Finding>) {
                 "section-long",
                 path,
                 Some(*n),
-                format!("섹션 `{title}`이(가) {len}줄입니다 (권장 {SECTION_MAX_LINES}줄 이하) — 별도 파일로 빼고 `@경로`로 가져오거나 `.claude/rules/`로 옮기세요"),
+                format!("섹션 `{title}`이(가) {len}줄입니다 (권장 {SECTION_MAX_LINES}줄 이하) — 별도 파일로 분리하고 `@경로`로 가져오거나 `.claude/rules/`로 옮기세요"),
             ));
         }
     }
@@ -737,7 +737,7 @@ fn check_auto_memory(snap: &Snapshot, entry_texts: &HashMap<PathBuf, Text>, opts
             let desc: String = Doc::new(text).prose().map(|l| l.text.trim()).find(|l| !l.is_empty() && !is_thematic_break(l)).unwrap_or("").trim_start_matches('#').trim().chars().take(80).collect();
             let fm = format!("---\nname: {}\ndescription: {}\n---\n\n", frontmatter::yaml_scalar(name), frontmatter::yaml_scalar(&desc));
             out.push(
-                f(Severity::Warn, "memo-frontmatter", &t.path, Some(1), "frontmatter(---)가 없습니다. name·description·type을 적어 두세요.")
+                f(Severity::Warn, "memo-frontmatter", &t.path, Some(1), "frontmatter(---)가 없습니다. name·description·type을 추가하세요.")
                     .with_fix(Fix::Prepend { path: t.path.clone(), text: fm }),
             );
             continue;
@@ -818,7 +818,7 @@ fn check_similar_memos(topics: &[PathBuf], entry_texts: &HashMap<PathBuf, Text>,
                     "memo-similar",
                     bodies[i].0,
                     None,
-                    format!("`{other}`와 내용이 {:.0}% 비슷합니다 — 하나로 합치고 나머지는 지우세요", s * 100.0),
+                    format!("`{other}`와 내용이 {:.0}% 비슷합니다 — 하나로 합치고 나머지는 삭제하세요", s * 100.0),
                 ));
             }
         }
@@ -1442,6 +1442,6 @@ type: project
     fn markdown_report() {
         let x = f(Severity::Warn, "stale-command", Path::new("/p/CLAUDE.md"), Some(3), "a | b");
         let md = to_markdown(&[&x], Path::new("/p"));
-        assert!(md.contains("| 경고 | 낡은 명령 | `CLAUDE.md` | 3 | a \\| b |"));
+        assert!(md.contains("| 경고 | 없는 명령 | `CLAUDE.md` | 3 | a \\| b |"));
     }
 }

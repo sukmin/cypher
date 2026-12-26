@@ -71,7 +71,7 @@ pub fn find_browser(configured: &str) -> Result<PathBuf, String> {
         .iter()
         .flat_map(|program| roots.iter().map(move |root| root.join(program)))
         .find(|path| path.is_file())
-        .ok_or_else(|| "Chrome·Edge·Chromium·Brave를 찾지 못했습니다. 설치하거나 설정 파일의 [browser] chrome_path에 실행 파일 경로를 적어 주세요.".to_string())
+        .ok_or_else(|| "Chrome·Edge·Chromium·Brave를 찾지 못했습니다. 설치하거나 설정 파일의 [browser] chrome_path에 실행 파일 경로를 입력해 주세요.".to_string())
 }
 
 /// 그 프로필 번호의 브라우저가 쓸 폴더. 번호가 비어 있으면(워크스페이스 없음) 예전부터 쓰던 `chrome-profile`.
@@ -614,7 +614,7 @@ mod tests {
         tool("browser_eval", json!({ "script": "setTimeout(() => { document.title = confirm('나중에 뜬 창') ? '예2' : '아니오2'; }, 300); 1" }));
         thread::sleep(Duration::from_millis(1500));
         let (text, took) = tool("browser_eval", json!({ "script": "document.title" }));
-        assert!(text.contains("아니오2") && text.contains("페이지에 확인 창이 떠 있었습니다(confirm): \"나중에 뜬 창\" → 취소했습니다."), "{text}");
+        assert!(text.contains("아니오2") && text.contains("페이지에 확인 창이 열려 있었습니다(confirm): \"나중에 뜬 창\" → 취소했습니다."), "{text}");
         assert!(took < quick, "{took:?}");
 
         // 나갈지 묻는 창: 기본은 나가기(이동이 이어진다). 머무르기로 정해 두면 이동하지 않고, 기다리다 끝나지도 않는다.

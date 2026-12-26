@@ -151,7 +151,7 @@ fn check_jdk(home: &str, source: &'static str) -> Result<Jdk, String> {
     }
     let path = PathBuf::from(home);
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
-        return Err("JDK 폴더가 전체 경로가 아닙니다.".into());
+        return Err("JDK 폴더 경로가 전체 경로가 아닙니다.".into());
     }
     let canonical = fs::canonicalize(&path).map_err(|_| format!("폴더가 없습니다: {home}"))?;
     if !canonical.join("bin").join("java.exe").is_file() {
@@ -163,7 +163,7 @@ fn check_jdk(home: &str, source: &'static str) -> Result<Jdk, String> {
         return Err("JDK의 release 파일이 너무 큽니다.".into());
     }
     let text = fs::read_to_string(&release).map_err(err)?;
-    let (version, major) = core::jdk_release_version(&text).ok_or_else(|| format!("JDK 판을 읽지 못했습니다: {home}"))?;
+    let (version, major) = core::jdk_release_version(&text).ok_or_else(|| format!("JDK 버전을 읽지 못했습니다: {home}"))?;
     let compiler = canonical.join("bin").join("javac.exe").is_file();
     Ok(Jdk { home: text_of(&canonical), version, major, compiler, source })
 }
@@ -309,10 +309,10 @@ pub async fn java_jdk_check(path: String) -> Result<Jdk, String> {
     blocking(move || {
         let jdk = check_jdk(path.trim(), "listed")?;
         if !jdk.compiler {
-            return Err(format!("컴파일러(bin\\javac.exe)가 없는 폴더입니다(JRE). JDK 폴더를 골라 주세요: {}", jdk.home));
+            return Err(format!("컴파일러(bin\\javac.exe)가 없는 폴더입니다(JRE). JDK 폴더를 선택하세요: {}", jdk.home));
         }
         if jdk.major < core::MIN_PROJECT_JDK {
-            return Err(format!("자바 {} 이상의 JDK만 쓸 수 있습니다(고른 것: 자바 {}).", core::MIN_PROJECT_JDK, jdk.version));
+            return Err(format!("자바 {} 이상의 JDK만 쓸 수 있습니다(선택한 JDK: 자바 {}).", core::MIN_PROJECT_JDK, jdk.version));
         }
         Ok(jdk)
     })
@@ -442,7 +442,7 @@ pub async fn java_tools(root: Option<String>, want: Option<u32>, chosen: Option<
         let project = core::pick_project_jdk(&facts, want, chosen.as_deref(), java_home.as_deref());
         let chosen_problem = chosen
             .filter(|home| project.is_none_or(|p| !same_path(Path::new(&jdks[p].home), Path::new(home))))
-            .map(|home| format!("이 프로젝트에 고른 JDK 폴더를 쓸 수 없어 자동으로 고릅니다: {home}"));
+            .map(|home| format!("이 프로젝트에 지정한 JDK 폴더를 쓸 수 없어 자동으로 선택합니다: {home}"));
         let server = core::pick_server_java(&facts, MIN_JDK);
         let root = root.map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir() && share_of(&p.to_string_lossy()).is_none());
         Ok(Tools {
@@ -518,8 +518,8 @@ pub(crate) struct Download {
 pub(crate) fn download(spec: &Download, to: &Path, say: &dyn Fn(String), cancel: Option<&AtomicBool>) -> Result<(), String> {
     let what = spec.what;
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(60)).redirects(5).build();
-    say(format!("내려받는 중: {}", spec.url));
-    let response = agent.get(spec.url).set("User-Agent", "Cypher").call().map_err(|e| format!("{what}을(를) 내려받지 못했습니다: {e}"))?;
+    say(format!("다운로드 중: {}", spec.url));
+    let response = agent.get(spec.url).set("User-Agent", "Cypher").call().map_err(|e| format!("{what}을(를) 다운로드하지 못했습니다: {e}"))?;
     receive(spec, response.into_reader(), to, say, cancel)
 }
 
@@ -536,13 +536,13 @@ fn receive(spec: &Download, body: impl Read, to: &Path, say: &dyn Fn(String), ca
         if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
             return Err(CANCELLED.into());
         }
-        let read = reader.read(&mut buf).map_err(|e| format!("내려받는 중에 연결이 끊겼습니다: {e}"))?;
+        let read = reader.read(&mut buf).map_err(|e| format!("다운로드 중에 연결이 끊겼습니다: {e}"))?;
         if read == 0 {
             break;
         }
         if step(total + read as u64) != step(total) {
             let now = total + read as u64;
-            say(format!("받는 중… {} / {} ({}%)", megabytes(now), megabytes(spec.size), now * 100 / spec.size.max(1)));
+            say(format!("다운로드 중… {} / {} ({}%)", megabytes(now), megabytes(spec.size), now * 100 / spec.size.max(1)));
         }
         total += read as u64;
         sha256.update(&buf[..read]);
@@ -551,19 +551,19 @@ fn receive(spec: &Download, body: impl Read, to: &Path, say: &dyn Fn(String), ca
     }
     file.flush().map_err(err)?;
     if total != spec.size {
-        return Err(format!("받은 파일의 크기가 다릅니다({total}바이트, 기대한 크기 {}바이트).", spec.size));
+        return Err(format!("다운로드한 파일의 크기가 다릅니다({total}바이트, 예상 크기 {}바이트).", spec.size));
     }
     if let Some(expected) = spec.sha256 {
         if hex(&sha256.finalize()) != expected {
-            return Err("받은 파일의 sha256이 맞지 않아 설치하지 않았습니다.".into());
+            return Err("다운로드한 파일의 SHA-256이 일치하지 않아 설치하지 않았습니다.".into());
         }
-        say("sha256을 확인했습니다.".into());
+        say("SHA-256을 확인했습니다.".into());
     }
     if let Some(expected) = spec.sha512 {
         if hex(&sha512.finalize()) != expected {
-            return Err("받은 파일의 sha512가 맞지 않아 설치하지 않았습니다.".into());
+            return Err("다운로드한 파일의 SHA-512가 일치하지 않아 설치하지 않았습니다.".into());
         }
-        say("sha512를 확인했습니다.".into());
+        say("SHA-512를 확인했습니다.".into());
     }
     Ok(())
 }
@@ -582,10 +582,10 @@ fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
     core::tar_walk(gz, |entry, data| {
         entries += 1;
         if entries > MAX_ENTRIES {
-            return Err(std::io::Error::other("압축 안의 항목이 너무 많습니다"));
+            return Err(std::io::Error::other("압축 파일 안의 항목이 너무 많습니다"));
         }
         let Some(parts) = core::safe_relative(&entry.path) else {
-            return Err(std::io::Error::other(format!("압축 안에 쓸 수 없는 경로가 있습니다: {}", entry.path)));
+            return Err(std::io::Error::other(format!("압축 파일 안에 쓸 수 없는 경로가 있습니다: {}", entry.path)));
         };
         if parts.is_empty() {
             return Ok(());
@@ -596,7 +596,7 @@ fn unpack(archive: &Path, to: &Path) -> Result<(), String> {
             TarKind::File => {
                 written += entry.size;
                 if written > MAX_UNPACKED {
-                    return Err(std::io::Error::other("푼 파일이 너무 큽니다"));
+                    return Err(std::io::Error::other("압축을 푼 파일이 너무 큽니다"));
                 }
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
@@ -641,13 +641,13 @@ pub(crate) fn work_dir(base: &Path) -> Result<PathBuf, String> {
 pub(crate) fn unzip(data: &[u8], to: &Path, max_total: u64) -> Result<(), String> {
     let entries = core::zip_entries(data)?;
     if entries.len() > MAX_ENTRIES {
-        return Err("압축 안의 항목이 너무 많습니다".into());
+        return Err("압축 파일 안의 항목이 너무 많습니다".into());
     }
     fs::create_dir_all(to).map_err(err)?;
     let mut written = 0u64;
     for entry in entries {
         let Some(parts) = core::safe_relative(&entry.name) else {
-            return Err(format!("압축 안에 쓸 수 없는 경로가 있습니다: {}", entry.name));
+            return Err(format!("압축 파일 안에 쓸 수 없는 경로가 있습니다: {}", entry.name));
         };
         if parts.is_empty() || entry.link {
             continue;
@@ -659,7 +659,7 @@ pub(crate) fn unzip(data: &[u8], to: &Path, max_total: u64) -> Result<(), String
         }
         written = written.saturating_add(entry.size);
         if written > max_total {
-            return Err("푼 파일이 너무 큽니다".into());
+            return Err("압축을 푼 파일이 너무 큽니다".into());
         }
         let raw = &data[entry.data_start..entry.data_start + entry.compressed as usize];
         let body = match entry.method {
@@ -672,12 +672,12 @@ pub(crate) fn unzip(data: &[u8], to: &Path, max_total: u64) -> Result<(), String
                     .map_err(|e| format!("압축을 풀지 못했습니다({}): {e}", entry.name))?;
                 out
             }
-            other => return Err(format!("풀 수 없는 압축 방식입니다({other}): {}", entry.name)),
+            other => return Err(format!("지원하지 않는 압축 방식입니다({other}): {}", entry.name)),
         };
         let mut crc = flate2::Crc::new();
         crc.update(&body);
         if body.len() as u64 != entry.size || crc.sum() != entry.crc {
-            return Err(format!("압축 안의 파일이 깨졌습니다: {}", entry.name));
+            return Err(format!("압축 파일 안의 파일이 손상되었습니다: {}", entry.name));
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(err)?;
@@ -712,18 +712,18 @@ fn install_maven(say: &dyn Fn(String)) -> Result<String, String> {
     let result = (|| -> Result<(), String> {
         let archive = work.join("maven.zip");
         download(&Download { what: "Maven", url: MAVEN_URL, size: MAVEN_SIZE, sha256: None, sha512: Some(MAVEN_SHA512) }, &archive, say, None)?;
-        say("푸는 중…".into());
+        say("압축을 푸는 중…".into());
         let data = fs::read(&archive).map_err(err)?;
         let out = work.join("out");
         unzip(&data, &out, 64 << 20)?;
         let inner = out.join(format!("apache-maven-{MAVEN_VERSION}"));
         if !inner.join("bin").join("mvn.cmd").is_file() || !inner.join("boot").is_dir() {
-            return Err("받은 Maven에 bin\\mvn.cmd나 boot 폴더가 없습니다.".into());
+            return Err("다운로드한 Maven에 bin\\mvn.cmd나 boot 폴더가 없습니다.".into());
         }
         if target.exists() {
-            fs::remove_dir_all(&target).map_err(|e| format!("옛 Maven 폴더를 치우지 못했습니다: {e}"))?;
+            fs::remove_dir_all(&target).map_err(|e| format!("이전 Maven 폴더를 삭제하지 못했습니다: {e}"))?;
         }
-        place(&inner, &target).map_err(|e| format!("Maven을 제자리에 놓지 못했습니다: {e}"))?;
+        place(&inner, &target).map_err(|e| format!("Maven을 설치 폴더로 옮기지 못했습니다: {e}"))?;
         Ok(())
     })();
     let _ = fs::remove_dir_all(&work);
@@ -745,7 +745,7 @@ impl Drop for JdkInstalling {
 
 /// Temurin JDK를 받아 `%LOCALAPPDATA%\cypher\jdks\<판>`에 놓는다. 설치한 폴더.
 fn install_temurin(major: u32, say: &dyn Fn(String)) -> Result<String, String> {
-    let spec = TEMURIN.iter().find(|t| t.major == major).ok_or_else(|| format!("Cypher가 받아 줄 수 없는 JDK입니다: 자바 {major}"))?;
+    let spec = TEMURIN.iter().find(|t| t.major == major).ok_or_else(|| format!("Cypher에서 설치할 수 없는 JDK입니다: 자바 {major}"))?;
     JDK_INSTALLING
         .compare_exchange(0, major, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|now| format!("이미 Temurin {now} 설치가 진행 중입니다."))?;
@@ -761,7 +761,7 @@ fn install_temurin(major: u32, say: &dyn Fn(String)) -> Result<String, String> {
     let result = (|| -> Result<(), String> {
         let archive = work.join("jdk.zip");
         download(&Download { what: "Temurin JDK", url: spec.url, size: spec.size, sha256: Some(spec.sha256), sha512: None }, &archive, say, Some(&JDK_CANCEL))?;
-        say("푸는 중…".into());
+        say("압축을 푸는 중…".into());
         let out = work.join("out");
         unzip(&fs::read(&archive).map_err(err)?, &out, MAX_UNPACKED)?;
         if JDK_CANCEL.load(Ordering::SeqCst) {
@@ -770,12 +770,12 @@ fn install_temurin(major: u32, say: &dyn Fn(String)) -> Result<String, String> {
         let inner = out.join(spec.folder);
         let jdk = check_jdk(&text_of(&inner), "cypher")?;
         if jdk.major != major || !jdk.compiler {
-            return Err(format!("받은 JDK가 자바 {major}의 JDK가 아닙니다(자바 {}).", jdk.version));
+            return Err(format!("다운로드한 JDK가 자바 {major}의 JDK가 아닙니다(자바 {}).", jdk.version));
         }
         if target.exists() {
-            fs::remove_dir_all(&target).map_err(|e| format!("반쯤 남은 폴더를 치우지 못했습니다: {e}"))?;
+            fs::remove_dir_all(&target).map_err(|e| format!("설치가 끝나지 않은 폴더를 삭제하지 못했습니다: {e}"))?;
         }
-        place(&inner, &target).map_err(|e| format!("JDK를 제자리에 놓지 못했습니다: {e}"))
+        place(&inner, &target).map_err(|e| format!("JDK를 설치 폴더로 옮기지 못했습니다: {e}"))
     })();
     let _ = fs::remove_dir_all(&work);
     result?;
@@ -794,7 +794,7 @@ pub fn java_jdk_cancel() {
 #[tauri::command]
 pub async fn java_jdk_remove(home: String) -> Result<(), String> {
     blocking(move || {
-        let base = fs::canonicalize(jdks_dir()?).map_err(|_| "Cypher가 받은 JDK가 없습니다.".to_string())?;
+        let base = fs::canonicalize(jdks_dir()?).map_err(|_| "Cypher가 설치한 JDK가 없습니다.".to_string())?;
         remove_received(&base, &home, "JDK")
     })
     .await
@@ -804,21 +804,21 @@ pub async fn java_jdk_remove(home: String) -> Result<(), String> {
 pub(crate) fn remove_received(base: &Path, home: &str, what: &str) -> Result<(), String> {
     let dir = fs::canonicalize(home).map_err(|_| format!("폴더가 없습니다: {home}"))?;
     if dir.parent() != Some(base) {
-        return Err(format!("Cypher가 받은 {what}만 지울 수 있습니다: {home}"));
+        return Err(format!("Cypher가 설치한 {what}만 삭제할 수 있습니다: {home}"));
     }
     let shown = text_of(&dir);
     if crate::java_tomcat::in_use(&shown) {
-        return Err(format!("분석 서버가 쓰고 있어 지우지 않았습니다. 이 폴더를 쓰는 프로젝트 항목에서 다른 {what} 폴더를 고르거나 항목을 닫은 뒤 다시 해 주세요."));
+        return Err(format!("분석 서버가 사용 중이라 삭제하지 않았습니다. 이 폴더를 쓰는 프로젝트 항목에서 다른 {what} 폴더를 선택하거나 항목을 닫은 뒤 다시 시도하세요."));
     }
     let mut system = sysinfo::System::new();
     system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always));
     if system.processes().values().filter_map(|p| p.exe()).any(|exe| within(Path::new(&shown), exe)) {
-        return Err(format!("이 {what} 폴더의 프로그램이 돌고 있어 지우지 않았습니다. 실행을 멈춘 뒤 다시 해 주세요."));
+        return Err(format!("이 {what} 폴더의 프로그램이 실행 중이라 삭제하지 않았습니다. 실행을 중지한 뒤 다시 시도하세요."));
     }
     // 먼저 이름을 바꾼다: 안의 파일을 누가 열고 있으면(실행 중인 톰캣의 jar 등) 여기서 막혀, 반쯤 지운 것이 남지 않는다.
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let away = base.join(format!(".work-del-{nanos}"));
-    fs::rename(&dir, &away).map_err(|e| format!("이 {what} 폴더를 쓰는 프로그램이 있어 지우지 못했습니다. 실행을 멈춘 뒤 다시 해 주세요: {e}"))?;
+    fs::rename(&dir, &away).map_err(|e| format!("이 {what} 폴더를 사용 중인 프로그램이 있어 삭제하지 못했습니다. 실행을 중지한 뒤 다시 시도하세요: {e}"))?;
     if let Err(e) = fs::remove_dir_all(&away) {
         crate::log(&format!("지운 {what} 폴더의 남은 파일을 치우지 못했습니다({}): {e}", away.display()));
     }
@@ -858,7 +858,7 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
         .await;
     }
     if what != "jdtls" {
-        return Err(format!("설치할 수 없는 것입니다: {what}"));
+        return Err(format!("설치할 수 없는 항목입니다: {what}"));
     }
     blocking(move || {
         let _installing = Installing::take(&INSTALLING).ok_or("이미 설치하는 중입니다.")?;
@@ -874,18 +874,18 @@ pub async fn java_install(what: String, on_output: Channel<String>) -> Result<St
         let result = (|| -> Result<PathBuf, String> {
             let archive = work.join("jdtls.tar.gz");
             download_jdtls(&archive, &say)?;
-            say("푸는 중…".into());
+            say("압축을 푸는 중…".into());
             let out = work.join("out");
             unpack(&archive, &out)?;
             if launcher(&out).is_none() || !out.join("config_win").join("config.ini").is_file() {
-                return Err("받은 jdtls에 실행 파일(launcher jar)이나 Windows 설정(config_win)이 없습니다.".into());
+                return Err("다운로드한 jdtls에 실행 파일(launcher jar)이나 Windows 설정(config_win)이 없습니다.".into());
             }
             let target = jdtls_dir()?;
             if target.exists() {
                 // 반쯤 남은 폴더(옛 판의 실패 등): 설치된 것이 아니므로 치우고 놓는다.
-                fs::remove_dir_all(&target).map_err(|e| format!("옛 jdtls 폴더를 치우지 못했습니다: {e}"))?;
+                fs::remove_dir_all(&target).map_err(|e| format!("이전 jdtls 폴더를 삭제하지 못했습니다: {e}"))?;
             }
-            place(&out, &target).map_err(|e| format!("jdtls를 제자리에 놓지 못했습니다: {e}"))?;
+            place(&out, &target).map_err(|e| format!("jdtls를 설치 폴더로 옮기지 못했습니다: {e}"))?;
             Ok(target)
         })();
         let _ = fs::remove_dir_all(&work);
@@ -1150,7 +1150,7 @@ fn work_busy(dir: &Path) -> bool {
 
 /// 이 작업 폴더를 쓰는 실행이 없는지 본다(정션 등으로 같은 프로젝트를 두 항목에서 연 것): 있으면 그것의 클래스를 지우게 되므로 실행하지 않는다.
 pub(crate) fn free_work(dir: &Path) -> Result<(), String> {
-    if work_busy(dir) { Err("이 프로젝트를 이미 실행하고 있습니다(같은 폴더를 연 다른 항목). 그 실행을 멈춘 뒤 다시 해 주세요.".into()) } else { Ok(()) }
+    if work_busy(dir) { Err("같은 폴더를 연 다른 항목에서 이 프로젝트를 이미 실행 중입니다. 그 실행을 중지한 뒤 다시 시도하세요.".into()) } else { Ok(()) }
 }
 
 /// 실행 `id`가 도는 동안 작업 폴더를 잡아 둔다.
@@ -1276,15 +1276,15 @@ pub async fn java_lsp_start(
         }
         let jdk = check_jdk(&java, "found")?;
         if jdk.major < MIN_JDK {
-            return Err(format!("자바: 분석 서버(jdtls)는 자바 {MIN_JDK} 이상에서 돕니다(받은 것: 자바 {}).", jdk.major));
+            return Err(format!("자바: 분석 서버(jdtls)는 자바 {MIN_JDK} 이상에서 실행됩니다(지정한 JDK: 자바 {}).", jdk.major));
         }
         let jdtls = installed_jdtls().ok_or("jdtls가 설치되어 있지 않습니다.")?;
         let launcher = launcher(&jdtls).ok_or("jdtls가 설치되어 있지 않습니다.")?;
         let lombok = lombok.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(check_lombok).transpose()?;
         let key = core::project_key(&root);
-        let busy = Busy::take(&key).ok_or("이 프로젝트의 분석 서버가 이미 떠 있습니다(같은 프로젝트를 연 다른 항목이 있거나, 앞 서버가 아직 끝나지 않았습니다).")?;
+        let busy = Busy::take(&key).ok_or("이 프로젝트의 분석 서버가 이미 실행 중입니다(같은 프로젝트를 연 다른 항목이 있거나, 이전 서버가 아직 종료되지 않았습니다).")?;
         let seat = Seat::take()
-            .ok_or_else(|| format!("분석 서버를 이미 {MAX_SERVERS}개 띄워 두었습니다. 쓰지 않는 프로젝트 항목을 닫은 뒤 다시 해 주세요."))?;
+            .ok_or_else(|| format!("분석 서버가 이미 {MAX_SERVERS}개 실행 중입니다. 쓰지 않는 프로젝트 항목을 닫은 뒤 다시 시도하세요."))?;
 
         let base = data_dir()?.join("jdtls-data");
         let dir = base.join(&key);
@@ -1346,7 +1346,7 @@ pub async fn java_lsp_start(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW);
-        let child = command.spawn().map_err(|e| format!("jdtls를 띄우지 못했습니다({}): {e}", java.display()))?;
+        let child = command.spawn().map_err(|e| format!("jdtls를 시작하지 못했습니다({}): {e}", java.display()))?;
 
         // 감시: 못 걸면 조용히 없이 돈다.
         let watcher = watch::start(&root_path, on_message.clone());
@@ -1398,7 +1398,7 @@ fn java_run_dir(root: &Path, cwd: Option<&str>) -> Result<PathBuf, String> {
     }
     let given = PathBuf::from(cwd);
     if !given.is_absolute() || given.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
-        return Err(format!("실행할 폴더가 전체 경로가 아닙니다: {cwd}"));
+        return Err(format!("실행할 폴더 경로가 전체 경로가 아닙니다: {cwd}"));
     }
     let dir = fs::canonicalize(&given).map_err(|e| format!("실행할 폴더가 없습니다({cwd}): {e}"))?;
     if !dir.is_dir() {
@@ -1517,7 +1517,7 @@ pub struct NewJavaProject {
 pub(crate) fn new_target(parent: &str, name: &str) -> Result<PathBuf, String> {
     let parent = PathBuf::from(parent.trim());
     if !parent.is_absolute() || !parent.is_dir() {
-        return Err(format!("만들 곳이 없습니다: {}", parent.display()));
+        return Err(format!("프로젝트를 만들 폴더가 없습니다: {}", parent.display()));
     }
     if share_of(&parent.to_string_lossy()).is_some() {
         return Err("공유 폴더(네트워크)에는 만들지 않습니다.".into());
@@ -1560,7 +1560,7 @@ pub async fn java_new_project(parent: String, group: String, artifact: String, p
             return Err(problem);
         }
         if !(8..=99).contains(&java) {
-            return Err(format!("자바 판이 올바르지 않습니다: {java}"));
+            return Err(format!("자바 버전이 올바르지 않습니다: {java}"));
         }
         let target = new_target(&parent, &artifact)?;
         if let Err(e) = write_files(&target, core::maven_template(&group, &artifact, &package, java)) {
@@ -1678,7 +1678,7 @@ fn parse_meta(text: &str) -> Result<InitializrMeta, String> {
         dependencies,
     };
     if meta.boot.values.is_empty() || meta.java.values.is_empty() {
-        return Err("start.spring.io의 응답에 Spring Boot·자바 판 목록이 없습니다.".into());
+        return Err("start.spring.io의 응답에 Spring Boot·자바 버전 목록이 없습니다.".into());
     }
     Ok(meta)
 }
@@ -1697,7 +1697,7 @@ fn server_message(response: ureq::Response) -> String {
 
 fn fetch_meta() -> Result<InitializrMeta, String> {
     let response = agent().get(&format!("{INITIALIZR}/")).set("Accept", INITIALIZR_ACCEPT).set("User-Agent", "Cypher").call().map_err(|e| match e {
-        ureq::Error::Status(code, response) => format!("start.spring.io가 오류로 답했습니다({code}) {}", server_message(response)),
+        ureq::Error::Status(code, response) => format!("start.spring.io가 오류로 응답했습니다({code}) {}", server_message(response)),
         other => format!("start.spring.io에 접속하지 못했습니다: {other}"),
     })?;
     let mut text = String::new();
@@ -1752,17 +1752,17 @@ pub async fn java_initializr_create(
         let meta = current_meta()?;
         let has = |select: &Select, id: &str| select.values.iter().any(|c| c.id == id);
         if !has(&meta.boot, &boot) {
-            return Err(format!("start.spring.io가 주지 않은 Spring Boot 판입니다: {boot}"));
+            return Err(format!("start.spring.io에서 제공하지 않는 Spring Boot 버전입니다: {boot}"));
         }
         if !has(&meta.java, &java) {
-            return Err(format!("start.spring.io가 주지 않은 자바 판입니다: {java}"));
+            return Err(format!("start.spring.io에서 제공하지 않는 자바 버전입니다: {java}"));
         }
         if !has(&meta.packaging, &packaging) || !has(&meta.config, &config) {
-            return Err("start.spring.io가 주지 않은 패키징이나 설정 파일 형식입니다.".into());
+            return Err("start.spring.io에서 제공하지 않는 패키징이나 설정 파일 형식입니다.".into());
         }
         for id in &dependencies {
             if !meta.dependencies.iter().any(|g| g.values.iter().any(|d| &d.id == id)) {
-                return Err(format!("start.spring.io가 주지 않은 의존성입니다: {id}"));
+                return Err(format!("start.spring.io에서 제공하지 않는 의존성입니다: {id}"));
             }
         }
         let target = new_target(&parent, &artifact)?;
@@ -1784,13 +1784,13 @@ pub async fn java_initializr_create(
         }
         let url = format!("{INITIALIZR}/starter.zip?{}", core::query_string(&pairs));
         let response = agent().get(&url).set("User-Agent", "Cypher").call().map_err(|e| match e {
-            ureq::Error::Status(code, response) => format!("start.spring.io가 프로젝트를 만들지 않았습니다({code}). {}", server_message(response)),
+            ureq::Error::Status(code, response) => format!("start.spring.io에서 프로젝트를 만들지 못했습니다({code}). {}", server_message(response)),
             other => format!("start.spring.io에 접속하지 못했습니다: {other}"),
         })?;
         let mut data = Vec::new();
-        response.into_reader().take(MAX_STARTER + 1).read_to_end(&mut data).map_err(|e| format!("프로젝트 zip을 받지 못했습니다: {e}"))?;
+        response.into_reader().take(MAX_STARTER + 1).read_to_end(&mut data).map_err(|e| format!("프로젝트 zip을 다운로드하지 못했습니다: {e}"))?;
         if data.len() as u64 > MAX_STARTER {
-            return Err("받은 프로젝트 zip이 너무 큽니다.".into());
+            return Err("다운로드한 프로젝트 zip이 너무 큽니다.".into());
         }
         // 같은 곳의 임시 폴더에 풀고 확인한 뒤 이름을 바꾼다(중간에 실패해도 반쯤 만든 프로젝트가 남지 않게).
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -1799,7 +1799,7 @@ pub async fn java_initializr_create(
             if work.join("pom.xml").is_file() {
                 Ok(())
             } else {
-                Err("받은 zip에 pom.xml이 없습니다.".into())
+                Err("다운로드한 zip에 pom.xml이 없습니다.".into())
             }
         });
         if let Err(e) = unpacked {
@@ -1808,7 +1808,7 @@ pub async fn java_initializr_create(
         }
         if let Err(e) = fs::rename(&work, &target) {
             let _ = fs::remove_dir_all(&work);
-            return Err(format!("프로젝트 폴더를 제자리에 놓지 못했습니다: {e}"));
+            return Err(format!("프로젝트 폴더를 지정한 위치로 옮기지 못했습니다: {e}"));
         }
         let note = if vcs { git_init(&target) } else { None };
         Ok(NewJavaProject { path: text_of(&target), note })
@@ -2242,7 +2242,7 @@ mod tests {
         assert!(receive(&spec(13, sha), &body[..], &to, &quiet, None).is_ok());
         assert!(receive(&spec(13, sha), &body[..7], &to, &quiet, None).unwrap_err().contains("크기")); // 중간에 끊김
         assert!(receive(&spec(13, sha), &b"hello temurin!"[..], &to, &quiet, None).unwrap_err().contains("크기")); // 더 김
-        assert!(receive(&spec(13, sha), &b"hello temurim"[..], &to, &quiet, None).unwrap_err().contains("sha256")); // 내용이 다름
+        assert!(receive(&spec(13, sha), &b"hello temurim"[..], &to, &quiet, None).unwrap_err().contains("SHA-256")); // 내용이 다름
         let stop = AtomicBool::new(true);
         assert_eq!(receive(&spec(13, sha), &body[..], &to, &quiet, Some(&stop)).unwrap_err(), CANCELLED);
         let _ = fs::remove_dir_all(&dir);

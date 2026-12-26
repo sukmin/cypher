@@ -75,11 +75,11 @@ function pumpAsks() {
   if (event.conflict_count > event.conflicts.length) list.append(make('div', 'dim', `… 그 밖에 ${count(event.conflict_count - event.conflicts.length)}개`));
   const buttons = make('div', 'ssh-buttons');
   const over = make('button', 's3-danger', `덮어쓰기 (${count(event.conflict_count)}개)`);
-  const skip = make('button', '', '있는 것은 건너뛰기');
+  const skip = make('button', '', '기존 항목 건너뛰기');
   const stop = make('button', '', '취소');
   buttons.append(over, skip, stop);
-  const close = openPopup(`${event.title}: 이미 있는 것이 ${count(event.conflict_count)}개 있습니다`, [
-    make('p', 'note', `${ask.where ? `${ask.where}\n` : ''}덮어쓰면 있던 내용은 사라집니다.`),
+  const close = openPopup(`${event.title}: 이미 있는 항목이 ${count(event.conflict_count)}개 있습니다`, [
+    make('p', 'note', `${ask.where ? `${ask.where}\n` : ''}덮어쓰면 기존 내용은 사라집니다.`),
     list,
     buttons,
   ]);
@@ -248,11 +248,11 @@ export function showConnForm(fill, done) {
   const keeps = editing && fill.has_keys !== false;
   const access = field('액세스 키', keeps ? '(그대로 두려면 비움)' : '', '', '', 'password');
   const secret = field('시크릿 키', keeps ? '(그대로 두려면 비움)' : '', '', '', 'password');
-  const lock = field('잠금 비밀번호', editing ? '(선택) 8자 이상 · 키를 다시 입력할 때만' : '(선택) 8자 이상', '', '키를 한 번 더 잠급니다. 비밀번호는 저장하지 않고 접속할 때마다 묻습니다.', 'password');
+  const lock = field('잠금 비밀번호', editing ? '(선택) 8자 이상 · 키를 다시 입력할 때만' : '(선택) 8자 이상', '', '키를 한 번 더 암호화합니다. 비밀번호는 저장하지 않고 접속할 때마다 묻습니다.', 'password');
   const lockAgain = field('비밀번호 확인', '잠금 비밀번호를 한 번 더', '', '', 'password');
   const pathStyle = check('경로 방식(path-style) 주소', fill ? fill.path_style !== false : true, '켜면 https://서버/버킷/키, 끄면 https://버킷.서버/키');
-  const v2 = check('예전 서명 방식 (V2)', fill?.signature === 'v2', '오래된 저장소에만 켭니다.');
-  const insecure = check('인증서 확인 안 함 (위험)', fill?.insecure, '자체 서명 인증서를 쓰는 저장소에만 켭니다. 켜면 중간에서 가로채는 서버를 알아채지 못합니다.');
+  const v2 = check('이전 서명 방식(V2)', fill?.signature === 'v2', '오래된 저장소에만 켭니다.');
+  const insecure = check('인증서 확인 안 함 (위험)', fill?.insecure, '자체 서명 인증서를 쓰는 저장소에만 켭니다. 켜면 중간자 공격을 감지할 수 없습니다.');
   for (const input of [access.input, secret.input]) {
     // 키를 볼 수 있게: 칸에 들어가 있는 동안에만 글자로 보인다.
     input.addEventListener('focus', () => { input.type = 'text'; });
@@ -262,7 +262,7 @@ export function showConnForm(fill, done) {
   /** 칸에 적은 것을 읽는다. `forSave`가 아니면(테스트) 잠금 암호 칸은 보지 않는다. */
   const read = (forSave = true) => {
     problem.textContent = '';
-    if (!endpoint.input.value.trim()) { problem.textContent = '저장소 주소를 적어 주세요.'; endpoint.input.focus(); return null; }
+    if (!endpoint.input.value.trim()) { problem.textContent = '저장소 주소를 입력하세요.'; endpoint.input.focus(); return null; }
     if (forSave && lock.input.value !== lockAgain.input.value) { problem.textContent = '잠금 비밀번호와 비밀번호 확인이 다릅니다.'; lockAgain.input.focus(); return null; }
     return {
       id: fill?.id || null,
@@ -369,9 +369,9 @@ export function showConnForm(fill, done) {
   form.addEventListener('change', stale);
   const close = openPopup(editing ? `S3 접속 정보 편집 — ${fill.name}` : 'S3 접속 정보 추가', [
     form,
-    make('p', 'note', '키는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). '
-      + '잠금 비밀번호가 없으면 같은 Windows 계정으로 실행되는 프로그램이 키를 풀 수 있습니다. '
-      + '잠금 비밀번호를 정하면 접속할 때마다 묻고, 잊으면 키를 다시 입력해야 합니다.'),
+    make('p', 'note', '키는 Windows 계정으로 암호화해 이 PC에만 저장합니다. '
+      + '잠금 비밀번호가 없으면 같은 Windows 계정으로 실행되는 프로그램이 키를 복호화할 수 있습니다. '
+      + '잠금 비밀번호를 설정하면 접속할 때마다 묻고, 잊으면 키를 다시 입력해야 합니다.'),
   ]);
   // 저장하지 않고 닫아도(×, Esc) 칸에 적어 둔 키와 암호가 창 안에 남지 않게 지운다.
   // (닫힘 알림은 늦게 오므로, 앞선 창이 닫힌 알림이 이 창이 뜬 뒤에 오면 이 창의 것이 아니다: 다음 알림을 기다린다.)
@@ -416,7 +416,7 @@ export async function showVaultEditor(done) {
   const note = make('div', 'note s3-json-note');
   for (const line of [
     `S3 접속 정보 파일: ${got.path}`,
-    'id와 secret(암호화한 키)은 짝이라 그대로 둡니다. 새 접속 정보는 둘 다 빼고 적고, 키는 접속 정보 편집 창에서 입력합니다.',
+    'id와 secret(암호화한 키)은 한 쌍이므로 수정하지 마세요. 새 접속 정보는 둘 다 빼고 입력하고, 키는 접속 정보 편집 창에서 입력합니다.',
     '저장: Ctrl+S',
   ]) note.append(make('div', '', line));
   const save = make('button', 'ssh-go', '저장');
@@ -441,7 +441,7 @@ export async function showVaultEditor(done) {
       const lines = [];
       if (gone.length) lines.push(`접속 정보 ${gone.length}개가 빠졌습니다: ${names(gone)}`);
       if (emptied.length) lines.push(`접속 정보 ${emptied.length}개의 secret(암호화한 키)을 비웠습니다: ${names(emptied)}`);
-      if (lines.length && !confirm(`${lines.join('\n')}\n\n저장하면 저장해 둔 키가 지워집니다(저장소의 데이터는 그대로). 저장할까요?`)) return;
+      if (lines.length && !confirm(`${lines.join('\n')}\n\n저장하면 저장한 키가 삭제됩니다(저장소의 데이터는 그대로). 저장할까요?`)) return;
     }
     saving = true;
     save.disabled = true;
@@ -547,7 +547,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   // ── 화면 뼈대 ──
   const $back = button('←', '뒤로 (Alt+←)', () => step(-1));
   const $forward = button('→', '앞으로 (Alt+→)', () => step(1));
-  const $up = button('↑', '위 폴더로 (Backspace)', () => goUp());
+  const $up = button('↑', '상위 폴더로 (Backspace)', () => goUp());
   const $refresh = button('⟳', '새로 고침 (F5)', () => refresh());
   const $crumbs = make('div', 's3-crumbs');
   const $address = make('input', 's3-address');
@@ -557,18 +557,18 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   $where.append($crumbs, $address);
   const $conn = button('', '접속 정보 · 접속 끊기', (ev) => connMenu(ev));
   $conn.classList.add('s3-conn');
-  const $history = button('요청 이력', '요청 이력 (최근 100건)', () => showHistory());
+  const $history = button('요청 기록', '요청 기록 (최근 100건)', () => showHistory());
   const nav = make('div', 'doc-bar s3-nav');
   nav.append($back, $forward, $up, $refresh, $where, $history, $conn);
 
   const $filter = make('input', 'tbl-filter s3-filter');
-  Object.assign($filter, { placeholder: '필터 (Enter: 서버에서 찾기)', spellcheck: false, autocomplete: 'off' });
+  Object.assign($filter, { placeholder: '필터 (Enter: 서버에서 검색)', spellcheck: false, autocomplete: 'off' });
   const $upload = button('업로드', '파일·폴더 업로드 (끌어다 놓아도 됨)', (ev) => showMenu(ev, [
     { label: '파일 업로드…', action: () => pickUpload(false) },
     { label: '폴더 업로드…', action: () => pickUpload(true) },
   ]));
   const $mkdir = button('새 폴더', '', () => makeFolder());
-  const $download = button('다운로드', '선택한 것을 이 PC로 다운로드', () => downloadSelected());
+  const $download = button('다운로드', '선택한 항목을 이 PC로 다운로드', () => downloadSelected());
   const $copy = button('복사', 'Ctrl+C', () => copySelected(false));
   const $cut = button('잘라내기', 'Ctrl+X', () => copySelected(true));
   const $paste = button('붙여넣기', 'Ctrl+V', () => paste());
@@ -687,7 +687,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         const remove = make('button', 'close', '×');
         remove.title = '삭제';
         remove.onclick = async () => {
-          if (!confirm(`S3 접속 정보 "${other.name}"을(를) 지울까요?\n저장해 둔 키도 함께 지웁니다(저장소의 내용은 그대로입니다).`)) return;
+          if (!confirm(`S3 접속 정보 "${other.name}"을(를) 삭제할까요?\n저장한 키도 함께 삭제합니다(저장소의 내용은 그대로입니다).`)) return;
           await invoke('s3_conn_remove', { id: other.id }).catch((err) => setStatus(String(err)));
           loadKnown();
         };
@@ -757,7 +757,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   function disconnect({ ask = true } = {}) {
     if (!connected()) return true;
     const running = [...jobs.values()].filter((job) => !job.finished).length;
-    if (ask && running && !confirm(`진행 중인 작업 ${running}개를 멈추고 접속을 끊을까요?`)) return false;
+    if (ask && running && !confirm(`진행 중인 작업 ${running}개를 중지하고 접속을 끊을까요?`)) return false;
     if (ask && !leavePreview()) return false;
     resume = addressOf(at);
     resumeConn = conn.id;
@@ -868,7 +868,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
    */
   async function openAddress(text, opts = {}) {
     const parsed = parseAddress(text);
-    if (!parsed) { setStatus('주소는 s3://버킷/폴더/ 모양으로 적습니다.'); return false; }
+    if (!parsed) { setStatus('주소는 s3://버킷/폴더/ 형식으로 입력하세요.'); return false; }
     if (!parsed.bucket) return go({ bucket: '' }, opts);
     if (!parsed.key || parsed.key.endsWith('/')) return go({ bucket: parsed.bucket, prefix: parsed.key }, opts);
     // 끝이 `*`면 그 글로 시작하는 것만 본다(`s3://버킷/폴더/앞글자*`).
@@ -999,7 +999,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         prefix += `${part}/`;
         $crumbs.append(make('span', 's3-sep', '›'), crumb(part, { bucket: at.bucket, prefix }, `s3://${at.bucket}/${prefix}`));
       }
-      if (at.starts) $crumbs.append(make('span', 's3-sep', '›'), make('span', 's3-starts', `${at.starts}… 로 시작하는 것`));
+      if (at.starts) $crumbs.append(make('span', 's3-sep', '›'), make('span', 's3-starts', `${at.starts}…로 시작하는 항목`));
     }
     if (document.activeElement !== $address) $address.value = addressOf(at);
     $crumbs.scrollLeft = $crumbs.scrollWidth;
@@ -1082,13 +1082,13 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const total = rows.length;
     $message.className = `s3-message${listError ? ' fail' : ''}`;
     if (listError) {
-      $message.textContent = `${listError}${!at.bucket ? '\n버킷 목록을 볼 권한이 없으면 주소 줄(Ctrl+L)에 s3://버킷이름/을 입력하세요.' : ''}`;
+      $message.textContent = `${listError}${!at.bucket ? '\n버킷 목록을 볼 권한이 없으면 주소 표시줄(Ctrl+L)에 s3://버킷이름/을 입력하세요.' : ''}`;
     } else if (busy && !total) {
       $message.textContent = '목록을 읽는 중…';
     } else if (!total) {
-      $message.textContent = !at.bucket ? '버킷이 없습니다. [새 버킷]으로 만들 수 있습니다.' : at.starts ? `"${at.starts}"(으)로 시작하는 것이 없습니다.` : '비어 있습니다. 파일을 여기에 끌어다 놓거나 [업로드]를 누르세요.';
+      $message.textContent = !at.bucket ? '버킷이 없습니다. [새 버킷]으로 만들 수 있습니다.' : at.starts ? `"${at.starts}"(으)로 시작하는 항목이 없습니다.` : '비어 있습니다. 파일을 여기에 끌어다 놓거나 [업로드]를 누르세요.';
     } else if (!list.length) {
-      $message.textContent = `불러온 ${count(total)}줄 가운데 "${filter}"이(가) 든 것이 없습니다.${next ? ' Enter를 누르면 서버에서 찾습니다.' : ''}`;
+      $message.textContent = `불러온 ${count(total)}개 중 "${filter}"이(가) 포함된 항목이 없습니다.${next ? ' Enter를 누르면 서버에서 검색합니다.' : ''}`;
     } else {
       $message.textContent = '';
     }
@@ -1125,8 +1125,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     }
     if (filter) parts.push(`필터: "${filter}"`);
     if (busy) parts.push('읽는 중…');
-    else if (loadedAt) parts.push(`${dateText(loadedAt).slice(11)}에 읽음 (F5: 다시 읽기)`);
-    if (clip && clip.conn === conn?.id) parts.push(`${clip.cut ? '잘라 둠' : '복사해 둠'}: ${count(clip.items.length)}개`);
+    else if (loadedAt) parts.push(`${dateText(loadedAt).slice(11)}에 읽음 (F5: 새로 고침)`);
+    if (clip && clip.conn === conn?.id) parts.push(`${clip.cut ? '잘라냄' : '복사함'}: ${count(clip.items.length)}개`);
     $foot.textContent = parts.join(' · ');
   }
 
@@ -1246,7 +1246,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
           { label: '파일 업로드…', action: () => pickUpload(false) },
           { label: '폴더 업로드…', action: () => pickUpload(true) },
           { label: '새 폴더…', action: () => makeFolder() },
-          { label: `붙여넣기${clip?.cut ? ' (옮기기)' : ''}`, action: () => paste(), disabled: !canPaste },
+          { label: `붙여넣기${clip?.cut ? ' (이동)' : ''}`, action: () => paste(), disabled: !canPaste },
         ] : [{ label: '새 버킷…', action: () => makeFolder() }]),
         { label: '새로 고침 (F5)', action: () => refresh() },
         { label: '이 주소 복사', action: () => copyText(addressOf(at)) },
@@ -1421,7 +1421,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       const state = event.state === 'conflict' ? '확인을 기다리는 중'
         : event.state === 'done' ? `완료${event.failed_count ? ` · 실패 ${count(event.failed_count)}개` : ''}${event.skipped ? ` · 건너뜀 ${count(event.skipped)}개` : ''}`
           : event.state === 'failed' ? `실패: ${event.error}`
-            : event.state === 'canceled' ? '취소함'
+            : event.state === 'canceled' ? '취소됨'
               : `${count(event.done)}${event.total ? `/${count(event.total)}` : ''}개${event.bytes_total ? ` · ${sizeText(event.bytes)}/${sizeText(event.bytes_total)}` : ''}`;
       const label = `${event.title} · ${state}${!ended && event.current ? ` · ${event.current}` : ''}`;
       if (text.textContent !== label) text.textContent = label;
@@ -1429,7 +1429,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       // 버튼은 끝났을 때 한 번만 갈아 끼운다: [취소]를 누르는 사이에 끝난 작업의 줄(실패한 까닭)이 그 클릭으로 닫히지 않게.
       if (ended && !line.ended) {
         line.ended = true;
-        const close = button('닫기', '목록에서 지우기', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); });
+        const close = button('닫기', '목록에서 제거', () => { clearTimeout(job.timer); jobs.delete(id); drawJobs(); });
         line.act.replaceWith(close);
         line.act = close;
       }
@@ -1502,9 +1502,9 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const folders = list.filter((row) => row.folder);
     const names = list.slice(0, 8).map((row) => `· ${row.name}${row.folder ? '/' : ''}`).join('\n');
     const rest = list.length > 8 ? `\n… 그 밖에 ${count(list.length - 8)}개` : '';
-    const warn = folders.length ? `\n\n폴더 ${count(folders.length)}개는 그 안의 모든 객체까지 지웁니다.` : '';
+    const warn = folders.length ? `\n\n폴더 ${count(folders.length)}개는 그 안의 모든 객체까지 삭제합니다.` : '';
     const own = handle, bucket = at.bucket, place = at;
-    if (!confirmed && !confirm(`${addressOf(at)}\n\n${count(list.length)}개를 지울까요?\n${names}${rest}${warn}\n\n지운 것은 되돌릴 수 없습니다.`)) return null;
+    if (!confirmed && !confirm(`${addressOf(at)}\n\n${count(list.length)}개를 삭제할까요?\n${names}${rest}${warn}\n\n삭제한 항목은 되돌릴 수 없습니다.`)) return null;
     if (!still(own, place)) return moved();
     if (!releasePreview(bucket, list.map((row) => row.key))) return null;
     const keys = new Set(list.map((row) => row.key));
@@ -1522,7 +1522,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         if (at.bucket === bucket && at.prefix === place.prefix) { rows = cache.get(cacheKey(at))?.rows ?? rows.filter((row) => !keys.has(row.key)); draw(); }
         if (shown && shown.bucket === bucket && (keys.has(shown.key) || folders.some((row) => shown.key.startsWith(row.key)))) {
           // 지우는 동안 그 안의 글을 열어 고치고 있었으면 고친 글은 남겨 둔다(저장하려 하면 앱이 지워졌다고 알리고 쓰지 않는다).
-          if (shown.editing && shown.area && shown.area.value !== shown.data?.text) setStatus(`"${shown.name}"이(가) 지워졌습니다. 수정한 내용은 보기 창에 남아 있습니다.`);
+          if (shown.editing && shown.area && shown.area.value !== shown.data?.text) setStatus(`"${shown.name}"이(가) 삭제되었습니다. 수정한 내용은 보기 창에 남아 있습니다.`);
           else { shown = null; drawPreview(); }
         }
         // 지운 폴더 안을 보고 있었으면(뒤로 가기 등으로 들어가 있었으면) 다시 읽는다(요청 하나): 지운 줄이 남아 보이거나,
@@ -1536,15 +1536,15 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
 
   async function removeBuckets(list, confirmed) {
     const own = handle;
-    if (!confirmed && !confirm(`버킷 ${count(list.length)}개를 지울까요?\n${list.map((row) => `· ${row.name}`).join('\n')}\n\n비어 있는 버킷만 지워집니다. 지운 것은 되돌릴 수 없습니다.`)) return null;
+    if (!confirmed && !confirm(`버킷 ${count(list.length)}개를 삭제할까요?\n${list.map((row) => `· ${row.name}`).join('\n')}\n\n비어 있는 버킷만 삭제됩니다. 삭제한 버킷은 되돌릴 수 없습니다.`)) return null;
     for (const row of list) {
       // 지우는 사이 접속이 바뀌었으면(끊고 다른 저장소에 붙었으면) 남은 것은 지우지 않는다.
       if (handle !== own) return null;
       try {
         await invoke('s3_bucket_remove', { handle: own, bucket: row.key });
-        setStatus(`버킷을 지웠습니다: ${row.name}`);
+        setStatus(`버킷을 삭제했습니다: ${row.name}`);
       } catch (err) {
-        setStatus(`버킷 "${row.name}"을(를) 지우지 못했습니다: ${err}`);
+        setStatus(`버킷 "${row.name}"을(를) 삭제하지 못했습니다: ${err}`);
       }
     }
     if (handle !== own) return null;
@@ -1597,7 +1597,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     if (!name || name === old) return null;
     if (!still(own, place) || !rowOf(row.key)) return moved();
     if (name.includes('/') || name === '.' || name === '..') { setStatus('이름으로 쓸 수 없습니다(`/`, `.`, `..`).'); return null; }
-    const note = row.folder ? '\n\n폴더 안의 모든 객체를 복사한 뒤 원본을 지웁니다.' : '';
+    const note = row.folder ? '\n\n폴더 안의 모든 객체를 복사한 뒤 원본을 삭제합니다.' : '';
     if (!confirmed && !confirm(`s3://${bucket}/${folder}\n\n"${old}"의 이름을 "${name}"(으)로 바꿀까요?${note}`)) return null;
     if (!still(own, place)) return moved();
     if (!releasePreview(bucket, [row.key])) return null;
@@ -1611,20 +1611,20 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const list = picked();
     if (!connected() || !at.bucket || !list.length) return;
     clip = { conn: conn.id, bucket: at.bucket, base: at.prefix, items: itemsOf(list), cut };
-    setStatus(`${cut ? '잘라 두었습니다' : '복사해 두었습니다'}: ${count(list.length)}개`);
+    setStatus(`${cut ? '잘라냈습니다' : '복사했습니다'}: ${count(list.length)}개`);
     draw();
   }
 
   /** 복사·잘라 둔 것을 `prefix`(기본은 지금 폴더)에 놓는다. 옮기기(잘라내기)는 원본을 지우므로 확인을 받는다. */
   async function paste(prefix = at.prefix, { confirmed = false } = {}) {
     if (!connected() || !at.bucket) return null;
-    if (!clip) { setStatus('복사하거나 잘라 둔 것이 없습니다.'); return null; }
-    if (clip.conn !== conn.id) { setStatus('다른 저장소에서 복사한 것은 붙여넣을 수 없습니다.'); return null; }
+    if (!clip) { setStatus('복사하거나 잘라낸 항목이 없습니다.'); return null; }
+    if (clip.conn !== conn.id) { setStatus('다른 저장소에서 복사한 항목은 붙여넣을 수 없습니다.'); return null; }
     const from = clip, toBucket = at.bucket;
     if (from.cut) {
-      if (from.bucket === toBucket && from.base === prefix) { setStatus('같은 폴더로는 옮길 수 없습니다.'); return null; }
+      if (from.bucket === toBucket && from.base === prefix) { setStatus('같은 폴더로는 이동할 수 없습니다.'); return null; }
       const own = handle, place = at;
-      if (!confirmed && !confirm(`${count(from.items.length)}개를 여기로 옮길까요?\n\n원래 위치: s3://${from.bucket}/${from.base}\n새 위치: s3://${toBucket}/${prefix}\n\n옮기면 원래 위치에서는 지워집니다.`)) return null;
+      if (!confirmed && !confirm(`${count(from.items.length)}개를 여기로 이동할까요?\n\n원래 위치: s3://${from.bucket}/${from.base}\n새 위치: s3://${toBucket}/${prefix}\n\n이동하면 원래 위치에서는 삭제됩니다.`)) return null;
       if (!still(own, place)) return moved();
       if (!releasePreview(from.bucket, from.items.map((item) => item.key))) return null;
     }
@@ -1722,7 +1722,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         });
       } else {
         body.append(make('pre', 's3-text', data.text));
-        const edit = button('편집', editable ? '' : data.truncated ? '앞부분만 읽어 편집할 수 없습니다' : '읽지 못한 글자가 있어 편집할 수 없습니다', () => { shown.editing = true; drawPreview(); shown.area?.focus(); });
+        const edit = button('편집', editable ? '' : data.truncated ? '앞부분만 읽어 편집할 수 없습니다' : '읽지 못한 문자가 있어 편집할 수 없습니다', () => { shown.editing = true; drawPreview(); shown.area?.focus(); });
         edit.disabled = !editable;
         head.append(edit, button('텍스트 복사', '', () => invoke('clipboard_write', { text: data.text }).then(() => setStatus('텍스트를 복사했습니다.')).catch((err) => setStatus(String(err)))));
       }
@@ -1741,8 +1741,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const info = make('div', 's3-info');
     if (data) {
       const notes = [sizeText(data.info.size), dateText(data.info.modified), data.info.content_type, data.encoding && `${data.encoding} · ${data.eol}`].filter(Boolean);
-      if (data.truncated && data.kind === 'text') notes.push('앞 1MB만 보임');
-      if (data.lossy) notes.push('읽지 못한 글자 있음');
+      if (data.truncated && data.kind === 'text') notes.push('앞부분 1MB만 표시');
+      if (data.lossy) notes.push('읽지 못한 문자 있음');
       for (const [key, value] of data.info.meta) notes.push(`${key}: ${value}`);
       info.textContent = notes.join(' · ');
       info.title = `ETag: ${data.info.etag}`;
@@ -1759,7 +1759,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     const text = own.area.value;
     if (text === own.data.text) { setStatus('수정한 내용이 없습니다.'); return false; }
     const mine = handle;
-    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n수정한 내용으로 덮어쓸까요? 있던 내용은 사라집니다.\n\n따로 준 공개 권한(ACL), 객체 태그, KMS 암호화 설정은 유지되지 않고 기본값으로 돌아갈 수 있습니다.`)) return false;
+    if (!confirmed && !confirm(`s3://${own.bucket}/${own.key}\n\n수정한 내용으로 덮어쓸까요? 기존 내용은 사라집니다.\n\n따로 설정한 공개 권한(ACL), 객체 태그, KMS 암호화 설정은 유지되지 않고 기본값으로 돌아갈 수 있습니다.`)) return false;
     if (handle !== mine || shown !== own) return false;
     // 저장하는 동안에는 더 고칠 수 없게 한다(그 사이 친 글자는 저장되지 않고 사라진다).
     own.saving = true;
@@ -1833,18 +1833,18 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       if (!got.list.length) $rows.append(make('div', 'dim', '아직 보낸 요청이 없습니다.'));
     };
     const buttons = make('div', 'ssh-buttons');
-    const again = make('button', '', '다시 읽기');
+    const again = make('button', '', '새로 고침');
     again.onclick = async () => {
       try { const fresh = await read(); if (fresh) { got = fresh; fill(); } } catch (err) { setStatus(String(err)); }
     };
     const copy = make('button', '', '모두 복사');
     copy.onclick = () => invoke('clipboard_write', { text: got.list.map(exchangeText).join('\n\n────────────────\n\n') })
-      .then(() => setStatus(`요청 이력 ${count(got.list.length)}건을 복사했습니다.`))
+      .then(() => setStatus(`요청 기록 ${count(got.list.length)}건을 복사했습니다.`))
       .catch((err) => setStatus(String(err)));
     // 지우기: 적어 둔 이력을 비운다(이 PC의 메모리에 든 것만. 저장소에는 아무것도 보내지 않는다).
     const clear = make('button', '', '지우기');
     clear.onclick = async () => {
-      if (!got.list.length || !confirm(`요청 이력 ${count(got.list.length)}건을 지울까요?`)) return;
+      if (!got.list.length || !confirm(`요청 기록 ${count(got.list.length)}건을 지울까요?`)) return;
       try {
         if (got.now) {
           // 창을 띄워 둔 사이 접속이 끊겼거나 바뀌었으면 지울 것이 없다(끊기 전의 것은 화면이 든 것만 버린다).
@@ -1855,13 +1855,13 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
         }
         got = { ...got, list: [] };
         fill();
-        setStatus('요청 이력을 지웠습니다.');
+        setStatus('요청 기록을 지웠습니다.');
       } catch (err) { setStatus(String(err)); }
     };
     buttons.append(again, copy, clear);
     fill();
     const dialog = document.getElementById('popup');
-    openPopup(`요청 이력 — ${got.name || 'S3'}${got.now ? '' : ' (끊기 전 접속)'}`, [$note, buttons, $rows]);
+    openPopup(`요청 기록 — ${got.name || 'S3'}${got.now ? '' : ' (끊기 전 접속)'}`, [$note, buttons, $rows]);
     // 줄이 길어 창을 넓게 쓴다. 닫히면 원래 너비로(닫힘 알림은 늦게 올 수 있어, 이 창이 아직 떠 있으면 다음 알림을 기다린다).
     dialog.classList.add('s3-wide');
     const narrow = () => {
@@ -1904,7 +1904,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     }),
     async close() {
       const running = [...jobs.values()].filter((job) => !job.finished).length;
-      if (running && !confirm(`S3 "${title()}"에서 진행 중인 작업 ${running}개를 멈추고 닫을까요?`)) return false;
+      if (running && !confirm(`S3 "${title()}"에서 진행 중인 작업 ${running}개를 중지하고 닫을까요?`)) return false;
       return leavePreview();
     },
     dispose() {

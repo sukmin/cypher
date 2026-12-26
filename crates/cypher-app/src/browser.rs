@@ -59,7 +59,7 @@ fn git_bash_path(text: &str) -> Option<String> {
 
 /// 이 컴퓨터의 파일을 가리키는 글을 그 파일의 주소로 바꾼다. 실제로 있는 HTML 파일만 연다.
 fn local_html(text: &str) -> Result<Url, String> {
-    let refused = || format!("이 컴퓨터의 파일은 HTML 파일(.html)만 열 수 있습니다. 파일이 없거나 HTML이 아닙니다: {text}");
+    let refused = || format!("이 PC의 파일은 HTML 파일(.html)만 열 수 있습니다. 파일이 없거나 HTML이 아닙니다: {text}");
     let url = if text.to_ascii_lowercase().starts_with("file:") {
         Url::parse(text).map_err(|_| refused())?
     } else {
@@ -94,7 +94,7 @@ pub fn normalize_url(input: &str) -> Result<Url, String> {
         return Err(format!("네트워크 경로의 파일은 열지 않습니다: {text}"));
     }
     if text.contains('\\') && (lower.ends_with(".html") || lower.ends_with(".htm")) {
-        return Err(format!("이 컴퓨터의 HTML 파일은 전체 경로(예: C:\\work\\report.html)로 적어야 열 수 있습니다: {text}"));
+        return Err(format!("이 PC의 HTML 파일은 전체 경로(예: C:\\work\\report.html)로 적어야 열 수 있습니다: {text}"));
     }
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return Url::parse(text).map_err(|_| format!("올바르지 않은 주소입니다: {text}"));
@@ -286,7 +286,7 @@ fn dialog_note(dialog: &Dialog, answer: &Answer, planned: bool, waiting: bool) -
         "beforeunload" => ("나가기 확인 창", done("나가기로 답했습니다", "머무르기로 답했습니다")),
         _ => ("창", done("수락했습니다", "취소했습니다")),
     };
-    let head = if waiting { format!("페이지에 {name}이 떠 있었습니다") } else { format!("페이지가 {name}을 띄웠습니다") };
+    let head = if waiting { format!("페이지에 {name}이 열려 있었습니다") } else { format!("페이지가 {name}을 띄웠습니다") };
     let mut message: String = plain_line(&dialog.message).chars().take(MAX_DIALOG_TEXT).collect();
     if dialog.message.chars().count() > MAX_DIALOG_TEXT {
         message.push('…');
@@ -701,7 +701,7 @@ fn tool_read(target: &Target) -> ToolResult {
     }
     let elements: Vec<&str> = snap["elements"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     Ok(text(format!(
-        "주소: {}\n제목: {}\n\n── 누르거나 입력할 수 있는 요소 (번호는 browser_click / browser_type의 ref) ──\n{}\n\n── 페이지 글자 ──\n{}",
+        "주소: {}\n제목: {}\n\n── 누르거나 입력할 수 있는 요소 (번호는 browser_click / browser_type의 ref) ──\n{}\n\n── 페이지 텍스트 ──\n{}",
         snap["url"].as_str().unwrap_or("?"),
         snap["title"].as_str().unwrap_or(""),
         elements.join("\n"),
@@ -856,7 +856,7 @@ fn tool_screenshot(target: &Target) -> ToolResult {
         json!({ "format": "jpeg", "quality": 70,
                 "clip": { "x": view["x"], "y": view["y"], "width": w, "height": h, "scale": 1.0 / dpr } }),
     )?;
-    let data = shot["data"].as_str().ok_or("화면을 찍지 못했습니다")?;
+    let data = shot["data"].as_str().ok_or("화면을 캡처하지 못했습니다")?;
     Ok(vec![
         json!({ "type": "image", "data": data, "mimeType": "image/jpeg" }),
         json!({ "type": "text", "text": format!(
@@ -896,7 +896,7 @@ pub fn tools() -> Value {
     json!([
         { "name": "browser_read", "inputSchema": none,
           "description": "이 세션과 같은 워크스페이스에 있는 Cypher 브라우저(사이드바의 사이트 항목)에 지금 열려 있는 페이지를 읽는다(사용자가 로그인해 둔 상태 그대로). 주소, 제목, 누르거나 입력할 수 있는 요소 목록(번호 포함), 페이지 글자를 돌려준다. 조작하기 전에 먼저 부른다." },
-        { "name": "browser_navigate", "description": "브라우저를 그 주소로 이동시킨다. 같은 워크스페이스에 브라우저(사이트 항목)가 없으면 새로 만들어 연다. 이 컴퓨터의 HTML 파일(.html, .htm)은 전체 경로(예: C:\\work\\report.html)나 file: 주소로 연다.",
+        { "name": "browser_navigate", "description": "브라우저를 그 주소로 이동시킨다. 같은 워크스페이스에 브라우저(사이트 항목)가 없으면 새로 만들어 연다. 이 PC의 HTML 파일(.html, .htm)은 전체 경로(예: C:\\work\\report.html)나 file: 주소로 연다.",
           "inputSchema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] } },
         { "name": "browser_click", "description": "browser_read가 준 번호(ref)의 요소를 누른다.",
           "inputSchema": { "type": "object", "properties": { "ref": { "type": "integer" } }, "required": ["ref"] } },
@@ -1013,7 +1013,7 @@ fn plan_text(answer: &Answer, waiting: Option<&Dialog>) -> String {
         (false, _) => "취소합니다(나가기 확인 창이면 머무르기)".to_string(),
     };
     let now = match waiting {
-        Some(dialog) => format!(" 지금 떠 있는 창({})에는 다음 도구를 부를 때 이 답을 줍니다.", dialog.kind),
+        Some(dialog) => format!(" 지금 열려 있는 창({})에는 다음 도구를 부를 때 이 답을 줍니다.", dialog.kind),
         None => String::new(),
     };
     format!(
@@ -1288,7 +1288,7 @@ mod tests {
         // 글이 없으면 따옴표를 붙이지 않는다. 도구가 시작할 때 이미 떠 있던 창은 그렇게 적는다.
         assert_eq!(
             dialog_note(&dialog("beforeunload", ""), &accept(None), false, true),
-            "페이지에 나가기 확인 창이 떠 있었습니다(beforeunload) → 나가기로 답했습니다. 머무르려면 browser_dialog로 다음 창을 취소하도록 정한 뒤 같은 조작을 다시 하세요."
+            "페이지에 나가기 확인 창이 열려 있었습니다(beforeunload) → 나가기로 답했습니다. 머무르려면 browser_dialog로 다음 창을 취소하도록 정한 뒤 같은 조작을 다시 하세요."
         );
         assert_eq!(
             dialog_note(&dialog("beforeunload", ""), &dismiss, true, false),
@@ -1311,6 +1311,6 @@ mod tests {
         assert!(planned.starts_with("다음에 뜨는 확인 창 하나를 수락합니다(입력 창이면 입력값: \"김철수\", 나가기 확인 창이면 나가기)."), "{planned}");
         let planned = plan_text(&Answer { accept: false, text: None }, Some(&dialog("confirm", "지울까요?")));
         assert!(planned.starts_with("다음에 뜨는 확인 창 하나를 취소합니다(나가기 확인 창이면 머무르기)."), "{planned}");
-        assert!(planned.ends_with("지금 떠 있는 창(confirm)에는 다음 도구를 부를 때 이 답을 줍니다."), "{planned}");
+        assert!(planned.ends_with("지금 열려 있는 창(confirm)에는 다음 도구를 부를 때 이 답을 줍니다."), "{planned}");
     }
 }

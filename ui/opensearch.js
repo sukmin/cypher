@@ -61,7 +61,7 @@ export function showOsConnForm(fill, done) {
   const $url = input('https://search.example.com:9200', fill?.url, '포트까지 전체 주소');
   const $user = input('(선택) 계정이 없는 서버면 비움', fill?.user);
   const $password = input(editing && fill.has_password ? '(그대로 두려면 비움)' : '', '', '', 'password');
-  const $timeout = input('60', fill?.timeout ? String(fill.timeout) : '60', '답을 기다리는 시간(초). 3600까지');
+  const $timeout = input('60', fill?.timeout ? String(fill.timeout) : '60', '응답을 기다리는 시간(초). 최대 3600');
   const $keep = check('비밀번호 저장', fill ? fill.has_password || !fill.user : true, '암호화해 이 PC에만 저장합니다. 끄면 접속할 때마다 묻습니다.');
   const $readOnly = check('읽기 전용', fill?.read_only, '조회가 아닌 요청(PUT·DELETE·_bulk 등)을 보내지 않습니다.');
   const $insecure = check('인증서 확인 안 함', fill?.insecure, '자체 서명 인증서를 쓰는 서버에만 켜세요.');
@@ -70,15 +70,15 @@ export function showOsConnForm(fill, done) {
 
   const drawHint = () => {
     const plain = /^http:/i.test($url.value.trim()) && $user.value.trim();
-    $hint.textContent = plain ? 'http 주소는 비밀번호를 암호화하지 않고 보냅니다. 서버가 받으면 https를 쓰세요.' : $insecure.input.checked ? '인증서를 확인하지 않으면 다른 서버가 끼어들어도 알 수 없습니다.' : '';
+    $hint.textContent = plain ? 'http 주소는 비밀번호를 암호화하지 않고 보냅니다. 서버가 지원하면 https를 사용하세요.' : $insecure.input.checked ? '인증서를 확인하지 않으면 중간자 공격을 감지할 수 없습니다.' : '';
     $hint.hidden = !$hint.textContent;
   };
 
   const read = () => {
     problem.textContent = '';
-    if (!$url.value.trim()) { problem.textContent = '서버 주소를 적어 주세요.'; $url.focus(); return null; }
+    if (!$url.value.trim()) { problem.textContent = '서버 주소를 입력하세요.'; $url.focus(); return null; }
     const timeout = $timeout.value.trim() || '60';
-    if (!/^\d{1,4}$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 3600) { problem.textContent = '응답 제한 시간은 1~3600초로 적습니다.'; $timeout.focus(); return null; }
+    if (!/^\d{1,4}$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 3600) { problem.textContent = '응답 제한 시간은 1~3600초로 입력하세요.'; $timeout.focus(); return null; }
     return {
       id: fill?.id || null, name: $name.value, url: $url.value, user: $user.value, password: $password.value, forget_password: false,
       insecure: $insecure.input.checked, read_only: $readOnly.input.checked, timeout: Number(timeout),
@@ -159,7 +159,7 @@ export function showOsConnForm(fill, done) {
   drawHint();
   const close = openPopup(editing ? `OpenSearch 접속 정보 편집 — ${labelOf(fill)}` : 'OpenSearch 접속 정보 추가', [
     form,
-    make('p', 'note', '비밀번호는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). 주소나 사용자 이름을 고치면 저장해 둔 비밀번호는 지워집니다.'),
+    make('p', 'note', '비밀번호는 Windows 계정으로 암호화해 이 PC에만 저장합니다. 주소나 사용자 이름을 수정하면 저장한 비밀번호는 삭제됩니다.'),
   ]);
   // 저장하지 않고 닫아도 칸에 적어 둔 비밀번호가 창 안에 남지 않게 지운다.
   const dialog = document.getElementById('popup');
@@ -227,7 +227,7 @@ const VIEWS = [
     build: ([nodes], ui) => ({
       tables: [{
         columns: [
-          { key: 'name', label: '이름' }, { key: 'lead', label: '클러스터 관리', tip: '지금 클러스터를 관리하는 노드(cluster manager)' }, { key: 'ip', label: 'IP', type: 'mono' }, { key: 'roles', label: '역할' }, { key: 'version', label: '버전' },
+          { key: 'name', label: '이름' }, { key: 'lead', label: '클러스터 관리자', tip: '현재 클러스터 관리자 노드(cluster manager)' }, { key: 'ip', label: 'IP', type: 'mono' }, { key: 'roles', label: '역할' }, { key: 'version', label: '버전' },
           { key: 'cpu', label: 'CPU', type: 'percent', limit: 'cpu' }, { key: 'heap', label: 'JVM 힙', type: 'percent', limit: 'heap' }, { key: 'heapMax', label: '힙 크기', type: 'bytes' },
           { key: 'ram', label: '메모리', type: 'percent', limit: 'ram' }, { key: 'disk', label: '디스크', type: 'percent', limit: 'disk' }, { key: 'free', label: '디스크 여유', type: 'bytes' }, { key: 'load', label: '부하(1분)', type: 'count' }, { key: 'uptime', label: '가동 시간', type: 'span' },
         ],
@@ -249,8 +249,8 @@ const VIEWS = [
     build: ([indices], ui) => ({
       tables: [{
         columns: [
-          { key: 'health', label: '상태', type: 'health' }, { key: 'index', label: '이름' }, { key: 'status', label: '열림' }, { key: 'pri', label: '기본 샤드', type: 'count' }, { key: 'rep', label: '복제', type: 'count', tip: '기본 샤드마다 두는 복제본의 수' },
-          { key: 'docs', label: '문서', type: 'count' }, { key: 'deleted', label: '삭제 표시', type: 'count', tip: '지웠지만 아직 디스크에 남은 문서' }, { key: 'size', label: '크기', type: 'bytes' }, { key: 'priSize', label: '기본 샤드 크기', type: 'bytes' }, { key: 'created', label: '만든 때', type: 'time' },
+          { key: 'health', label: '상태', type: 'health' }, { key: 'index', label: '이름' }, { key: 'status', label: '열림 여부' }, { key: 'pri', label: '기본 샤드', type: 'count' }, { key: 'rep', label: '복제본', type: 'count', tip: '기본 샤드마다 두는 복제본의 수' },
+          { key: 'docs', label: '문서', type: 'count' }, { key: 'deleted', label: '삭제된 문서', type: 'count', tip: '삭제했지만 아직 디스크에 남아 있는 문서' }, { key: 'size', label: '크기', type: 'bytes' }, { key: 'priSize', label: '기본 샤드 크기', type: 'bytes' }, { key: 'created', label: '만든 날짜', type: 'time' },
         ],
         rows: indices.map((i) => ({
           health: i.health || '', index: i.index, status: i.status === 'close' ? '닫힘' : '열림', pri: num(i.pri), rep: num(i.rep), docs: num(i['docs.count']), deleted: num(i['docs.deleted']), size: num(i['store.size']), priSize: num(i['pri.store.size']), created: num(i['creation.date']),
@@ -268,16 +268,16 @@ const VIEWS = [
     build: ([shards], ui) => ({
       tables: [{
         columns: [
-          { key: 'state', label: '상태', type: 'state' }, { key: 'index', label: '인덱스' }, { key: 'shard', label: '번호', type: 'count' }, { key: 'kind', label: '종류' }, { key: 'docs', label: '문서', type: 'count' }, { key: 'size', label: '크기', type: 'bytes' }, { key: 'node', label: '노드' }, { key: 'why', label: '배정되지 않은 까닭' }, { key: 'since', label: '언제부터', type: 'time' },
+          { key: 'state', label: '상태', type: 'state' }, { key: 'index', label: '인덱스' }, { key: 'shard', label: '번호', type: 'count' }, { key: 'kind', label: '종류' }, { key: 'docs', label: '문서', type: 'count' }, { key: 'size', label: '크기', type: 'bytes' }, { key: 'node', label: '노드' }, { key: 'why', label: '할당되지 않은 이유' }, { key: 'since', label: '발생 시각', type: 'time' },
         ],
         rows: shards.map((s) => ({
-          state: s.state, index: s.index, shard: num(s.shard), kind: s.prirep === 'p' ? '기본' : '복제', primary: s.prirep === 'p', docs: num(s.docs), size: num(s.store), node: s.node || '', why: REASONS[s['unassigned.reason']] || s['unassigned.reason'] || '', since: s['unassigned.at'],
+          state: s.state, index: s.index, shard: num(s.shard), kind: s.prirep === 'p' ? '기본' : '복제본', primary: s.prirep === 'p', docs: num(s.docs), size: num(s.store), node: s.node || '', why: REASONS[s['unassigned.reason']] || s['unassigned.reason'] || '', since: s['unassigned.at'],
         })),
         sort: ['state', 1],
-        only: { label: '문제 있는 것만', test: (row) => row.state !== 'STARTED' },
+        only: { label: '문제 있는 샤드만', test: (row) => row.state !== 'STARTED' },
         empty: '문제 있는 샤드가 없습니다.',
         open: (row) => (row.state === 'UNASSIGNED'
-          ? ui.detail(`${row.index} ${row.shard}번 샤드(${row.kind})`, [['배정되지 않은 까닭', '_cluster/allocation/explain', { body: JSON.stringify({ index: row.index, shard: row.shard, primary: row.primary }, null, 2) }]], explainNote)
+          ? ui.detail(`${row.index} ${row.shard}번 샤드(${row.kind})`, [['할당되지 않은 이유', '_cluster/allocation/explain', { body: JSON.stringify({ index: row.index, shard: row.shard, primary: row.primary }, null, 2) }]], explainNote)
           : ui.index(row.index)),
       }],
     }),
@@ -288,12 +288,12 @@ const VIEWS = [
     build: ([rows]) => ({
       tables: [{
         columns: [
-          { key: 'node', label: '노드' }, { key: 'shards', label: '샤드', type: 'count' }, { key: 'percent', label: '사용률', type: 'percent', limit: 'disk' }, { key: 'indices', label: '인덱스가 쓰는 크기', type: 'bytes' }, { key: 'used', label: '사용', type: 'bytes' }, { key: 'free', label: '여유', type: 'bytes' }, { key: 'total', label: '전체', type: 'bytes' },
+          { key: 'node', label: '노드' }, { key: 'shards', label: '샤드', type: 'count' }, { key: 'percent', label: '사용률', type: 'percent', limit: 'disk' }, { key: 'indices', label: '인덱스 사용량', type: 'bytes' }, { key: 'used', label: '사용', type: 'bytes' }, { key: 'free', label: '여유', type: 'bytes' }, { key: 'total', label: '전체', type: 'bytes' },
         ],
-        rows: rows.map((r) => ({ node: r.node === 'UNASSIGNED' ? '(배정되지 않음)' : r.node, shards: num(r.shards), percent: num(r['disk.percent']), indices: num(r['disk.indices']), used: num(r['disk.used']), free: num(r['disk.avail']), total: num(r['disk.total']) })),
+        rows: rows.map((r) => ({ node: r.node === 'UNASSIGNED' ? '(할당되지 않음)' : r.node, shards: num(r.shards), percent: num(r['disk.percent']), indices: num(r['disk.indices']), used: num(r['disk.used']), free: num(r['disk.avail']), total: num(r['disk.total']) })),
         sort: ['percent', -1],
       }],
-      note: '기본 설정에서는 사용률이 85%를 넘으면 새 샤드를 두지 않고, 90%를 넘으면 샤드를 다른 노드로 옮기며, 95%를 넘으면 그 노드의 인덱스를 쓰지 못하게 막습니다.',
+      note: '기본 설정에서는 사용률이 85%를 넘으면 새 샤드를 할당하지 않고, 90%를 넘으면 샤드를 다른 노드로 이동하며, 95%를 넘으면 그 노드에 있는 인덱스의 쓰기를 차단합니다.',
     }),
   },
   {
@@ -301,7 +301,7 @@ const VIEWS = [
     reads: [{ path: '_cat/aliases?format=json', show: '_cat/aliases?v' }],
     build: ([rows], ui) => ({
       tables: [{
-        columns: [{ key: 'alias', label: '별칭' }, { key: 'index', label: '인덱스' }, { key: 'write', label: '쓰는 인덱스' }, { key: 'filter', label: '필터' }, { key: 'routing', label: '라우팅' }],
+        columns: [{ key: 'alias', label: '별칭' }, { key: 'index', label: '인덱스' }, { key: 'write', label: '쓰기 인덱스' }, { key: 'filter', label: '필터' }, { key: 'routing', label: '라우팅' }],
         rows: rows.map((r) => ({ alias: r.alias, index: r.index, write: r.is_write_index === 'true' ? '예' : '', filter: r.filter === '*' ? '있음' : '', routing: [r['routing.index'], r['routing.search']].filter((v) => v && v !== '-').join(' / ') })),
         sort: ['alias', 1],
         only: { label: '시스템 별칭 포함', test: (row) => !row.alias.startsWith('.'), off: true },
@@ -317,16 +317,16 @@ const VIEWS = [
       tables: [
         {
           title: '인덱스 템플릿',
-          columns: [{ key: 'name', label: '이름' }, { key: 'patterns', label: '맞는 이름', type: 'mono' }, { key: 'order', label: '우선순위', type: 'count' }, { key: 'version', label: '버전' }, { key: 'composed', label: '구성 요소' }, { key: 'kind', label: '방식' }],
+          columns: [{ key: 'name', label: '이름' }, { key: 'patterns', label: '인덱스 패턴', type: 'mono' }, { key: 'order', label: '우선순위', type: 'count' }, { key: 'version', label: '버전' }, { key: 'composed', label: '구성 요소' }, { key: 'kind', label: '종류' }],
           // 옛 방식(_template)은 구성 요소 칸이 아예 비어 있고, 새 방식은 구성 요소가 없어도 `[]`다.
-          rows: rows.map((r) => ({ kind: r.composed_of ? '' : '옛 방식', name: r.name, patterns: r.index_patterns, order: num(r.order), version: r.version || '', composed: String(r.composed_of || '').replace(/^\[|\]$/g, '') })),
+          rows: rows.map((r) => ({ kind: r.composed_of ? '' : '레거시', name: r.name, patterns: r.index_patterns, order: num(r.order), version: r.version || '', composed: String(r.composed_of || '').replace(/^\[|\]$/g, '') })),
           sort: ['name', 1],
           empty: '템플릿이 없습니다.',
           open: (row) => ui.detail(`템플릿 ${row.name}`, [['내용', `${row.kind ? '_template' : '_index_template'}/${enc(row.name)}`]]),
         },
         {
           title: '구성 요소 템플릿',
-          columns: [{ key: 'name', label: '이름' }, { key: 'has', label: '담은 것' }],
+          columns: [{ key: 'name', label: '이름' }, { key: 'has', label: '포함 항목' }],
           rows: (parts?.component_templates || []).map((t) => ({ name: t.name, has: Object.keys(t.component_template?.template || {}).join(', ') })),
           sort: ['name', 1],
           empty: '구성 요소 템플릿이 없습니다.',
@@ -340,7 +340,7 @@ const VIEWS = [
     reads: [{ path: '_data_stream' }],
     build: ([answer], ui) => ({
       tables: [{
-        columns: [{ key: 'health', label: '상태', type: 'health' }, { key: 'name', label: '이름' }, { key: 'field', label: '시각 필드', type: 'mono' }, { key: 'indices', label: '인덱스', type: 'count' }, { key: 'generation', label: '세대', type: 'count' }, { key: 'template', label: '템플릿' }],
+        columns: [{ key: 'health', label: '상태', type: 'health' }, { key: 'name', label: '이름' }, { key: 'field', label: '타임스탬프 필드', type: 'mono' }, { key: 'indices', label: '인덱스', type: 'count' }, { key: 'generation', label: '세대', type: 'count' }, { key: 'template', label: '템플릿' }],
         rows: (answer.data_streams || []).map((s) => ({ health: String(s.status || '').toLowerCase(), name: s.name, field: s.timestamp_field?.name || '', indices: s.indices?.length ?? null, generation: s.generation, template: s.template || '' })),
         sort: ['name', 1],
         empty: '데이터 스트림이 없습니다.',
@@ -355,7 +355,7 @@ const VIEWS = [
       tables: [
         {
           title: '실행 중인 작업',
-          columns: [{ key: 'action', label: '동작', type: 'mono' }, { key: 'what', label: '내용' }, { key: 'took', label: '걸린 시간', type: 'span' }, { key: 'began', label: '시작', type: 'time' }, { key: 'stop', label: '취소 가능' }, { key: 'id', label: '번호', type: 'mono' }],
+          columns: [{ key: 'action', label: '동작', type: 'mono' }, { key: 'what', label: '내용' }, { key: 'took', label: '걸린 시간', type: 'span' }, { key: 'began', label: '시작', type: 'time' }, { key: 'stop', label: '취소 가능' }, { key: 'id', label: 'ID', type: 'mono' }],
           // 이 화면이 목록을 읽느라 만든 작업은 뺀다.
           rows: (running.tasks || []).filter((t) => !t.action.startsWith('cluster:monitor/tasks/lists')).map((t) => ({ action: t.action, what: t.description || '', took: t.running_time_in_nanos / 1e6, began: t.start_time_in_millis, stop: t.cancellable ? '예' : '', id: `${t.node}:${t.id}` })),
           sort: ['took', -1],
@@ -377,10 +377,10 @@ const VIEWS = [
     reads: [{ path: '_cat/thread_pool?format=json&h=node_name,name,type,active,size,max,queue,queue_size,rejected,completed', show: '_cat/thread_pool?v&s=rejected:desc' }],
     build: ([rows]) => ({
       tables: [{
-        columns: [{ key: 'node', label: '노드' }, { key: 'name', label: '이름', type: 'mono' }, { key: 'active', label: '일하는 중', type: 'count' }, { key: 'size', label: '최대', type: 'count' }, { key: 'queue', label: '대기', type: 'count' }, { key: 'limit', label: '대기 한도', type: 'count' }, { key: 'rejected', label: '거절', type: 'count', bad: true, tip: '대기 줄이 차서 받지 않은 요청의 수(노드를 켠 뒤로 쌓인 값)' }, { key: 'completed', label: '끝낸 일', type: 'count' }],
+        columns: [{ key: 'node', label: '노드' }, { key: 'name', label: '이름', type: 'mono' }, { key: 'active', label: '활성', type: 'count' }, { key: 'size', label: '최대', type: 'count' }, { key: 'queue', label: '대기', type: 'count' }, { key: 'limit', label: '대기열 크기', type: 'count' }, { key: 'rejected', label: '거부', type: 'count', bad: true, tip: '대기열이 가득 차 거부된 요청 수(노드 시작 이후 누적)' }, { key: 'completed', label: '완료', type: 'count' }],
         rows: rows.map((r) => ({ node: r.node_name, name: r.name, active: num(r.active), size: num(r.size) ?? num(r.max), queue: num(r.queue), limit: num(r.queue_size) < 0 ? null : num(r.queue_size), rejected: num(r.rejected), completed: num(r.completed) })),
         sort: ['completed', -1],
-        only: { label: '쓰는 것만', test: (row) => row.active + row.queue + row.rejected + row.completed > 0, on: true },
+        only: { label: '사용한 풀만', test: (row) => row.active + row.queue + row.rejected + row.completed > 0, on: true },
       }],
     }),
   },
@@ -403,7 +403,7 @@ const VIEWS = [
     build: ([repos], ui) => ({
       tables: [{
         title: '저장소',
-        columns: [{ key: 'name', label: '이름' }, { key: 'type', label: '종류' }, { key: 'where', label: '자리', type: 'mono' }, { key: 'readonly', label: '읽기 전용' }],
+        columns: [{ key: 'name', label: '이름' }, { key: 'type', label: '종류' }, { key: 'where', label: '위치', type: 'mono' }, { key: 'readonly', label: '읽기 전용' }],
         rows: Object.entries(repos).map(([name, r]) => ({ name, type: r.type, where: r.settings?.location || [r.settings?.bucket, r.settings?.base_path].filter(Boolean).join('/') || r.settings?.url || '', readonly: String(r.settings?.readonly) === 'true' ? '예' : '' })),
         sort: ['name', 1],
         empty: '스냅샷 저장소가 없습니다.',
@@ -431,18 +431,18 @@ const VIEWS = [
     build: ([managed, policies], ui) => ({
       tables: [
         {
-          title: '정책이 걸린 인덱스',
-          columns: [{ key: 'index', label: '인덱스' }, { key: 'policy', label: '정책' }, { key: 'state', label: '단계' }, { key: 'action', label: '동작' }, { key: 'info', label: '알림' }],
+          title: '정책이 적용된 인덱스',
+          columns: [{ key: 'index', label: '인덱스' }, { key: 'policy', label: '정책' }, { key: 'state', label: '상태' }, { key: 'action', label: '동작' }, { key: 'info', label: '정보' }],
           rows: Object.entries(managed).filter(([, v]) => v && typeof v === 'object' && (v.policy_id || v['index.plugins.index_state_management.policy_id'])).map(([index, v]) => ({
             index, policy: v.policy_id || v['index.plugins.index_state_management.policy_id'], state: v.state?.name || '', action: v.action ? `${v.action.name}${v.action.failed ? ' (실패)' : ''}` : '', info: v.info?.message || '',
           })),
           sort: ['index', 1],
-          empty: '정책이 걸린 인덱스가 없습니다.',
+          empty: '정책이 적용된 인덱스가 없습니다.',
           open: (row) => ui.detail(`인덱스 정책 ${row.index}`, [['상태', `_plugins/_ism/explain/${enc(row.index)}`], ['정책', `_plugins/_ism/policies/${enc(row.policy)}`]]),
         },
         {
           title: '정책',
-          columns: [{ key: 'name', label: '이름' }, { key: 'what', label: '설명' }, { key: 'states', label: '단계' }],
+          columns: [{ key: 'name', label: '이름' }, { key: 'what', label: '설명' }, { key: 'states', label: '상태' }],
           rows: (policies?.policies || []).map((p) => ({ name: p._id, what: p.policy?.description || '', states: (p.policy?.states || []).map((s) => s.name).join(' → ') })),
           sort: ['name', 1],
           empty: '정책이 없습니다.',
@@ -457,7 +457,7 @@ const VIEWS = [
     reads: [{ path: '_cluster/settings?flat_settings=true' }],
     build: ([settings], ui) => ({
       tables: [{
-        columns: [{ key: 'key', label: '이름', type: 'mono' }, { key: 'value', label: '값', type: 'mono' }, { key: 'kind', label: '종류', tip: '영구: 다시 켜도 남음 · 임시: 클러스터를 모두 껐다 켜면 사라짐' }],
+        columns: [{ key: 'key', label: '이름', type: 'mono' }, { key: 'value', label: '값', type: 'mono' }, { key: 'kind', label: '종류', tip: '영구: 다시 시작해도 유지 · 임시: 클러스터 전체를 다시 시작하면 초기화' }],
         rows: ['persistent', 'transient'].flatMap((kind) => Object.entries(settings[kind] || {}).map(([key, value]) => ({ key, value: typeof value === 'string' ? value : JSON.stringify(value), kind: kind === 'persistent' ? '영구' : '임시' }))),
         sort: ['key', 1],
         empty: '기본값에서 바꾼 설정이 없습니다.',
@@ -508,8 +508,8 @@ const snapshotsOf = (repo) => ({
 
 /** 샤드가 배정되지 않은 까닭(서버의 코드) → 말. */
 const REASONS = {
-  INDEX_CREATED: '인덱스를 만든 뒤 아직 배정 안 됨', CLUSTER_RECOVERED: '클러스터를 다시 켬', INDEX_REOPENED: '인덱스를 다시 엶', REPLICA_ADDED: '복제본을 늘림', NODE_LEFT: '노드가 빠짐', ALLOCATION_FAILED: '배정 실패', REROUTE_CANCELLED: '배정 취소',
-  REINITIALIZED: '다시 시작함', REALLOCATED_REPLICA: '더 나은 자리를 찾음', PRIMARY_FAILED: '기본 샤드 실패', NEW_INDEX_RESTORED: '스냅샷에서 복원', EXISTING_INDEX_RESTORED: '스냅샷에서 복원', DANGLING_INDEX_IMPORTED: '남은 인덱스를 가져옴', MANUAL_ALLOCATION: '직접 배정', INDEX_CLOSED: '인덱스를 닫음', FORCED_EMPTY_PRIMARY: '빈 기본 샤드를 만듦',
+  INDEX_CREATED: '인덱스를 만든 뒤 아직 할당되지 않음', CLUSTER_RECOVERED: '클러스터 다시 시작', INDEX_REOPENED: '인덱스 다시 열기', REPLICA_ADDED: '복제본 추가', NODE_LEFT: '노드 이탈', ALLOCATION_FAILED: '할당 실패', REROUTE_CANCELLED: '할당 취소',
+  REINITIALIZED: '다시 초기화', REALLOCATED_REPLICA: '더 나은 노드로 다시 할당', PRIMARY_FAILED: '기본 샤드 실패', NEW_INDEX_RESTORED: '스냅샷에서 복원', EXISTING_INDEX_RESTORED: '스냅샷에서 복원', DANGLING_INDEX_IMPORTED: '디스크에 남은 인덱스 가져옴', MANUAL_ALLOCATION: '수동 할당', INDEX_CLOSED: '인덱스를 닫음', FORCED_EMPTY_PRIMARY: '빈 기본 샤드 강제 할당',
 };
 
 /** 배정 설명(allocation/explain)에서 사람이 읽을 까닭만 뽑는다. */
@@ -531,30 +531,30 @@ export function findProblems(health, stats, nodes, settings, pools) {
   const list = (names) => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${count(names.length - 5)}개` : ''}`;
   const red = byHealth('red');
   if (red.length) out.push({ level: 'bad', text: `기본 샤드가 없어 일부 문서를 읽거나 쓸 수 없는 인덱스: ${list(red)}`, view: 'shards', label: '샤드 보기' });
-  else if (health.status === 'red') out.push({ level: 'bad', text: '기본 샤드가 배정되지 않았습니다.', view: 'shards', label: '샤드 보기' });
+  else if (health.status === 'red') out.push({ level: 'bad', text: '기본 샤드가 할당되지 않았습니다.', view: 'shards', label: '샤드 보기' });
   const yellow = byHealth('yellow');
   if (yellow.length) {
-    const alone = health.number_of_data_nodes === 1 ? ' 데이터 노드가 하나뿐이라 복제본을 둘 곳이 없습니다.' : '';
-    out.push({ level: 'warn', text: `복제본이 모두 배정되지 않은 인덱스: ${list(yellow)}.${alone}`, view: 'shards', label: '샤드 보기' });
+    const alone = health.number_of_data_nodes === 1 ? ' 데이터 노드가 하나뿐이라 복제본을 할당할 노드가 없습니다.' : '';
+    out.push({ level: 'warn', text: `일부 복제본이 할당되지 않은 인덱스: ${list(yellow)}.${alone}`, view: 'shards', label: '샤드 보기' });
   }
-  if (health.relocating_shards || health.initializing_shards) out.push({ level: 'warn', text: `옮기거나 준비하는 중인 샤드: ${count((health.relocating_shards || 0) + (health.initializing_shards || 0))}개`, view: 'recovery', label: '복구 보기' });
+  if (health.relocating_shards || health.initializing_shards) out.push({ level: 'warn', text: `이동 중이거나 초기화 중인 샤드: ${count((health.relocating_shards || 0) + (health.initializing_shards || 0))}개`, view: 'recovery', label: '복구 보기' });
   if (health.number_of_pending_tasks > 0) out.push({ level: 'warn', text: `대기 중인 클러스터 작업: ${count(health.number_of_pending_tasks)}개`, view: 'tasks', label: '작업 보기' });
   for (const node of nodes || []) {
     const disk = num(node['disk.used_percent']);
-    if (disk >= LIMITS.disk[0]) out.push({ level: disk >= LIMITS.disk[1] ? 'bad' : 'warn', text: `${node.name}의 디스크가 ${Math.round(disk)}% 찼습니다.${disk >= 85 ? ' 새 샤드를 두지 못할 수 있습니다.' : ''}`, view: 'disk', label: '디스크 보기' });
+    if (disk >= LIMITS.disk[0]) out.push({ level: disk >= LIMITS.disk[1] ? 'bad' : 'warn', text: `${node.name}의 디스크가 ${Math.round(disk)}% 찼습니다.${disk >= 85 ? ' 새 샤드를 할당하지 못할 수 있습니다.' : ''}`, view: 'disk', label: '디스크 보기' });
     const heap = num(node['heap.percent']);
     if (heap >= LIMITS.heap[1]) out.push({ level: 'bad', text: `${node.name}의 JVM 힙이 ${heap}% 찼습니다.`, view: 'nodes', label: '노드 보기' });
   }
   const flat = { ...settings?.persistent, ...settings?.transient };
   const on = (key) => String(flat[key]) === 'true';
-  if (on('cluster.blocks.create_index')) out.push({ level: 'bad', text: '인덱스를 새로 만들 수 없게 막혀 있습니다(cluster.blocks.create_index). 디스크가 거의 차면 서버가 스스로 겁니다.', view: 'settings', label: '설정 보기' });
+  if (on('cluster.blocks.create_index')) out.push({ level: 'bad', text: '새 인덱스 만들기가 차단되어 있습니다(cluster.blocks.create_index). 디스크가 거의 차면 서버가 자동으로 차단합니다.', view: 'settings', label: '설정 보기' });
   if (on('cluster.blocks.read_only') || on('cluster.blocks.read_only_allow_delete')) out.push({ level: 'bad', text: '클러스터가 읽기 전용입니다(cluster.blocks.read_only).', view: 'settings', label: '설정 보기' });
   const allocation = flat['cluster.routing.allocation.enable'];
-  if (allocation && allocation !== 'all') out.push({ level: 'warn', text: `샤드 배정이 제한되어 있습니다(cluster.routing.allocation.enable: ${allocation}).`, view: 'settings', label: '설정 보기' });
+  if (allocation && allocation !== 'all') out.push({ level: 'warn', text: `샤드 할당이 제한되어 있습니다(cluster.routing.allocation.enable: ${allocation}).`, view: 'settings', label: '설정 보기' });
   const versions = stats?.nodes?.versions || [];
   if (versions.length > 1) out.push({ level: 'warn', text: `노드의 버전이 섞여 있습니다: ${versions.join(', ')}`, view: 'nodes', label: '노드 보기' });
   const rejected = (pools || []).filter((pool) => ['search', 'write', 'get'].includes(pool.name) && Number(pool.rejected) > 0);
-  if (rejected.length) out.push({ level: 'warn', text: `바빠서 받지 않은 요청이 있었습니다: ${rejected.slice(0, 4).map((pool) => `${pool.node_name} ${pool.name} ${count(pool.rejected)}건`).join(', ')}`, view: 'threads', label: '스레드 풀 보기' });
+  if (rejected.length) out.push({ level: 'warn', text: `대기열이 가득 차 거부된 요청이 있습니다: ${rejected.slice(0, 4).map((pool) => `${pool.node_name} ${pool.name} ${count(pool.rejected)}건`).join(', ')}`, view: 'threads', label: '스레드 풀 보기' });
   return out;
 }
 
@@ -563,7 +563,7 @@ function buildOverview([health, stats, nodes, settings, pools], ui) {
   const box = make('div', 'os-overview');
   const [cls, mark] = HEALTH[health.status] || ['', '?'];
   const head = make('div', `os-status ${cls}`);
-  const words = { green: '모든 샤드가 제자리에 있습니다', yellow: '복제본 일부가 배정되지 않았습니다', red: '기본 샤드 일부가 배정되지 않았습니다' };
+  const words = { green: '모든 샤드가 할당되었습니다', yellow: '복제본 일부가 할당되지 않았습니다', red: '기본 샤드 일부가 할당되지 않았습니다' };
   head.append(make('span', 'os-status-mark', mark), make('b', '', health.status), make('span', 'os-status-text', words[health.status] || ''), make('span', 'os-status-name', health.cluster_name));
   const tiles = make('div', 'os-tiles');
   const tile = (label, value, note = '', view = '') => {
@@ -577,16 +577,16 @@ function buildOverview([health, stats, nodes, settings, pools], ui) {
   const share = (used, total) => (total > 0 ? `${Math.round((used / total) * 100)}%` : '');
   tile('노드', count(health.number_of_nodes), `데이터 노드 ${count(health.number_of_data_nodes)}`, 'nodes');
   tile('인덱스', count(stats?.indices?.count ?? Object.keys(health.indices || {}).length), '시스템 인덱스 포함', 'indices');
-  tile('문서', count(stats?.indices?.docs?.count), stats?.indices?.docs?.deleted ? `삭제 표시 ${count(stats.indices.docs.deleted)}` : '', 'indices');
+  tile('문서', count(stats?.indices?.docs?.count), stats?.indices?.docs?.deleted ? `삭제된 문서 ${count(stats.indices.docs.deleted)}` : '', 'indices');
   tile('저장 크기', bytesText(stats?.indices?.store?.size_in_bytes ?? NaN), '복제본 포함', 'disk');
-  tile('샤드', count(health.active_shards), health.unassigned_shards ? `배정 안 됨 ${count(health.unassigned_shards)}` : '모두 배정됨', 'shards');
+  tile('샤드', count(health.active_shards), health.unassigned_shards ? `할당 안 됨 ${count(health.unassigned_shards)}` : '모두 할당됨', 'shards');
   if (jvm) tile('JVM 힙', share(jvm.heap_used_in_bytes, jvm.heap_max_in_bytes), `${bytesText(jvm.heap_used_in_bytes)} / ${bytesText(jvm.heap_max_in_bytes)}`, 'nodes');
   if (fs?.total_in_bytes) tile('디스크', share(fs.total_in_bytes - fs.available_in_bytes, fs.total_in_bytes), `여유 ${bytesText(fs.available_in_bytes)}`, 'disk');
   tile('대기 작업', count(health.number_of_pending_tasks) || '0', '', 'tasks');
 
   const problems = findProblems(health, stats, nodes, settings, pools);
   const care = make('div', 'os-care');
-  care.append(make('h3', '', '확인할 것'));
+  care.append(make('h3', '', '확인할 항목'));
   if (!problems.length) care.append(make('div', 'os-care-none', '✔ 눈에 띄는 문제가 없습니다.'));
   for (const problem of problems) {
     const line = make('div', `os-care-line ${problem.level}`);
@@ -611,7 +611,7 @@ function buildOverview([health, stats, nodes, settings, pools], ui) {
 // ───────────────────────── 표 ─────────────────────────
 
 const STATES = { STARTED: ['', ''], UNASSIGNED: ['bad', '✖ '], INITIALIZING: ['warn', '◌ '], RELOCATING: ['warn', '⇄ '], SUCCESS: ['ok', '● '], PARTIAL: ['warn', '▲ '], FAILED: ['bad', '✖ '], IN_PROGRESS: ['warn', '◌ '] };
-const STATE_NAMES = { STARTED: '정상', UNASSIGNED: '배정 안 됨', INITIALIZING: '준비 중', RELOCATING: '옮기는 중', SUCCESS: '성공', PARTIAL: '일부 실패', FAILED: '실패', IN_PROGRESS: '진행 중' };
+const STATE_NAMES = { STARTED: '정상', UNASSIGNED: '할당 안 됨', INITIALIZING: '초기화 중', RELOCATING: '이동 중', SUCCESS: '성공', PARTIAL: '일부 실패', FAILED: '실패', IN_PROGRESS: '진행 중' };
 const STATE_RANK = { FAILED: 0, UNASSIGNED: 0, PARTIAL: 1, INITIALIZING: 1, RELOCATING: 2, IN_PROGRESS: 2, STARTED: 3, SUCCESS: 3 };
 const NUMERIC = new Set(['count', 'bytes', 'percent', 'span']);
 
@@ -751,7 +751,7 @@ function buildTable(spec, view) {
     $more.textContent = `더 보기 (${count(rows.length - limit)}개 남음)`;
     table.hidden = !rows.length;
     $empty.hidden = !!rows.length;
-    $empty.textContent = needle ? '필터에 맞는 것이 없습니다.' : spec.empty || '보일 것이 없습니다.';
+    $empty.textContent = needle ? '필터에 맞는 항목이 없습니다.' : spec.empty || '표시할 항목이 없습니다.';
   }
   root.append(head, table, $empty, $more);
   draw();
@@ -899,7 +899,7 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
       for (const other of known) {
         const line = make('div', 'row');
         const use = make('button', 'row-title', `⌕ ${labelOf(other)}`);
-        use.append(make('span', 'template-summary', `${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${asksPassword(other) ? ' · 비밀번호 물음' : ''}`));
+        use.append(make('span', 'template-summary', `${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${asksPassword(other) ? ' · 비밀번호 입력 필요' : ''}`));
         use.title = placeText(other);
         use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (!asksPassword(other)) connect(null); else { drawGate(); $gate.querySelector('input')?.focus(); } };
         const edit = make('button', 'close', '✎');
@@ -908,7 +908,7 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
         const remove = make('button', 'close', '×');
         remove.title = '삭제';
         remove.onclick = async () => {
-          if (!confirm(`OpenSearch 접속 정보 "${labelOf(other)}"을(를) 지울까요?\n저장해 둔 비밀번호도 함께 지웁니다(서버의 내용은 그대로입니다).`)) return;
+          if (!confirm(`OpenSearch 접속 정보 "${labelOf(other)}"을(를) 삭제할까요?\n저장한 비밀번호도 함께 삭제합니다(서버의 내용은 그대로입니다).`)) return;
           await invoke('os_conn_remove', { id: other.id }).catch((err) => setStatus(String(err)));
           loadKnown();
         };
@@ -930,7 +930,7 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
   function giveUp() {
     if (!connecting) return;
     connecting = null;
-    setStatus('접속을 그만두었습니다.');
+    setStatus('접속을 취소했습니다.');
     drawGate();
   }
 
@@ -1096,22 +1096,22 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
       try {
         built = view.build(got, ui);
       } catch (err) {
-        problem = { read: view.reads[0], text: `서버의 답을 읽지 못했습니다: ${err.message || err}` };
+        problem = { read: view.reads[0], text: `서버의 응답을 읽지 못했습니다: ${err.message || err}` };
       }
     }
     try {
       drawPage(problem ? { problem } : { built });
     } catch (err) {
-      drawPage({ problem: { read: view.reads[0], text: `서버의 답을 읽지 못했습니다: ${err.message || err}` } });
+      drawPage({ problem: { read: view.reads[0], text: `서버의 응답을 읽지 못했습니다: ${err.message || err}` } });
     }
   }
 
   function failText(reply, err) {
     if (!reply) return err;
-    if (reply.cut) return '답이 너무 커서 표로 보이지 못합니다(16MB까지). Dev Tools에서 범위를 좁혀 보내세요.';
+    if (reply.cut) return '응답이 너무 커서 표로 표시할 수 없습니다(16MB까지). Dev Tools에서 범위를 좁혀 보내세요.';
     if (reply.status === 403) return `이 계정에는 볼 권한이 없습니다(HTTP 403)${reply.error ? `\n${reply.error}` : ''}`;
     if (reply.status >= 400) return `HTTP ${reply.status} ${reply.reason}${reply.error ? `\n${reply.error}` : ''}`;
-    return '서버의 답을 읽지 못했습니다.';
+    return '서버의 응답을 읽지 못했습니다.';
   }
 
   /** 화면의 머리(이름, 필터, 새로 고침, 읽은 때, 보낸 요청)와 내용을 그린다. `result`가 없으면 읽는 중이다. */
@@ -1123,7 +1123,7 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
     if (page.parent) head.append(button('←', '뒤로', () => open(page.parent)));
     head.append(make('h2', '', page.label));
     const body = make('div', 'os-page-body');
-    const refresh = button(busy ? '읽는 중…' : '새로 고침', '다시 읽기 (F5)', () => reload());
+    const refresh = button(busy ? '읽는 중…' : '새로 고침', 'F5', () => reload());
     refresh.disabled = busy;
     const built = result?.built;
     if (built?.tables?.length && !built.plain) {
@@ -1218,7 +1218,7 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
     for (const request of requests) picks.append(button(request[0], `${method(request)} ${request[1]}`, () => show(request)));
     head.append(
       button('←', '뒤로', () => { if (back) go(back); }), make('h2', '', name), picks,
-      button('새로 고침', '다시 읽기 (F5)', () => show(current)),
+      button('새로 고침', 'F5', () => show(current)),
       button('Dev Tools에 넣기', '이 요청을 Dev Tools에 넣기', () => toConsole(`${method(current)} ${current[1]}${current[2]?.body ? `\n${current[2].body}` : ''}`)),
       $time,
     );

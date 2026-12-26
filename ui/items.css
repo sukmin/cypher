@@ -12,10 +12,24 @@
 #new-buttons #new-group { min-width: 0; padding-inline: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 작업 중인 Claude 세션 수를 보여 주는 7세그먼트 숫자판: 있으면 초록색, 없으면 주황색. 테마와 상관없이 검은 판에 켠다. */
 .led { flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 26px; padding: 0 6px; background: #08090b; border: 1px solid var(--line); border-radius: 4px; --lit: #ffa033; }
+.led { cursor: pointer; }
+.led:hover { border-color: var(--accent); }
 .led.on { --lit: #2ff26d; }
 .led svg { display: block; height: 18px; }
 .led polygon { fill: #fff; fill-opacity: 0.07; }
 .led polygon.lit { fill: var(--lit); fill-opacity: 1; }
+/* 숫자판을 누르면 뜨는 창: 작업 중인 Claude 세션마다 한 줄 */
+.working { display: flex; flex-direction: column; gap: 4px; }
+.working:empty { display: none; }
+.working-row { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 8px 10px; text-align: left; }
+.working-row > span { min-width: 0; }
+.working-head { display: flex; align-items: baseline; gap: 8px; }
+.working-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.working-group { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11px; }
+.working-time { flex: none; color: var(--ok); font-variant-numeric: tabular-nums; }
+.working-topic, .working-doing, .working-agents > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.working-doing, .working-agents { color: var(--dim); font-size: 12px; }
+.working-agents { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 2px solid var(--line); }
 body.sidebar-mini #sidebar { width: 64px; }
 body.sidebar-mini #sidebar-grip { cursor: default; }
 body.sidebar-mini #sidebar-grip:hover { background: none; }
@@ -946,6 +960,7 @@ li.tone-fail .dot.kind, li.tone-fail .sub { color: var(--dead); }
 #tools #health.bad { color: var(--dead); border-color: var(--dead); font-weight: bold; }
 #tools #health.off { color: var(--dim); }
 #tools #health { font-variant-numeric: tabular-nums; }
+body:not(.sidebar-mini) #tools #health { grid-column: span 2; white-space: nowrap; }
 .toast.health.bad { border-color: var(--dead); box-shadow: 0 0 0 1px var(--dead), 0 6px 22px rgba(0, 0, 0, 0.45); }
 .toast.health.bad b { color: var(--dead); }
 .toast.health.ok b { color: var(--ok); }
@@ -1789,6 +1804,8 @@ pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); whit
 .doc.llm { background: var(--bg); }
 .llm-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; font: 13px/1.6 var(--mono-font); color: var(--text); }
 .llm-chat[hidden], .llm-side[hidden], .llm-work[hidden], .llm-queue[hidden], .llm-menu[hidden], .llm-ask[hidden], .llm-box[hidden] { display: none; }
+.llm-top { flex: none; display: flex; justify-content: flex-end; padding: 6px 16px 0; }
+.llm-top button { padding: 2px 12px; font: 12px var(--ui-font); }
 .llm-log { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 16px 6px; outline: none; user-select: text; }
 .llm-welcome { width: fit-content; max-width: 100%; margin-bottom: 12px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px; color: var(--dim); overflow-wrap: anywhere; }
 .llm-welcome-head { display: flex; gap: 8px; color: var(--text); }
@@ -1877,7 +1894,14 @@ pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); whit
 .llm-pc { flex: none; padding-bottom: 6px; font-size: 12px; color: var(--dim); }
 .llm-models, .llm-chats { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
 .llm-first { padding: 6px 0 2px; }
-.llm-models h3 { margin: 12px 0 2px; font-size: 12px; color: var(--dim); }
+.llm-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 12px 0 2px; }
+.llm-group h3 { margin: 0; font-size: 12px; color: var(--dim); }
+.llm-group button { padding: 1px 9px; font-size: 12px; }
+.llm-group .bad { color: var(--dead); }
+.llm-finder { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
+.llm-words { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.llm-words button { padding: 2px 10px; border-radius: 11px; font-size: 12px; color: var(--dim); }
+.llm-finder input { flex: 0 1 340px; min-width: 0; }
 .llm-model { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 .llm-model.now { background: var(--panel); }
 .llm-model-main { flex: 1 1 260px; min-width: 0; }

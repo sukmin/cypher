@@ -188,7 +188,7 @@ pub struct Opened {
 fn plain(text: &str, what: &str, max: usize) -> Result<String, String> {
     let text = text.trim();
     if text.chars().any(char::is_control) || text.chars().count() > max {
-        return Err(format!("{what}이(가) 올바르지 않습니다(줄바꿈 없이 {max}자까지)."));
+        return Err(format!("{what}이(가) 올바르지 않습니다(줄 바꿈 없이 {max}자까지)."));
     }
     Ok(text.to_string())
 }
@@ -202,7 +202,7 @@ pub fn parse_props(text: &str) -> Result<Vec<(String, String)>, String> {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            return Err(format!("추가 속성은 '이름=값' 모양으로 한 줄에 하나씩 적습니다: {line}"));
+            return Err(format!("추가 속성은 '이름=값' 형식으로 한 줄에 하나씩 입력합니다: {line}"));
         };
         let (key, value) = (key.trim(), value.trim());
         if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -212,7 +212,7 @@ pub fn parse_props(text: &str) -> Result<Vec<(String, String)>, String> {
         // password1~3은 드라이버의 여러 단계 인증용 비밀번호다(password1은 password와 같다).
         let lower = key.to_ascii_lowercase();
         if lower == "user" || matches!(lower.as_str(), "password" | "password1" | "password2" | "password3") {
-            return Err("사용자 이름과 비밀번호는 추가 속성이 아니라 제 칸에 적습니다.".into());
+            return Err("사용자 이름과 비밀번호는 추가 속성이 아니라 해당 칸에 입력합니다.".into());
         }
         props.push((key.to_string(), value.to_string()));
     }
@@ -253,11 +253,11 @@ fn sqlite_file(text: &str) -> Result<String, String> {
     let drive = bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
     let share = path.starts_with("\\\\") || path.starts_with("//");
     if !drive && !share {
-        return Err("DB 파일은 전체 경로로 적습니다(예: C:\\자료\\app.db).".into());
+        return Err("DB 파일은 전체 경로로 입력합니다(예: C:\\자료\\app.db).".into());
     }
     // `?` 뒤는 드라이버가 설정으로 읽는다. Windows의 파일 이름에 쓸 수 없는 글자이므로 모두 막는다.
     if path.chars().skip(2).any(|c| matches!(c, '?' | '*' | '<' | '>' | '|' | '"' | ':')) {
-        return Err("DB 파일 경로에 쓸 수 없는 글자가 있습니다(? * < > | \" :).".into());
+        return Err("DB 파일 경로에 사용할 수 없는 문자가 있습니다(? * < > | \" :).".into());
     }
     Ok(path)
 }
@@ -317,14 +317,14 @@ fn check(input: &ConnInput) -> Result<Stored, String> {
             return Err(if input.sid { "SID가 비어 있습니다." } else { "서비스 이름이 비어 있습니다." }.into());
         }
         if [&service, &database].iter().any(|text| text.chars().any(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@'))) {
-            return Err("서비스 이름·데이터베이스에는 공백이나 / ? # @ 를 넣을 수 없습니다.".into());
+            return Err("서비스 이름·데이터베이스에는 공백이나 / ? # @ 문자를 넣을 수 없습니다.".into());
         }
     } else {
         let scheme = if kind == ORACLE { "jdbc:oracle:" } else { "jdbc:mysql:" };
         // `%70assword`처럼 돌려 적은 것도 같은 글자로 본다.
         let lower = percent_decoded(&url).to_ascii_lowercase();
         if !lower.starts_with(scheme) {
-            return Err(format!("접속 주소는 {scheme} 으로 시작해야 합니다."));
+            return Err(format!("접속 주소는 '{scheme}'(으)로 시작해야 합니다."));
         }
         // 주소에 적은 비밀번호는 암호화되지 않은 채 저장되고 화면에도 보인다: 비밀번호 칸으로만 받는다.
         //   jdbc:mysql://user:pw@host/db · …?password=pw · jdbc:oracle:thin:user/pw@host
@@ -332,12 +332,12 @@ fn check(input: &ConnInput) -> Result<Stored, String> {
         let inline = if kind == ORACLE { before_at.rsplit(':').next().is_some_and(|account| account.contains('/')) } else { before_at.split_once("//").is_some_and(|(_, account)| account.contains(':') && !account.contains(['/', '?'])) };
         let tight = lower.replace(' ', "");
         if inline || ["password=", "password1=", "password2=", "password3="].iter().any(|key| tight.contains(key)) {
-            return Err("접속 주소에는 비밀번호를 적을 수 없습니다(암호화되지 않고 저장됩니다). 비밀번호 칸에 적어 주세요.".into());
+            return Err("접속 주소에는 비밀번호를 넣을 수 없습니다(암호화되지 않고 저장됩니다). 비밀번호 칸에 입력해 주세요.".into());
         }
         // 앱이 꺼 두는 속성은 주소로도 켜지 못한다(주소 안의 호스트별 속성은 앱이 넘기는 값보다 앞선다).
         if kind != ORACLE {
             if let Some(name) = ["allowloadlocalinfile", "allowurlinlocalinfile", "autodeserialize", "allowmultiqueries", "useserverprepstmts", "usecursorfetch"].iter().find(|name| tight.contains(**name)) {
-                return Err(format!("접속 주소에는 이 속성을 적을 수 없습니다: {name}"));
+                return Err(format!("접속 주소에는 이 속성을 사용할 수 없습니다: {name}"));
             }
         }
     }
@@ -345,7 +345,7 @@ fn check(input: &ConnInput) -> Result<Stored, String> {
         return Err("사용자 이름이 비어 있습니다.".into());
     }
     if input.password.chars().count() > MAX_FIELD || input.password.contains(['\r', '\n', '\0']) {
-        return Err("비밀번호에는 줄바꿈을 넣을 수 없습니다(256자까지).".into());
+        return Err("비밀번호에는 줄 바꿈을 넣을 수 없습니다(256자까지).".into());
     }
     Ok(Stored {
         id: String::new(),
@@ -458,7 +458,7 @@ pub fn save_at(path: &Path, input: &ConnInput) -> Result<ConnInfo, String> {
     let _guard = guard();
     let mut vault = load(path)?.unwrap_or_default();
     let at = match input.id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("고치려는 접속 정보가 없습니다(지워졌습니다).")?),
+        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("편집하려는 접속 정보가 없습니다(삭제되었습니다).")?),
         None => None,
     };
     stored.id = match at {
@@ -503,7 +503,7 @@ pub fn remove_at(path: &Path, id: &str) -> Result<(), String> {
 pub fn open_at(path: &Path, id: &str) -> Result<Opened, String> {
     let stored = {
         let _guard = guard();
-        load(path)?.and_then(|vault| vault.connections.into_iter().find(|c| c.id == id)).ok_or("저장한 접속 정보가 없습니다(지워졌습니다).")?
+        load(path)?.and_then(|vault| vault.connections.into_iter().find(|c| c.id == id)).ok_or("저장한 접속 정보가 없습니다(삭제되었습니다).")?
     };
     let password = if stored.password.trim().is_empty() { None } else { Some(open(&stored.id, &stored.password)?) };
     Ok(Opened { info: ConnInfo::from(&stored), password })

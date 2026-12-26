@@ -207,7 +207,7 @@ fn token_text(bytes: &[u8]) -> String {
 
 /// 적은 토큰을 바이트로 읽는다. 빈칸·`-`는 무시하고, 소문자와 헷갈리기 쉬운 글자(O→0, I·L→1)도 받는다.
 fn token_bytes(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let wrong = || "암호화 토큰 형식이 맞지 않습니다(32글자, 예: 7K2M-…).".to_string();
+    let wrong = || "암호화 토큰 형식이 맞지 않습니다(32자, 예: 7K2M-…).".to_string();
     let (out, count) = base32_bytes(text).ok_or_else(wrong)?;
     if count != TOKEN_BYTES * 8 / 5 || out.len() != TOKEN_BYTES {
         return Err(wrong());
@@ -324,10 +324,10 @@ fn open_text(body: &str, token: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     let body: String = body.chars().filter(|c| !c.is_whitespace() && !unseen(*c)).collect();
     // 끝 표시가 없으면 끝까지 복사되지 않은 것이다(메신저가 긴 글을 자르기도 한다). 끝 표시 뒤의 글은 버린다.
     let Some(end) = body.to_ascii_lowercase().find(TEXT_END) else {
-        return Err(format!("암호화된 텍스트가 끝까지 복사되지 않았습니다(끝이 {TEXT_END} 여야 합니다)."));
+        return Err(format!("암호화된 텍스트가 끝까지 복사되지 않았습니다(끝이 {TEXT_END}여야 합니다)."));
     };
     let damaged = "암호화된 텍스트가 바뀌었습니다(복사하다 글자가 빠졌을 수 있습니다).";
-    let (bytes, _) = base32_bytes(&body[..end]).ok_or("암호화된 텍스트에 다른 글자가 섞여 있습니다. 복사한 텍스트를 그대로 붙여 넣으세요.")?;
+    let (bytes, _) = base32_bytes(&body[..end]).ok_or("암호화된 텍스트에 다른 글자가 섞여 있습니다. 복사한 텍스트를 그대로 붙여넣으세요.")?;
     if bytes.len() < 2 + SALT_LEN + NONCE_LEN + ring::aead::AES_256_GCM.tag_len() {
         return Err(damaged.into());
     }
@@ -355,7 +355,7 @@ fn open_text(body: &str, token: &str) -> Result<Zeroizing<Vec<u8>>, String> {
 fn open_file(bytes: &[u8], token: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     let looks_like_json = bytes.iter().find(|b| !b.is_ascii_whitespace()).is_some_and(|b| matches!(b, b'{' | b'['));
     if !looks_like_json {
-        return Err(format!("Cypher가 내보낸 접속 정보가 아닙니다(내보낸 파일이나 {TEXT_PREFIX} 으로 시작하는 텍스트여야 합니다)."));
+        return Err(format!("Cypher가 내보낸 접속 정보가 아닙니다(내보낸 파일이나 '{TEXT_PREFIX}'(으)로 시작하는 텍스트여야 합니다)."));
     }
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("파일을 읽을 수 없습니다: {}", s3_vault::json_problem(&e)))?;
     let Some(object) = value.as_object() else { return Err("접속 정보 파일이 아닙니다.".into()) };
@@ -403,9 +403,9 @@ fn open(bytes: &[u8], token: &str) -> Result<ConnFile, String> {
         Some(body) => open_text(body, token)?,
         None => open_file(bytes, token)?,
     };
-    let file: ConnFile = serde_json::from_slice(&plain).map_err(|e| format!("안에 든 접속 정보를 읽을 수 없습니다: {}", s3_vault::json_problem(&e)))?;
+    let file: ConnFile = serde_json::from_slice(&plain).map_err(|e| format!("포함된 접속 정보를 읽을 수 없습니다: {}", s3_vault::json_problem(&e)))?;
     if file.format != INNER {
-        return Err("안에 든 접속 정보를 읽을 수 없습니다.".into());
+        return Err("포함된 접속 정보를 읽을 수 없습니다.".into());
     }
     if file.version > VERSION {
         return Err(format!("더 새 버전의 Cypher가 만든 것입니다(version {}). Cypher를 업데이트한 뒤 가져오세요.", file.version));
@@ -531,7 +531,7 @@ fn source(path: Option<&str>, text: Option<&str>) -> Result<Vec<u8>, String> {
     }
     match path.filter(|path| !path.is_empty()) {
         Some(path) => read_limited(Path::new(path)),
-        None => Err("파일을 선택하거나 암호화된 텍스트를 붙여 넣으세요.".into()),
+        None => Err("파일을 선택하거나 암호화된 텍스트를 붙여넣으세요.".into()),
     }
 }
 
@@ -970,7 +970,7 @@ mod tests {
         let json = serde_json::to_string_pretty(&sealed).unwrap();
         assert_eq!(super::preview(&to, &source(None, Some(&json)).unwrap(), &token, Kind::Db).unwrap().db.len(), 1);
         // 아무것도 주지 않았거나 내보낸 것이 아니면 알린다.
-        assert!(source(None, Some("  ")).unwrap_err().contains("붙여 넣으세요"));
+        assert!(source(None, Some("  ")).unwrap_err().contains("붙여넣으세요"));
         assert!(source(Some(""), None).is_err());
         assert!(super::preview(&to, "안녕하세요".as_bytes(), &token, Kind::Db).unwrap_err().contains("내보낸 접속 정보가 아닙니다"));
         // 더 새 판의 텍스트.

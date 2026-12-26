@@ -626,7 +626,7 @@ const SAMPLE = `erDiagram
     ORDER {
         bigint id PK
         bigint customer_id FK
-        datetime ordered_at "주문한 때"
+        datetime ordered_at "주문 일시"
     }
     ORDER_ITEM {
         bigint order_id PK,FK
@@ -707,10 +707,10 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     button('−', '축소 (Ctrl+휠)', () => zoomBy(1 / 1.2)),
     button('+', '확대 (Ctrl+휠)', () => zoomBy(1.2)),
     $info,
-    button('문법', 'erDiagram 쓰는 법과 예시', (ev) => showMenu(ev, [
+    button('문법', 'erDiagram 작성법과 예시', (ev) => showMenu(ev, [
       ...GUIDE.map((caption) => ({ caption })),
       { label: '예시로 바꾸기', action: () => { replaceText(SAMPLE, true); $code.focus(); } },
-      ...(previous ? [{ label: '밖에서 바뀌기 전 코드로 되돌리기', action: () => { const back = previous; previous = $code.value; replaceText(back, true); $code.focus(); } }] : []),
+      ...(previous ? [{ label: '다른 곳에서 바뀌기 전 코드로 되돌리기', action: () => { const back = previous; previous = $code.value; replaceText(back, true); $code.focus(); } }] : []),
     ])),
     button('복사', '코드 복사', () => invoke('clipboard_write', { text: $code.value }).then(() => setStatus('ERD 코드를 복사했습니다.'))),
     button('내보내기', 'PNG·SVG로 내보내기', (ev) => showMenu(ev, [
@@ -793,7 +793,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     const drawn = model.entities.length ? drawErd(model, layoutErd(model, measure), theme, measure) : null;
     size = drawn && { width: drawn.width, height: drawn.height };
     $view.replaceChildren(...(drawn ? [drawn.node] : []));
-    $empty.textContent = drawn ? '' : (model.errors.length ? '그릴 개체가 없습니다. 아래 오류를 확인하세요.' : '왼쪽에 erDiagram 코드를 적으면 다이어그램이 나옵니다. 쓰는 법은 [문법]에 있습니다.');
+    $empty.textContent = drawn ? '' : (model.errors.length ? '그릴 개체가 없습니다. 아래 오류를 확인하세요.' : '왼쪽에 erDiagram 코드를 입력하면 다이어그램이 나옵니다. 작성법은 [문법]에 있습니다.');
     $empty.hidden = !!drawn;
     $info.textContent = `개체 ${model.entities.length} · 관계 ${model.relations.length}${model.errors.length ? ` · 오류 ${model.errors.length}` : ''}`;
     $info.classList.toggle('bad', model.errors.length > 0);
@@ -913,7 +913,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
     found = found ?? '';
     stored = found;
     replaceText(found);
-    setStatus('ERD 파일이 밖에서 바뀌어 그 내용을 읽어 왔습니다. 여기서 고친 것은 [문법] 메뉴에서 되돌릴 수 있습니다.');
+    setStatus('ERD 파일이 다른 곳에서 바뀌어 그 내용을 불러왔습니다. 여기서 수정한 내용은 [문법] 메뉴에서 되돌릴 수 있습니다.');
   }
 
   /** 밖에서(같은 워크스페이스의 Claude 세션이 파일을 직접 고친 경우 등) 저장소의 글이 바뀌었으면 읽어 들인다. */
@@ -944,7 +944,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
 
   async function exportAs(kind) {
     const fresh = parseErd($code.value);
-    if (!fresh.entities.length) return setStatus('내보낼 다이어그램이 없습니다. 개체를 하나 이상 적어 주세요.');
+    if (!fresh.entities.length) return setStatus('내보낼 다이어그램이 없습니다. 개체를 하나 이상 입력하세요.');
     const theme = readTheme();
     const made = standalone(fresh, layoutErd(fresh, measure), theme, measure);
     const name = title();
@@ -1058,7 +1058,7 @@ export function createErd(item, host, saved = {}, onChange = () => {}) {
         kept = await invoke('erd_read', { id }); // 아직 적어 둔 것이 없으면 null, 읽지 못하면 오류다.
       } catch (err) {
         unread = true;
-        setStatus(`ERD의 내용을 읽지 못해 자동 저장을 멈췄습니다: ${err}`);
+        setStatus(`ERD의 내용을 읽지 못해 자동 저장을 중지했습니다: ${err}`);
       }
     }
     $code.value = given ?? kept ?? SAMPLE;

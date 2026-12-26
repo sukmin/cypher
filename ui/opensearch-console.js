@@ -25,7 +25,7 @@ const FIELD_WAIT = 1500;
 const GUARDED_KEYS = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 const COMPOSITION_GUARD = 120;
 
-export const SAMPLE = `# Ctrl+Enter: 커서가 놓인 요청 보내기 · Ctrl+Space: 자동 완성
+export const SAMPLE = `# Ctrl+Enter: 커서가 있는 요청 보내기 · Ctrl+Space: 자동 완성
 GET _cat/indices?v&s=index
 
 GET _search
@@ -45,8 +45,8 @@ const EXAMPLES = [
   ['시간대별 개수', 'GET logs-*/_search\n{\n  "size": 0,\n  "aggs": {\n    "시간별": {\n      "date_histogram": {\n        "field": "@timestamp",\n        "fixed_interval": "1h",\n        "time_zone": "+09:00"\n      }\n    }\n  }\n}'],
   ['SQL 조회', 'POST _plugins/_sql\n{\n  "query": "SELECT * FROM logs LIMIT 20"\n}'],
   ['인덱스 만들기', 'PUT new-index\n{\n  "settings": {\n    "number_of_shards": 1,\n    "number_of_replicas": 1\n  },\n  "mappings": {\n    "properties": {\n      "name": { "type": "keyword" },\n      "created": { "type": "date" }\n    }\n  }\n}'],
-  ['문서 여러 개 넣기(_bulk)', 'POST _bulk\n{"index": {"_index": "new-index", "_id": "1"}}\n{"name": "첫째", "created": "2026-01-01"}\n{"index": {"_index": "new-index", "_id": "2"}}\n{"name": "둘째", "created": "2026-01-02"}'],
-  ['샤드가 배정되지 않은 까닭', 'GET _cluster/allocation/explain'],
+  ['문서 일괄 추가(_bulk)', 'POST _bulk\n{"index": {"_index": "new-index", "_id": "1"}}\n{"name": "첫째", "created": "2026-01-01"}\n{"index": {"_index": "new-index", "_id": "2"}}\n{"name": "둘째", "created": "2026-01-02"}'],
+  ['샤드가 할당되지 않은 이유', 'GET _cluster/allocation/explain'],
 ];
 
 // 형식은 한 번만 만든다: 부를 때마다 만들면(toLocaleString) 줄이 수만 개인 표에서 몇 초가 걸린다.
@@ -67,10 +67,10 @@ export const bytesText = (bytes) => {
 export function partialFailures(path, text) {
   const head = text.slice(0, 1500);
   const out = [];
-  if (/(^|\/)_bulk/.test(path) && /"errors":\s*true/.test(head)) out.push('일부 문서가 처리되지 않았습니다. 답의 items에서 error가 있는 항목을 확인하세요.');
-  if (/"timed_out":\s*true/.test(head)) out.push('시간 제한에 걸려 일부만 처리했습니다(timed_out).');
+  if (/(^|\/)_bulk/.test(path) && /"errors":\s*true/.test(head)) out.push('일부 문서가 처리되지 않았습니다. 응답의 items에서 error가 있는 항목을 확인하세요.');
+  if (/"timed_out":\s*true/.test(head)) out.push('시간이 초과되어 일부만 처리했습니다(timed_out).');
   const failed = /"_shards":\s*\{[^{}[\]]*"failed":\s*([1-9]\d*)/.exec(head);
-  if (failed && !/(^|\/)_stats/.test(path)) out.push(`샤드 ${failed[1]}개가 답하지 못해 결과가 모자랄 수 있습니다.`);
+  if (failed && !/(^|\/)_stats/.test(path)) out.push(`샤드 ${failed[1]}개가 응답하지 않아 결과가 일부 누락되었을 수 있습니다.`);
   return out;
 }
 
@@ -246,21 +246,21 @@ export function createConsole(host, given, saved, onChange) {
   };
 
   // ── 뼈대 ──
-  const $send = button('▶ 보내기', '커서가 놓인 요청(고른 부분이 있으면 그 요청들) 보내기 (Ctrl+Enter)', () => run(), 'os-send');
+  const $send = button('▶ 보내기', '커서가 있는 요청(선택 영역이 있으면 그 안의 요청) 보내기 (Ctrl+Enter)', () => run(), 'os-send');
   const $stop = button('■ 중지', '보낸 요청을 중지', () => stop());
-  const $format = button('포맷', '커서가 놓인 요청의 본문 정리 (Alt+Shift+F)', () => format());
+  const $format = button('서식 지정', '커서가 있는 요청의 본문 정리 (Alt+Shift+F)', () => format());
   const $curl = button('cURL 복사', 'bash용 curl 명령으로 복사(비밀번호 제외)', () => copyCurl());
   const $examples = button('예제 ▾', '자주 쓰는 요청 넣기', (ev) => showMenu(ev, EXAMPLES.map(([label, text]) => ({ label, action: () => put(text) }))));
-  const $history = button('이력 ▾', '보냈던 요청 다시 넣기', (ev) => historyMenu(ev));
+  const $history = button('기록 ▾', '보낸 요청 다시 넣기', (ev) => historyMenu(ev));
   const $big = make('span', 'os-big', '길어서 저장 안 됨');
-  $big.title = `${MAX_SAVED.toLocaleString('ko-KR')}자를 넘는 글은 앱을 닫으면 사라집니다`;
+  $big.title = `${MAX_SAVED.toLocaleString('ko-KR')}자를 넘는 텍스트는 저장되지 않아 앱을 닫으면 사라집니다`;
   const tools = make('div', 'os-tools');
   tools.append($send, $stop, $format, $curl, $examples, $history, $big);
 
   const $state = make('span', 'os-answer-state', '');
   const $meta = make('span', 'os-answer-meta', '');
-  const $wrap = button('줄바꿈', '긴 줄을 창 너비에 맞춰 나눠 보기', () => { answer.setWrap(!answer.wrapped()); drawAnswerBar(); onChange(); });
-  const $copy = button('복사', '답을 모두 복사', () => invoke('clipboard_write', { text: answer.text() }).then(() => setStatus('답을 복사했습니다.')).catch((err) => setStatus(String(err))));
+  const $wrap = button('줄 바꿈', '긴 줄을 창 너비에 맞춤', () => { answer.setWrap(!answer.wrapped()); drawAnswerBar(); onChange(); });
+  const $copy = button('복사', '응답 전체 복사', () => invoke('clipboard_write', { text: answer.text() }).then(() => setStatus('응답을 복사했습니다.')).catch((err) => setStatus(String(err))));
   const answerBar = make('div', 'os-tools');
   answerBar.append($state, $meta, make('span', 'db-gap'), $wrap, $copy);
   const $warn = make('div', 'os-warnings');
@@ -532,7 +532,7 @@ export function createConsole(host, given, saved, onChange) {
       else if (text !== request.body) changes.push({ from: request.bodyStart, to: request.end, insert: text });
     }
     if (changes.length) editor.dispatch({ changes, userEvent: 'input.format', scrollIntoView: true });
-    setStatus(broken ? '본문의 괄호·따옴표·쉼표가 맞지 않아 정리하지 않았습니다.' : changes.length ? '본문을 정리했습니다.' : '정리할 것이 없습니다.');
+    setStatus(broken ? '본문의 괄호·따옴표·쉼표가 맞지 않아 정리하지 않았습니다.' : changes.length ? '본문을 정리했습니다.' : '정리할 내용이 없습니다.');
   }
 
   /** 요청을 글 끝에 넣고 커서를 옮긴다(보내지는 않는다). */
@@ -562,8 +562,8 @@ export function createConsole(host, given, saved, onChange) {
   function historyMenu(ev) {
     if (!history.length) { showMenu(ev, [{ caption: '보낸 요청이 없습니다.' }]); return; }
     showMenu(ev, [
-      ...history.slice(0, 25).map((entry) => ({ label: clip(`${entry.method} ${entry.path}${entry.body ? `  ${entry.body.replace(/\s+/g, ' ')}` : ''}`, 90), action: () => put(`${entry.method} ${entry.path}${entry.body ? `\n${entry.body}` : entry.cut ? '\n# 본문이 길어 이력에 남기지 않았습니다.' : ''}`) })),
-      { label: '이력 지우기', action: () => { history = []; onChange(); } },
+      ...history.slice(0, 25).map((entry) => ({ label: clip(`${entry.method} ${entry.path}${entry.body ? `  ${entry.body.replace(/\s+/g, ' ')}` : ''}`, 90), action: () => put(`${entry.method} ${entry.path}${entry.body ? `\n${entry.body}` : entry.cut ? '\n# 본문이 길어 기록에 남기지 않았습니다.' : ''}`) })),
+      { label: '기록 지우기', action: () => { history = []; onChange(); } },
     ]);
   }
 

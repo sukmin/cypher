@@ -559,7 +559,7 @@ pub(crate) fn compile_plan(root: &Path, java: &JdkEnv, found: &Layout, given: Op
     free_work(&work)?;
     for dir in [&classes, &copy] {
         if dir.exists() {
-            fs::remove_dir_all(dir).map_err(|e| format!("앞서 컴파일한 것을 지우지 못했습니다({}): {e}", dir.display()))?;
+            fs::remove_dir_all(dir).map_err(|e| format!("이전 컴파일 결과를 삭제하지 못했습니다({}): {e}", dir.display()))?;
         }
     }
     fs::create_dir_all(&classes).map_err(err)?;
@@ -572,7 +572,7 @@ pub(crate) fn compile_plan(root: &Path, java: &JdkEnv, found: &Layout, given: Op
     }
     let (files, complete) = source_files(found, tests);
     if !complete {
-        return Err(format!("소스 폴더에 파일이 너무 많아 실행하지 않습니다({MAX_SOURCE_ENTRIES}개까지 봅니다)."));
+        return Err(format!("소스 폴더에 파일이 너무 많아 실행하지 않습니다(최대 {MAX_SOURCE_ENTRIES}개)."));
     }
     if files.is_empty() {
         return Ok(Compiled { argv: Vec::new(), work, classes, copies: Vec::new() });
@@ -617,7 +617,7 @@ pub(crate) fn compile_plan(root: &Path, java: &JdkEnv, found: &Layout, given: Op
     // 17까지의 javac는 인자 파일을 시스템 인코딩(949)으로, 18부터는 UTF-8로 읽는다.
     let text = layout::argfile(&compile);
     let ansi = java.code_page == 949;
-    fs::write(&list, textfile::encode(&text, if ansi { textfile::CP949 } else { textfile::UTF8 }, textfile::CRLF).map_err(|_| "경로에 이 JDK가 읽지 못하는 글자가 있습니다. 자바 18 이상의 JDK를 고르거나 폴더 이름을 바꿔 주세요.")?).map_err(err)?;
+    fs::write(&list, textfile::encode(&text, if ansi { textfile::CP949 } else { textfile::UTF8 }, textfile::CRLF).map_err(|_| "경로에 이 JDK가 읽지 못하는 글자가 있습니다. 자바 18 이상의 JDK를 선택하거나 폴더 이름을 바꿔 주세요.")?).map_err(err)?;
     let argv = vec![text_of(&java.bin.join("javac.exe")), format!("@{}", text_of(&list))];
     if let Some(path) = argv.iter().find(|path| !cmd_safe_path(path)) {
         return Err(format!("경로에 명령 해석기가 다르게 읽는 글자가 있어 실행하지 않습니다: {path}"));
@@ -651,7 +651,7 @@ fn copy_resources(root: &Path, found: &Layout, classes: &Path) -> Result<(), Str
                 return;
             }
             let done = target.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::copy(path, &target));
-            failed = done.err().map(|e| format!("자원 파일을 베끼지 못했습니다({}): {e}", path.display()));
+            failed = done.err().map(|e| format!("리소스 파일을 복사하지 못했습니다({}): {e}", path.display()));
         });
         if let Some(problem) = failed {
             return Err(problem);

@@ -131,7 +131,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
       return brief ? `실행 중 · ${two(at.getHours())}:${two(at.getMinutes())} 시작` : `실행 중 · ${clock(Date.now() - startedAt)}`;
     }
     if (phase === 'ok') return `성공 · ${duration(took)}`;
-    if (phase === 'stopped') return `멈춤 · ${duration(took)}`;
+    if (phase === 'stopped') return `중지됨 · ${duration(took)}`;
     return code == null ? '시작하지 못함' : `실패 · 종료 코드 ${code} · ${duration(took)}`;
   }
 
@@ -140,7 +140,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
 
   function refresh() {
     zone.node.hidden = !blank();
-    $go.textContent = busy() ? '■ 멈춤' : phase === 'idle' ? '▶ 실행' : '▶ 다시 실행';
+    $go.textContent = busy() ? '■ 중지' : phase === 'idle' ? '▶ 실행' : '▶ 다시 실행';
     $go.title = busy() ? '' : 'Ctrl+Enter';
     $go.classList.toggle('stop', busy());
     $command.readOnly = busy();
@@ -249,14 +249,14 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     if (!busy()) return;
     stopping = true;
     if (pid != null) invoke('session_close', { id: pid }).catch(() => {});
-    setStatus(`멈추는 중: ${command}`);
+    setStatus(`중지하는 중: ${command}`);
   }
 
   function onExit(run, exit) {
     if (run !== runSeq || disposed) return;
     pid = null;
     pending = '';
-    if (stopping) setStatus(`멈췄습니다: ${command}`);
+    if (stopping) setStatus(`중지했습니다: ${command}`);
     took = Date.now() - startedAt;
     code = exit ?? null;
     phase = stopping ? 'stopped' : exit === 0 ? 'ok' : 'fail';
@@ -349,7 +349,7 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     if (ev.key !== 'Enter') return;
     ev.preventDefault();
     ev.stopPropagation();
-    if (busy()) setStatus('실행 중입니다. 먼저 [■ 멈춤]을 누르세요.'); else start();
+    if (busy()) setStatus('실행 중입니다. 먼저 [■ 중지]를 누르세요.'); else start();
   });
   $command.addEventListener('input', () => {
     if (busy()) return;

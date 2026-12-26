@@ -30,18 +30,18 @@ const INSTRUCTIONS: &str = "Cypher는 한 업무를 워크스페이스로 묶어
 erd_write로 ERD 항목을 erDiagram 표기로 만들거나 고칠 수 있습니다. 이 업무에서 할 일은 todo_write로 TODO 항목(체크 목록)에 \
 적고, 끝낸 것은 todo_check로 체크해 사용자가 진행을 볼 수 있게 합니다. 사용자가 명령 항목으로 돌리는 명령(시험, 개발 서버 등)과 \
 Rust 프로젝트 항목에서 돌리는 cargo와 Java 프로젝트 항목에서 돌리는 Maven·Java·톰캣의 출력은 run_output으로 읽습니다(명령을 실행하거나 멈추는 것은 사용자가 합니다). \
-결과물을 사용자의 사이드바에 놓을 수도 있습니다: memo_write(메모 만들기·덧붙이기), image_add(그림 파일을 이미지 항목으로), \
-doc_show(Markdown·글자 파일을 문서 항목으로 보여 주기), table_show(CSV·TSV·JSON 파일을 표 항목으로 보여 주기). \
-이 컴퓨터의 HTML 파일(.html)은 browser_navigate에 그 파일의 전체 경로를 주면 브라우저(사이트 항목)로 열 수 있습니다\
+결과물을 사용자의 사이드바에 놓을 수도 있습니다: memo_write(메모 만들기·덧붙이기), image_add(이미지 파일을 이미지 항목으로), \
+doc_show(Markdown·텍스트 파일을 문서 항목으로 보여 주기), table_show(CSV·TSV·JSON 파일을 표 항목으로 보여 주기). \
+이 PC의 HTML 파일(.html)은 browser_navigate에 그 파일의 전체 경로를 주면 브라우저(사이트 항목)로 열 수 있습니다\
 (같은 워크스페이스에 브라우저가 이미 있으면 그 브라우저가 그 파일로 옮겨 갑니다). \
 오래 걸린 일이 끝났거나 사용자가 꼭 봐야 할 것이 있으면 \
 notify_user로 알릴 수 있습니다(응답이 끝날 때의 알림은 Cypher가 알아서 띄우므로, 그때는 쓰지 않습니다).";
 
 /// Write 도구로 만든 파일을 Cypher가 알아서 놓는 설정일 때 덧붙이는 안내.
-const CREATED_NOTE: &str = " Write 도구로 새로 만든 문서(.md, .txt)·SVG 그림·요청 파일(.http)·표 파일(.csv, .tsv)·HTML 파일(.html)은 Cypher가 알아서 이 세션의 워크스페이스에 \
+const CREATED_NOTE: &str = " Write 도구로 새로 만든 문서(.md, .txt)·SVG 이미지·요청 파일(.http)·표 파일(.csv, .tsv)·HTML 파일(.html)은 Cypher가 알아서 이 세션의 워크스페이스에 \
 항목으로 놓으므로 doc_show나 image_add, table_show를 다시 부를 필요가 없습니다(응답이 끝날 때 한꺼번에 놓습니다). 그 파일을 Edit·Write 도구로 고치면 \
-같은 워크스페이스에서 그 파일을 보여 주는 항목(문서, 표, HTML 페이지를 연 사이트, 그림)이 스스로 새 내용을 읽으므로, 고친 뒤에 다시 놓거나 새로 고칠 필요도 없습니다. 다만 숨김 폴더(.git 등)나 빌드 폴더 안의 파일, \
-임시 폴더의 파일, git이 무시하는 파일(.gitignore에 걸리는 산출물), Cargo·Maven·Gradle 프로젝트의 소스 폴더(src, tests 등)에 든 파일, 한 요청에서 8개를 넘는 파일, 명령(Bash 등)이나 스크립트로 만든 파일, 그리고 중간 파일(응답이 끝나기 전에 지운 파일, `tmp_…`·`….bak`처럼 잠깐 쓰는 이름의 파일, 같은 요청에서 만든 문서·HTML에 넣은 그림)은 놓이지 않으니, 사용자에게 보여 줄 것이면 doc_show·image_add·table_show로 놓고, \
+같은 워크스페이스에서 그 파일을 보여 주는 항목(문서, 표, HTML 페이지를 연 사이트, 이미지)가 스스로 새 내용을 읽으므로, 고친 뒤에 다시 놓거나 새로 고칠 필요도 없습니다. 다만 숨김 폴더(.git 등)나 빌드 폴더 안의 파일, \
+임시 폴더의 파일, git이 무시하는 파일(.gitignore에 걸리는 산출물), Cargo·Maven·Gradle 프로젝트의 소스 폴더(src, tests 등)에 든 파일, 한 요청에서 8개를 넘는 파일, 명령(Bash 등)이나 스크립트로 만든 파일, 그리고 중간 파일(응답이 끝나기 전에 지운 파일, `tmp_…`·`….bak`처럼 잠깐 쓰는 이름의 파일, 같은 요청에서 만든 문서·HTML에 넣은 이미지)는 놓이지 않으니, 사용자에게 보여 줄 것이면 doc_show·image_add·table_show로 놓고, \
 HTML 파일은 browser_navigate에 그 파일의 전체 경로를 주어 여세요.";
 
 /// 위 안내에서 "소스 폴더의 파일은 놓이지 않는다"는 대목(코드 파일도 놓는 설정에서는 뺀다).
@@ -121,13 +121,13 @@ fn workspace_tools() -> Value {
               "done": { "type": "boolean", "description": "true(기본): 끝냄으로 체크 · false: 체크 풀기" } },
             "required": ["id", "items"] } },
         { "name": "run_output",
-          "description": "명령 항목(사용자가 사이드바에 두고 돌리는 명령: 시험, 빌드, 개발 서버 등)이나 Rust 프로젝트 항목의 [출력](cargo run·test·check·build), Java 프로젝트 항목의 [출력](Maven의 실행·test·compile·package 등, JDK로 바로 한 컴파일·실행, 톰캣에서 실행)의 상태와 출력의 끝부분을 읽는다. 상태는 실행 중·성공·실패(종료 코드)·멈춤·아직 실행하지 않음 가운데 하나다. 명령을 실행하거나 멈추는 것은 사용자가 한다(이 도구는 읽기만 한다).",
+          "description": "명령 항목(사용자가 사이드바에 두고 돌리는 명령: 시험, 빌드, 개발 서버 등)이나 Rust 프로젝트 항목의 [출력](cargo run·test·check·build), Java 프로젝트 항목의 [출력](Maven의 실행·test·compile·package 등, JDK로 바로 한 컴파일·실행, 톰캣에서 실행)의 상태와 출력의 끝부분을 읽는다. 상태는 실행 중·성공·실패(종료 코드)·중지·아직 실행하지 않음 가운데 하나다. 명령을 실행하거나 멈추는 것은 사용자가 한다(이 도구는 읽기만 한다).",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "integer", "description": "명령 항목이나 Rust·Java 프로젝트 항목의 번호(cypher_items가 준 번호)" },
               "lines": { "type": "integer", "description": "읽을 줄 수(끝에서부터). 기본 80, 400까지." } },
             "required": ["id"] } },
         { "name": "mindmap_write",
-          "description": "마인드맵 항목을 만들거나 고친다. id를 주면(cypher_items가 준 번호) 그 항목의 내용을 바꾸고, 생략하면 이 세션의 워크스페이스에 새로 만든다. text는 개요 글이다: 첫 줄은 '# 중심 주제', 그 아래 가지는 '- 가지', 하위 가지는 두 칸씩 들여쓴 '- 하위 가지'. 글 없는 가지는 '-'만 적는다. 줄 끝에 {#e06c75}처럼 색을, {fold}로 접힘을, {flag-red p1 ✅}처럼 표식을 붙일 수 있다. 표식: flag-·star- 뒤에 red/orange/yellow/green/blue/purple/gray(깃발·별), p1~p7(순위), task-0/25/50/75/100(진행), 이모지 ✅ ❌ ❗ ❓ ⚠️ 💡 🔥 📌 👍 👎 ❤️ 🎯 ⏰ 🤝 🔒 🐞 🚀 💰 👀 🙂 😟.",
+          "description": "마인드맵 항목을 만들거나 고친다. id를 주면(cypher_items가 준 번호) 그 항목의 내용을 바꾸고, 생략하면 이 세션의 워크스페이스에 새로 만든다. text는 개요 글이다: 첫 줄은 '# 중심 주제', 그 아래 가지는 '- 가지', 하위 가지는 두 칸씩 들여쓴 '- 하위 가지'. 글 없는 가지는 '-'만 적는다. 줄 끝에 {#e06c75}처럼 색을, {fold}로 접힘을, {flag-red p1 ✅}처럼 마커를 붙일 수 있다. 마커: flag-·star- 뒤에 red/orange/yellow/green/blue/purple/gray(깃발·별), p1~p7(순위), task-0/25/50/75/100(진행), 이모지 ✅ ❌ ❗ ❓ ⚠️ 💡 🔥 📌 👍 👎 ❤️ 🎯 ⏰ 🤝 🔒 🐞 🚀 💰 👀 🙂 😟.",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "integer", "description": "고칠 마인드맵 항목의 번호. 생략하면 새로 만든다." },
               "title": { "type": "string", "description": "사이드바에 보일 이름(별칭). 생략하면 중심 주제가 이름이 된다." },
@@ -141,7 +141,7 @@ fn workspace_tools() -> Value {
               "text": { "type": "string", "description": "erDiagram 표기의 내용" } },
             "required": ["text"] } },
         { "name": "memo_write",
-          "description": "메모 항목을 만들거나 고친다. id를 생략하면 이 세션의 워크스페이스에 새 메모를 만들어 사이드바에 놓는다(사용자에게 남길 정리·할 일·결과 요약에 쓴다). id를 주면(cypher_items가 준 번호) 그 메모의 끝에 덧붙이고, mode가 \"replace\"이면 내용을 통째로 바꾼다(바꾸기 전 글은 Cypher가 30일 동안 보관한다). 메모는 서식 없는 글자 편집기다.",
+          "description": "메모 항목을 만들거나 고친다. id를 생략하면 이 세션의 워크스페이스에 새 메모를 만들어 사이드바에 놓는다(사용자에게 남길 정리·할 일·결과 요약에 쓴다). id를 주면(cypher_items가 준 번호) 그 메모의 끝에 덧붙이고, mode가 \"replace\"이면 내용을 통째로 바꾼다(바꾸기 전 글은 Cypher가 30일 동안 보관한다). 메모는 서식 없는 텍스트 편집기다.",
           "inputSchema": { "type": "object", "properties": {
               "id": { "type": "integer", "description": "고칠 메모 항목의 번호. 생략하면 새로 만든다." },
               "title": { "type": "string", "description": "사이드바에 보일 이름(별칭). 생략하면 첫 줄이 이름이 된다." },
@@ -149,19 +149,19 @@ fn workspace_tools() -> Value {
               "mode": { "type": "string", "enum": ["append", "replace"], "description": "id를 줬을 때만: append(끝에 덧붙이기, 기본) 또는 replace(통째로 바꾸기)" } },
             "required": ["text"] } },
         { "name": "image_add",
-          "description": "이 컴퓨터의 그림 파일을 이 세션의 워크스페이스에 이미지 항목으로 넣어 사용자가 사이드바에서 볼 수 있게 한다(만든 도표, 찍은 화면, 비교 그림 등). 그림은 Cypher 저장소로 복사되므로 원본을 지워도 남는다. 형식: PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, ICO.",
+          "description": "이 PC의 이미지 파일을 이 세션의 워크스페이스에 이미지 항목으로 넣어 사용자가 사이드바에서 볼 수 있게 한다(만든 도표, 찍은 화면, 비교 이미지 등). 이미지는 Cypher 저장소로 복사되므로 원본을 지워도 남는다. 형식: PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, ICO.",
           "inputSchema": { "type": "object", "properties": {
-              "path": { "type": "string", "description": "그림 파일의 절대 경로" },
+              "path": { "type": "string", "description": "이미지 파일의 절대 경로" },
               "title": { "type": "string", "description": "사이드바에 보일 이름. 생략하면 파일 이름." } },
             "required": ["path"] } },
         { "name": "doc_show",
-          "description": "이 컴퓨터의 Markdown·글자 파일을 이 세션의 워크스페이스에 문서 항목으로 놓아 사용자가 서식 있는 모습으로 읽을 수 있게 한다(계획서, 보고서, 검토 결과 등). 파일이 바뀌면 문서 화면이 스스로 다시 그리므로, 같은 파일을 고칠 때마다 다시 부를 필요는 없다. 이미 그 파일을 보여 주는 문서 항목이 있으면 새로 만들지 않고 그 항목을 가리킨다.",
+          "description": "이 PC의 Markdown·텍스트 파일을 이 세션의 워크스페이스에 문서 항목으로 놓아 사용자가 서식 있는 모습으로 읽을 수 있게 한다(계획서, 보고서, 검토 결과 등). 파일이 바뀌면 문서 화면이 스스로 다시 그리므로, 같은 파일을 고칠 때마다 다시 부를 필요는 없다. 이미 그 파일을 보여 주는 문서 항목이 있으면 새로 만들지 않고 그 항목을 가리킨다.",
           "inputSchema": { "type": "object", "properties": {
               "path": { "type": "string", "description": "보여 줄 파일의 절대 경로" },
               "title": { "type": "string", "description": "사이드바에 보일 이름. 생략하면 파일 이름." } },
             "required": ["path"] } },
         { "name": "table_show",
-          "description": "이 컴퓨터의 CSV·TSV·JSON(배열, 또는 한 줄에 하나씩인 .jsonl) 파일을 이 세션의 워크스페이스에 표 항목으로 놓아 사용자가 표로 보고 정렬하고 거를 수 있게 한다(질의 결과, 집계, 비교표 등). 파일이 바뀌면 표 화면이 스스로 다시 읽으므로, 같은 파일을 고칠 때마다 다시 부를 필요는 없다. 이미 그 파일을 보여 주는 표 항목이 있으면 새로 만들지 않고 그 항목을 가리킨다. 8MB까지.",
+          "description": "이 PC의 CSV·TSV·JSON(배열, 또는 한 줄에 하나씩인 .jsonl) 파일을 이 세션의 워크스페이스에 표 항목으로 놓아 사용자가 표로 보고 정렬하고 필터링할 수 있게 한다(질의 결과, 집계, 비교표 등). 파일이 바뀌면 표 화면이 스스로 다시 읽으므로, 같은 파일을 고칠 때마다 다시 부를 필요는 없다. 이미 그 파일을 보여 주는 표 항목이 있으면 새로 만들지 않고 그 항목을 가리킨다. 8MB까지.",
           "inputSchema": { "type": "object", "properties": {
               "path": { "type": "string", "description": "보여 줄 파일의 절대 경로(.csv, .tsv, .json, .jsonl, .ndjson)" },
               "title": { "type": "string", "description": "사이드바에 보일 이름. 생략하면 파일 이름." } },
@@ -186,7 +186,7 @@ fn local_file(given: Option<&str>) -> Result<std::path::PathBuf, String> {
     let normal = given.replace('/', "\\");
     let path = std::path::PathBuf::from(&normal);
     if normal.starts_with(r"\\") {
-        return Err("네트워크 경로의 파일은 넣을 수 없습니다. 이 컴퓨터의 파일 경로를 주세요.".into());
+        return Err("네트워크 경로의 파일은 넣을 수 없습니다. 이 PC의 파일 경로를 주세요.".into());
     }
     if !path.is_absolute() {
         return Err(format!("절대 경로가 필요합니다(예: C:\\work\\report.md). 받은 값: {given}"));
@@ -287,7 +287,7 @@ fn workspace_call(app: &AppHandle, session: Option<u32>, name: &str, args: &Valu
         "table_show" => local_file(args["path"].as_str()).and_then(|path| {
             if !crate::reader::is_table(&path) {
                 return Err(format!(
-                    "표로 볼 수 있는 파일이 아닙니다: {}. 표 항목은 .csv, .tsv, .json, .jsonl, .ndjson 파일을 보여 줍니다. 그 밖의 글자 파일은 doc_show로 놓으세요.",
+                    "표로 볼 수 있는 파일이 아닙니다: {}. 표 항목은 .csv, .tsv, .json, .jsonl, .ndjson 파일을 보여 줍니다. 그 밖의 텍스트 파일은 doc_show로 놓으세요.",
                     path.display()
                 ));
             }

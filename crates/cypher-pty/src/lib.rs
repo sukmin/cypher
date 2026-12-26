@@ -260,8 +260,8 @@ impl PtySession {
             .with_context(|| format!("프로그램을 실행하지 못했습니다: {}", opts.program))?;
         drop(pair.slave);
 
-        let mut reader = pair.master.try_clone_reader().context("출력 통로를 열지 못했습니다")?;
-        let writer = Arc::new(Mutex::new(pair.master.take_writer().context("입력 통로를 열지 못했습니다")?));
+        let mut reader = pair.master.try_clone_reader().context("출력 파이프를 열지 못했습니다")?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().context("입력 파이프를 열지 못했습니다")?));
         let answered = Arc::new(AtomicBool::new(false));
         let killer = child.clone_killer();
         let pid = child.process_id();

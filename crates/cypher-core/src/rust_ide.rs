@@ -36,10 +36,10 @@ pub fn read_frame<R: BufRead>(reader: &mut R, max: usize) -> io::Result<Option<V
             if first {
                 return Ok(None);
             }
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "LSP 머리가 끝나기 전에 흐름이 끝났습니다"));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "LSP 헤더가 끝나기 전에 스트림이 끝났습니다"));
         }
         if line.last() != Some(&b'\n') {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "LSP 머리 줄이 너무 깁니다"));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "LSP 헤더 줄이 너무 깁니다"));
         }
         first = false;
         let text = String::from_utf8_lossy(&line);
@@ -48,7 +48,7 @@ pub fn read_frame<R: BufRead>(reader: &mut R, max: usize) -> io::Result<Option<V
             break;
         }
         let Some((name, value)) = text.split_once(':') else {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("LSP 머리를 읽지 못했습니다: {text}")));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("LSP 헤더를 읽지 못했습니다: {text}")));
         };
         if name.trim().eq_ignore_ascii_case("content-length") {
             let value: usize = value.trim().parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Content-Length가 숫자가 아닙니다"))?;
@@ -84,7 +84,7 @@ const DEVICE_NAMES: &[&str] = &[
 /// 예약어·표준 라이브러리 이름·Cargo가 쓰는 폴더 이름·Windows 장치 이름이 아님.
 pub fn crate_name_problem(name: &str) -> Option<&'static str> {
     if name.is_empty() {
-        return Some("이름을 적어 주세요.");
+        return Some("이름을 입력하세요.");
     }
     if name.len() > 64 {
         return Some("이름이 너무 깁니다(64자까지).");
@@ -109,7 +109,7 @@ pub fn crate_name_problem(name: &str) -> Option<&'static str> {
         return Some("Cargo가 쓰는 폴더 이름은 쓸 수 없습니다.");
     }
     if DEVICE_NAMES.contains(&lower.as_str()) {
-        return Some("Windows가 남겨 둔 이름(con, nul 등)은 쓸 수 없습니다.");
+        return Some("Windows에서 예약한 이름(con, nul 등)은 쓸 수 없습니다.");
     }
     None
 }

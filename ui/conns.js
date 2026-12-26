@@ -161,7 +161,7 @@ export async function showConnections() {
     if (error) nodes.push(make('p', 'form-problem', error));
     const box = make('div', 'conns-list conns-saved');
     if (list.length) for (const one of list) box.append(rowOf(kind, spec.row(one)));
-    else if (!error) box.append(make('div', 'conns-row conns-none', '저장한 것이 없습니다.'));
+    else if (!error) box.append(make('div', 'conns-row conns-none', '저장한 항목이 없습니다.'));
     nodes.push(box);
   });
   const ok = make('button', 'ssh-go', '닫기');
@@ -208,12 +208,12 @@ export async function exportConnections(kind, after = null) {
     return { conn, row, input };
   });
   const unlockBox = make('div', 'ssh-form');
-  if (unlockFields.length) unlockBox.append(make('div', 'menu-caption', '잠금 비밀번호로 잠근 S3 접속 정보'), ...unlockFields.map((field) => field.row));
+  if (unlockFields.length) unlockBox.append(make('div', 'menu-caption', '잠금 비밀번호를 설정한 S3 접속 정보'), ...unlockFields.map((field) => field.row));
 
   const problem = make('p', 'form-problem', '');
   const toFile = make('button', 'ssh-go', '파일로 저장…');
   const toText = make('button', '', '텍스트로 내보내기');
-  toText.title = '파일 없이 암호화된 텍스트로 받기(클립보드·메신저로 옮길 때)';
+  toText.title = '파일 없이 암호화된 텍스트로 내보내기(클립보드·메신저 전달용)';
   const cancel = make('button', '', '취소');
   const buttons = make('div', 'ssh-buttons');
   buttons.append(toFile, toText, cancel);
@@ -289,7 +289,7 @@ function showToken(kind, done, after = null) {
   if (done.missing.length) {
     const list = make('div', 's3-conflicts');
     for (const line of done.missing) list.append(make('div', '', line));
-    nodes.push(make('div', 'menu-caption', '키나 비밀번호 없이 내보낸 것'), list);
+    nodes.push(make('div', 'menu-caption', '키나 비밀번호 없이 내보낸 항목'), list);
   }
   const ok = make('button', 'ssh-go', '닫기');
   const row = make('div', 'ssh-buttons');
@@ -362,7 +362,7 @@ export function importConnections(kind) {
   pasteRow.append(make('span', '', '텍스트'), pasted);
   const tokenRow = make('label', 'ssh-field');
   const token = make('input', 'conns-token');
-  Object.assign(token, { type: 'password', placeholder: '내보낼 때 받은 32글자', autocomplete: 'off', spellcheck: false });
+  Object.assign(token, { type: 'password', placeholder: '내보낼 때 받은 32자', autocomplete: 'off', spellcheck: false });
   tokenRow.append(make('span', '', '암호화 토큰'), token);
   const form = make('div', 'ssh-form');
   form.append(fileRow, pasteRow, tokenRow);
@@ -373,7 +373,7 @@ export function importConnections(kind) {
   const buttons = make('div', 'ssh-buttons');
   buttons.append(go, cancel);
   const close = openPopup(`${spec.label} 가져오기`, [
-    make('p', 'note', `${spec.label}를 내보내서 받은 암호화된 파일(또는 텍스트)과 암호화 토큰을 입력하세요.`),
+    make('p', 'note', `${spec.label}를 내보낼 때 만든 암호화된 파일(또는 텍스트)과 암호화 토큰을 입력하세요.`),
     form, body, problem, buttons,
   ]);
   let imported = false;
@@ -400,7 +400,7 @@ export function importConnections(kind) {
   /** 무엇을 열지 보인다: 붙여 넣은 텍스트가 있으면 그것, 없으면 고른 파일. */
   function showSource() {
     const usingText = !!pasted.value.trim();
-    fileName.textContent = usingText ? '붙여 넣은 텍스트 사용' : path || '선택한 파일 없음';
+    fileName.textContent = usingText ? '붙여넣은 텍스트 사용' : path || '선택한 파일 없음';
     fileName.classList.toggle('dim', usingText || !path);
     fileName.title = usingText ? '' : path;
   }
@@ -416,7 +416,7 @@ export function importConnections(kind) {
     problem.textContent = '';
     // 붙여 넣은 텍스트가 있으면 그것을, 없으면 고른 파일을 연다.
     const text = pasted.value.trim() ? pasted.value : null;
-    if (!text && !path) { problem.textContent = '파일을 선택하거나 암호화된 텍스트를 붙여 넣으세요.'; pick.focus(); return; }
+    if (!text && !path) { problem.textContent = '파일을 선택하거나 암호화된 텍스트를 붙여넣으세요.'; pick.focus(); return; }
     if (!token.value.trim()) { problem.textContent = '암호화 토큰을 입력하세요.'; token.focus(); return; }
     const from = { path: text ? null : path, text };
     busy = true;

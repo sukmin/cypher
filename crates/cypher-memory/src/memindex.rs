@@ -318,7 +318,7 @@ mod tests {
 
         let no_eol = format!("{}{}", "x\n".repeat(10), "y".repeat(25 * 1024));
         let index = Index::new(&no_eol);
-        assert_eq!(index.cutoff(), Some(Cutoff { first_cut_line: 11, reason: CutReason::Bytes }), "끝 줄바꿈이 없어도 바이트를 센다");
+        assert_eq!(index.cutoff(), Some(Cutoff { first_cut_line: 11, reason: CutReason::Bytes }), "끝 줄 바꿈이 없어도 바이트를 센다");
         assert_eq!(index.loaded_part(), "x\n".repeat(10));
     }
 

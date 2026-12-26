@@ -164,7 +164,7 @@ export function readTable(text, path, header = true) {
   const notes = note ? [note] : [];
   if (rows.some((row) => row.length > MAX_COLUMNS) || columns.length > MAX_COLUMNS) notes.push(`열이 많아 앞의 ${MAX_COLUMNS}개만 보여 줍니다`);
   if (rows.length > MAX_ROWS) {
-    notes.push(`줄이 많아 앞의 ${MAX_ROWS.toLocaleString('ko-KR')}줄만 보여 줍니다(전체 ${rows.length.toLocaleString('ko-KR')}줄)`);
+    notes.push(`행이 많아 앞의 ${MAX_ROWS.toLocaleString('ko-KR')}행만 보여 줍니다(전체 ${rows.length.toLocaleString('ko-KR')}행)`);
     rows = rows.slice(0, MAX_ROWS);
   }
   columns = Array.from({ length: width }, (_, at) => columns[at] || `열 ${at + 1}`);
@@ -226,16 +226,16 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
   const $info = make('span', 'tbl-info');
   const $filter = make('input', 'tbl-filter');
   Object.assign($filter, { value: filter, placeholder: '필터 (Ctrl+F)', spellcheck: false, autocomplete: 'off' });
-  const $header = button('첫 줄은 헤더', '첫 줄을 열 이름으로 사용', () => { header = !header; rebuild(); onChange(); });
+  const $header = button('첫 행은 헤더', '첫 행을 열 이름으로 사용', () => { header = !header; rebuild(); onChange(); });
   const tools = [
     button('새로 고침', '', () => reload()),
     $header,
     $filter,
     $info,
-    button('복사', '보이는 줄을 복사', (ev) => showMenu(ev, [
-      { caption: `필터링·정렬한 ${order.length.toLocaleString('ko-KR')}줄` },
-      { label: `탭으로 구분해 복사 (${COPY_ROWS.toLocaleString('ko-KR')}줄까지)`, action: () => copyRows('tsv') },
-      { label: `Markdown 표로 복사 (${MARKDOWN_ROWS}줄까지)`, action: () => copyRows('markdown') },
+    button('복사', '보이는 행 복사', (ev) => showMenu(ev, [
+      { caption: `필터링·정렬한 ${order.length.toLocaleString('ko-KR')}행` },
+      { label: `탭으로 구분해 복사 (${COPY_ROWS.toLocaleString('ko-KR')}행까지)`, action: () => copyRows('tsv') },
+      { label: `Markdown 표로 복사 (${MARKDOWN_ROWS}행까지)`, action: () => copyRows('markdown') },
     ])),
     button('Claude에 넣기', '파일 경로를 Claude 세션 입력창에 넣기', (ev) => api.toClaude?.(item, path, ev)),
     button('메모로 편집', '', () => api.openMemo?.(path)),
@@ -253,7 +253,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
     title: '표로 볼 파일을 여기에 끌어다 놓으세요',
     hint: 'CSV·TSV·JSON 파일을 표로 보여 줍니다. 열 이름을 누르면 정렬됩니다.',
     pick: { label: '파일 선택…', tip: 'CSV·TSV·JSON 파일 선택 (Ctrl+O)', action: () => pick() },
-    path: { placeholder: '또는 파일 경로를 적고 Enter', action: (given) => takeFile(given) },
+    path: { placeholder: '또는 파일 경로를 입력하고 Enter', action: (given) => takeFile(given) },
   });
   const $scroll = make('div', 'tbl-scroll');
   $scroll.tabIndex = 0;
@@ -281,7 +281,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
     zone.node.hidden = !!path;
     $table.hidden = !path;
     const all = table.rows.length;
-    $info.textContent = !loaded ? '' : order.length === all ? `${count(all)}줄 · ${table.columns.length}열` : `${count(order.length)} / ${count(all)}줄 · ${table.columns.length}열`;
+    $info.textContent = !loaded ? '' : order.length === all ? `${count(all)}행 · ${table.columns.length}열` : `${count(order.length)} / ${count(all)}행 · ${table.columns.length}열`;
   }
 
   // ── 거르기·정렬·그리기 ──
@@ -315,7 +315,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
   function drawHead() {
     const row = make('tr');
     const corner = make('th', 'tbl-no', '#');
-    corner.title = '줄 번호';
+    corner.title = '행 번호';
     row.append(corner);
     table.columns.forEach((name, col) => {
       const cell = make('th', table.numeric[col] ? 'num' : '');
@@ -386,7 +386,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
     const cell = row?.children[next.col + 1];
     cell?.classList.add('sel');
     if (reveal) cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    $detail.replaceChildren(make('b', '', `${table.columns[next.col]} · ${next.row + 1}번째 줄`), make('span', '', table.rows[next.row][next.col] || '(빈 칸)'));
+    $detail.replaceChildren(make('b', '', `${table.columns[next.col]} · ${next.row + 1}번째 행`), make('span', '', table.rows[next.row][next.col] || '(빈 셀)'));
     $detail.hidden = false;
   }
 
@@ -396,7 +396,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
   }
 
   function copyRows(kind) {
-    if (!order.length) return setStatus('복사할 줄이 없습니다.');
+    if (!order.length) return setStatus('복사할 행이 없습니다.');
     const limit = kind === 'markdown' ? MARKDOWN_ROWS : COPY_ROWS;
     const rows = order.slice(0, limit).map((at) => table.rows[at]);
     const flat = (value) => value.replace(/[\t\r\n]+/g, ' ');
@@ -405,7 +405,7 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
         `| ${table.columns.map((_, col) => (table.numeric[col] ? '---:' : '---')).join(' | ')} |`,
         ...rows.map((row) => `| ${row.map((value) => flat(value).replace(/\|/g, '\\|')).join(' | ')} |`)].join('\n')
       : [table.columns.map(flat).join('\t'), ...rows.map((row) => row.map(flat).join('\t'))].join('\n');
-    return copyText(`${text}\n`, `${count(rows.length)}줄을 복사했습니다.${order.length > limit ? ` (전체 ${count(order.length)}줄 가운데 앞부분)` : ''}`);
+    return copyText(`${text}\n`, `${count(rows.length)}행을 복사했습니다.${order.length > limit ? ` (전체 ${count(order.length)}행 가운데 앞부분)` : ''}`);
   }
 
   function setFilter(text) {
@@ -509,10 +509,10 @@ export function createTable(item, host, saved = {}, onChange = () => {}) {
     choose({ row: at, col });
     const value = table.rows[at][col];
     showMenu(ev, [
-      { caption: `${table.columns[col]} · ${at + 1}번째 줄` },
-      { label: '칸 복사  (Ctrl+C)', action: () => copyText(value) },
+      { caption: `${table.columns[col]} · ${at + 1}번째 행` },
+      { label: '셀 복사  (Ctrl+C)', action: () => copyText(value) },
       // 칸 안의 탭·줄 바꿈은 빈칸으로 바꾼다(그대로 두면 스프레드시트에 붙였을 때 한 줄이 여러 칸·여러 줄로 쪼개진다).
-      { label: '줄 복사 (탭으로 구분한 텍스트)', action: () => copyText(table.rows[at].map((value) => value.replace(/[\t\r\n]+/g, ' ')).join('\t')) },
+      { label: '행 복사 (탭으로 구분한 텍스트)', action: () => copyText(table.rows[at].map((value) => value.replace(/[\t\r\n]+/g, ' ')).join('\t')) },
       ...(value && !/\s/.test(value) ? [{ label: `이 값으로 필터: ${value.length > 30 ? `${value.slice(0, 30)}…` : value}`, action: () => setFilter(value) }] : []),
       ...(filter ? [{ label: '필터 해제', action: () => setFilter('') }] : []),
       { label: '파일 경로 복사', action: () => copyText(path) },

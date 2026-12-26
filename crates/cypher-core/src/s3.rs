@@ -43,7 +43,7 @@ impl Endpoint {
     pub fn parse(text: &str, path_style: bool) -> Result<Endpoint, String> {
         let text = text.trim();
         if text.is_empty() {
-            return Err("저장소 주소를 적어 주세요 (예: https://storage.example.com).".into());
+            return Err("저장소 주소를 입력해 주세요 (예: https://storage.example.com).".into());
         }
         let full = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
         let url = url::Url::parse(&full).map_err(|e| format!("저장소 주소를 읽을 수 없습니다: {e}"))?;
@@ -52,7 +52,7 @@ impl Endpoint {
             return Err("저장소 주소는 http:// 또는 https://로 시작해야 합니다.".into());
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err("주소에 계정을 적지 않습니다. 액세스 키와 시크릿 키 칸에 적어 주세요.".into());
+            return Err("주소에는 계정을 넣지 않습니다. 액세스 키와 시크릿 키 칸에 입력해 주세요.".into());
         }
         if url.query().is_some() || url.fragment().is_some() {
             return Err("저장소 주소에는 `?`나 `#` 뒤의 내용을 넣지 않습니다.".into());
@@ -723,7 +723,7 @@ pub fn parse_copy_part(body: &str) -> Result<String, String> {
     let root = expect_root(body, "CopyPartResult")?;
     let etag = root.value("ETag").trim();
     if etag.is_empty() {
-        return Err("저장소가 복사한 파트의 ETag를 돌려주지 않았습니다.".into());
+        return Err("저장소가 복사한 파트의 ETag를 반환하지 않았습니다.".into());
     }
     Ok(etag.to_string())
 }
@@ -749,12 +749,12 @@ pub fn xml_safe(key: &str) -> bool {
 /// 그렇다고 알린다. 복사·나눠 올리기 맺기·여러 객체 지우기는 200으로 답한 뒤 본문에 오류를 적기도 하고, 그 요청을
 /// 모르는 저장소는 빈 답으로 "성공"이라고 하기도 한다(그 답을 믿고 원본을 지우면 안 된다).
 pub fn expect_root(body: &str, name: &str) -> Result<Node, String> {
-    let root = parse_xml(body).map_err(|_| format!("저장소가 알 수 없는 응답을 돌려줬습니다(<{name}>을 기다렸는데 {}).", if body.trim().is_empty() { "빈 응답" } else { "XML이 아닌 응답" }))?;
+    let root = parse_xml(body).map_err(|_| format!("저장소가 알 수 없는 응답을 반환했습니다(예상: <{name}>, 받음: {}).", if body.trim().is_empty() { "빈 응답" } else { "XML이 아닌 응답" }))?;
     if root.name == "Error" {
         return Err(error_text(root.value("Code"), root.value("Message")));
     }
     if root.name != name {
-        return Err(format!("저장소가 알 수 없는 응답을 돌려줬습니다(<{name}>을 기다렸는데 <{}>).", root.name));
+        return Err(format!("저장소가 알 수 없는 응답을 반환했습니다(예상: <{name}>, 받음: <{}>).", root.name));
     }
     Ok(root)
 }
@@ -791,9 +791,9 @@ pub fn error_text(code: &str, message: &str) -> String {
         "AccessDenied" | "AllAccessDisabled" => "권한이 없습니다",
         "InvalidAccessKeyId" => "액세스 키가 올바르지 않습니다",
         "SignatureDoesNotMatch" => "서명이 맞지 않습니다(시크릿 키, 리전, 서명 방식, 주소 방식을 확인하세요)",
-        "NoSuchBucket" => "그런 버킷이 없습니다",
-        "NoSuchKey" => "그런 객체가 없습니다",
-        "RequestTimeTooSkewed" => "이 컴퓨터의 시계가 서버와 너무 다릅니다",
+        "NoSuchBucket" => "해당 버킷이 없습니다",
+        "NoSuchKey" => "해당 객체가 없습니다",
+        "RequestTimeTooSkewed" => "이 PC의 시계가 서버와 너무 다릅니다",
         "BucketNotEmpty" => "버킷이 비어 있지 않습니다",
         "BucketAlreadyExists" | "BucketAlreadyOwnedByYou" => "같은 이름의 버킷이 이미 있습니다",
         "PermanentRedirect" | "AuthorizationHeaderMalformed" => "저장소 주소나 리전이 맞지 않습니다",
@@ -832,7 +832,7 @@ pub fn parse_location(text: &str) -> Result<Location, String> {
     let lower = text.get(..5).map(str::to_ascii_lowercase);
     let rest = if lower.as_deref() == Some("s3://") { &text[5..] } else { text };
     if rest.contains("://") {
-        return Err("s3://버킷/경로 모양으로 적어 주세요.".into());
+        return Err("s3://버킷/경로 형식으로 입력해 주세요.".into());
     }
     let rest = rest.trim_start_matches('/');
     let (bucket, key) = rest.split_once('/').unwrap_or((rest, ""));

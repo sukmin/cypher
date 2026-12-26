@@ -226,7 +226,7 @@ pub fn parse_xml(text: &str) -> Result<Element, String> {
             }
         } else {
             if stack.len() > MAX_DEPTH {
-                return Err("XML이 너무 깊게 겹쳐 있습니다".into());
+                return Err("XML 요소가 너무 깊게 중첩되어 있습니다".into());
             }
             stack.push(element);
         }
@@ -301,7 +301,7 @@ pub fn java_major(text: &str) -> Option<u32> {
 pub fn read_pom(text: &str) -> Result<Pom, String> {
     let project = parse_xml(text)?;
     if project.name != "project" {
-        return Err("pom.xml의 맨 위 요소가 project가 아닙니다".into());
+        return Err("pom.xml의 최상위 요소가 project가 아닙니다".into());
     }
     let mut properties: HashMap<String, String> = HashMap::new();
     if let Some(props) = project.child("properties") {
@@ -583,7 +583,7 @@ fn octal(field: &[u8]) -> io::Result<u64> {
     if text.is_empty() {
         return Ok(0);
     }
-    u64::from_str_radix(text, 8).map_err(|_| bad("tar 머리의 수가 올바르지 않습니다"))
+    u64::from_str_radix(text, 8).map_err(|_| bad("tar 헤더의 숫자가 올바르지 않습니다"))
 }
 
 fn bad(message: &str) -> io::Error {
@@ -612,7 +612,7 @@ fn skip<R: Read>(reader: &mut R, mut count: u64) -> io::Result<()> {
 /// 작은 본문(긴 이름·pax 머리)을 읽는다.
 fn small<R: Read>(reader: &mut R, size: u64) -> io::Result<Vec<u8>> {
     if size > 1 << 20 {
-        return Err(bad("tar의 확장 머리가 너무 큽니다"));
+        return Err(bad("tar의 확장 헤더가 너무 큽니다"));
     }
     let mut data = vec![0u8; size as usize];
     reader.read_exact(&mut data)?;
@@ -666,7 +666,7 @@ pub fn tar_walk<R: Read>(mut reader: R, mut visit: impl FnMut(&TarEntry, &mut dy
                 if got == 0 {
                     return Ok(()); // 끝 블록 없이 끝난 것도 받는다
                 }
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "tar 머리가 중간에 끝났습니다"));
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "tar 헤더가 중간에 끝났습니다"));
             }
             got += n;
         }
@@ -676,7 +676,7 @@ pub fn tar_walk<R: Read>(mut reader: R, mut visit: impl FnMut(&TarEntry, &mut dy
         let stored = octal(&header[148..156])?;
         let sum: u64 = header.iter().enumerate().map(|(n, &b)| if (148..156).contains(&n) { b' ' as u64 } else { b as u64 }).sum();
         if stored != sum {
-            return Err(bad("tar 머리의 검사합이 맞지 않습니다"));
+            return Err(bad("tar 헤더의 체크섬이 맞지 않습니다"));
         }
         let mut size = octal(&header[124..136])?;
         let flag = header[156];
@@ -827,10 +827,10 @@ pub fn maven_args_problem(args: &[String]) -> Option<String> {
     }
     for arg in args {
         if arg.is_empty() {
-            return Some("빈 인자는 넘기지 않습니다".into());
+            return Some("빈 인자는 쓸 수 없습니다".into());
         }
         if arg.chars().any(|c| c.is_control()) {
-            return Some("Maven 인자에 제어 문자(줄바꿈 등)는 쓸 수 없습니다".into());
+            return Some("Maven 인자에 제어 문자(줄 바꿈 등)는 쓸 수 없습니다".into());
         }
         if let Some(bad) = arg.chars().find(|c| CMD_SPECIAL.contains(c)) {
             return Some(format!("Maven 인자에 이 글자는 쓸 수 없습니다: {bad} (명령 해석기가 다르게 읽습니다)"));
@@ -851,7 +851,7 @@ const JAVA_KEYWORDS: &[&str] = &[
 /// Maven의 groupId·artifactId로 쓸 수 있는지(Maven 규칙: 영문·숫자·`.`·`-`·`_`). `what`은 화면에 보일 이름.
 pub fn maven_id_problem(what: &str, value: &str) -> Option<String> {
     if value.is_empty() {
-        return Some(format!("{what}을(를) 적어 주세요."));
+        return Some(format!("{what}을(를) 입력하세요."));
     }
     if value.len() > 100 {
         return Some(format!("{what}이(가) 너무 깁니다(100자까지)."));
@@ -879,7 +879,7 @@ pub fn artifact_problem(value: &str) -> Option<String> {
 /// 자바 패키지 이름인지(`com.example.demo`): 점으로 나눈 조각마다 영문으로 시작하는 식별자, 예약어가 아님.
 pub fn package_problem(value: &str) -> Option<String> {
     if value.is_empty() {
-        return Some("패키지를 적어 주세요.".into());
+        return Some("패키지를 입력하세요.".into());
     }
     if value.len() > 200 {
         return Some("패키지 이름이 너무 깁니다.".into());
@@ -888,7 +888,7 @@ pub fn package_problem(value: &str) -> Option<String> {
         let ok = part.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
             && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
         if !ok {
-            return Some(format!("패키지 이름이 올바르지 않습니다: {value} (조각마다 영문으로 시작하고 영문·숫자·_만)"));
+            return Some(format!("패키지 이름이 올바르지 않습니다: {value} (점으로 나눈 부분마다 영문으로 시작하고 영문·숫자·_만 사용)"));
         }
         if JAVA_KEYWORDS.contains(&part) {
             return Some(format!("패키지 이름에 자바 예약어를 쓸 수 없습니다: {part}"));
@@ -1059,26 +1059,26 @@ pub fn zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
     let cd_size = le32(data, eocd + 12).unwrap_or(0) as usize;
     let cd_offset = le32(data, eocd + 16).unwrap_or(u32::MAX);
     if disk != 0 || cd_disk != 0 {
-        return Err("여러 조각으로 나눈 zip은 풀지 않습니다".into());
+        return Err("분할 압축된 zip은 지원하지 않습니다".into());
     }
     if count == 0xFFFF || cd_offset == u32::MAX {
-        return Err("ZIP64 형식은 풀지 않습니다".into());
+        return Err("ZIP64 형식은 지원하지 않습니다".into());
     }
     if count > MAX_ZIP_ENTRIES {
         return Err("zip 안의 항목이 너무 많습니다".into());
     }
     let cd_offset = cd_offset as usize;
     if cd_offset.checked_add(cd_size).is_none_or(|end| end > eocd) {
-        return Err("zip의 중앙 목록 자리가 올바르지 않습니다".into());
+        return Err("zip의 중앙 디렉터리 위치가 올바르지 않습니다".into());
     }
     let mut entries = Vec::with_capacity(count);
     let mut pos = cd_offset;
     for _ in 0..count {
         if le32(data, pos) != Some(CENTRAL) {
-            return Err("zip의 중앙 목록이 깨졌습니다".into());
+            return Err("zip의 중앙 디렉터리가 손상되었습니다".into());
         }
-        let field = |off: usize| le16(data, pos + off).ok_or("zip의 중앙 목록이 중간에 끝났습니다");
-        let field32 = |off: usize| le32(data, pos + off).ok_or("zip의 중앙 목록이 중간에 끝났습니다");
+        let field = |off: usize| le16(data, pos + off).ok_or("zip의 중앙 디렉터리가 중간에 끝났습니다");
+        let field32 = |off: usize| le32(data, pos + off).ok_or("zip의 중앙 디렉터리가 중간에 끝났습니다");
         let made_by = field(4)?;
         let flags = field(8)?;
         let method = field(10)?;
@@ -1091,23 +1091,23 @@ pub fn zip_entries(data: &[u8]) -> Result<Vec<ZipEntry>, String> {
         let external = field32(38)?;
         let local = field32(42)?;
         if flags & 0x1 != 0 {
-            return Err("암호를 건 zip은 풀지 않습니다".into());
+            return Err("암호화된 zip은 지원하지 않습니다".into());
         }
         if compressed == u32::MAX || size == u32::MAX || local == u32::MAX {
-            return Err("ZIP64 형식은 풀지 않습니다".into());
+            return Err("ZIP64 형식은 지원하지 않습니다".into());
         }
         let name_bytes = data.get(pos + 46..pos + 46 + name_len).ok_or("zip의 이름이 중간에 끝났습니다")?;
         let name = String::from_utf8_lossy(name_bytes).into_owned();
         // 지역 머리: 이름·추가 필드 길이가 중앙 목록과 다를 수 있어 지역 머리의 것으로 본문 자리를 정한다.
         let local = local as usize;
         if le32(data, local) != Some(LOCAL) {
-            return Err(format!("zip 항목의 머리가 깨졌습니다: {name}"));
+            return Err(format!("zip 항목의 헤더가 손상되었습니다: {name}"));
         }
-        let local_name = le16(data, local + 26).ok_or("zip 항목의 머리가 깨졌습니다")? as usize;
-        let local_extra = le16(data, local + 28).ok_or("zip 항목의 머리가 깨졌습니다")? as usize;
+        let local_name = le16(data, local + 26).ok_or("zip 항목의 헤더가 손상되었습니다")? as usize;
+        let local_extra = le16(data, local + 28).ok_or("zip 항목의 헤더가 손상되었습니다")? as usize;
         let data_start = local + 30 + local_name + local_extra;
         if data_start.checked_add(compressed as usize).is_none_or(|end| end > data.len()) {
-            return Err(format!("zip 항목의 본문이 파일 밖에 있습니다: {name}"));
+            return Err(format!("zip 항목의 데이터가 파일 범위를 벗어났습니다: {name}"));
         }
         let unix = made_by >> 8 == 3;
         let mode = external >> 16;

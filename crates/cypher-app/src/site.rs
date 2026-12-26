@@ -350,10 +350,10 @@ fn focus_is_stray(top: windows::Win32::Foundation::HWND) -> bool {
 }
 
 /// 도구가 도는 사이에 항목이 다른 워크스페이스로 옮겨졌을 때 Claude에게 돌려주는 말.
-const MOVED: &str = "이 브라우저(사이트 항목)는 방금 다른 워크스페이스로 옮겨졌습니다. 다시 시도하면 이 세션이 다룰 수 있는 브라우저를 새로 고릅니다.";
+const MOVED: &str = "이 브라우저(사이트 항목)는 방금 다른 워크스페이스로 옮겨졌습니다. 다시 시도하면 이 세션이 다룰 수 있는 브라우저를 새로 선택합니다.";
 
 /// 도구가 도는 사이에 항목이 닫혔을 때 Claude에게 돌려주는 말.
-const GONE: &str = "이 브라우저(사이트 항목)는 방금 닫혔습니다. 다시 시도하면 이 세션이 다룰 수 있는 브라우저를 새로 고릅니다.";
+const GONE: &str = "이 브라우저(사이트 항목)는 방금 닫혔습니다. 다시 시도하면 이 세션이 다룰 수 있는 브라우저를 새로 선택합니다.";
 
 /// 그 사이트의 웹뷰를 `profile`로 만들어도 되는지: 화면이 알려 준 프로필과 같아야 한다.
 /// 화면은 항목을 열 때와 도구에 넘기기 직전에 늘 먼저 알려 주므로, 알려 준 것이 없다면 그 항목은 닫힌 것이다
@@ -407,7 +407,7 @@ fn create(app: &AppHandle, id: u32, url: &str, place: Option<Place>, profile: &s
     }
     let data_dir = profile_dir(profile)?;
     let target = crate::browser::normalize_url(url)?;
-    let window = app.get_window("main").ok_or("본창이 없습니다")?;
+    let window = app.get_window("main").ok_or("메인 창을 찾지 못했습니다")?;
     let (for_title, for_load, for_new) = (app.clone(), app.clone(), app.clone());
     // 만들면서 키보드 초점을 가져가지 않게 한다(기본값은 가져간다). Claude의 도구가 보이지 않는 채로 만든 웹뷰가
     // 초점을 가져가면, 사용자가 터미널에 치던 글자가 보이지 않는 페이지로 들어간다. 초점은 본창의 화면에 둔다.

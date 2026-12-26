@@ -239,8 +239,8 @@ export async function showDbConnForm(fill, done) {
   const $host = input('서버 이름이나 IP', fill?.host);
   const $port = input('', fill?.port ? String(fill.port) : '', '비우면 기본 포트');
   const $service = input('', fill?.service);
-  const $sid = check('SID로 접속', fill?.sid, '서비스 이름 대신 SID를 씁니다(옛 방식).');
-  const $database = input('(선택) 접속하면 고를 데이터베이스', fill?.kind === 'sqlite' ? '' : fill?.database);
+  const $sid = check('SID로 접속', fill?.sid, '서비스 이름 대신 SID를 사용합니다(이전 방식).');
+  const $database = input('(선택) 접속 후 사용할 데이터베이스', fill?.kind === 'sqlite' ? '' : fill?.database);
   const $user = input('', fill?.user);
   const $password = input(editing && fill.has_password ? '(그대로 두려면 비움)' : '', '', '', 'password');
   const $keep = check('비밀번호 저장', fill ? fill.has_password : true, '암호화해 이 PC에만 저장합니다. 끄면 접속할 때마다 묻습니다.');
@@ -252,9 +252,9 @@ export async function showDbConnForm(fill, done) {
   zones.id = `db-zones-${++formSeq}`;
   for (const zone of ZONES) zones.append(Object.assign(make('option'), { value: zone }));
   $zone.setAttribute('list', zones.id);
-  const $url = input('(선택) 비우면 위 주소로 접속', fill?.url, '적으면 주소·포트·서비스 대신 이 주소로 접속합니다. 예: jdbc:oracle:thin:@(DESCRIPTION=…)');
+  const $url = input('(선택) 비우면 위 주소로 접속', fill?.url, '입력하면 주소·포트·서비스 대신 이 주소로 접속합니다. 예: jdbc:oracle:thin:@(DESCRIPTION=…)');
   const $props = make('textarea');
-  Object.assign($props, { placeholder: '(선택) 이름=값 을 한 줄에 하나씩', value: fill?.props || '', spellcheck: false, rows: 3, title: 'JDBC 드라이버에 넘길 속성' });
+  Object.assign($props, { placeholder: '(선택) 한 줄에 하나씩 이름=값 형식', value: fill?.props || '', spellcheck: false, rows: 3, title: 'JDBC 드라이버에 전달할 속성' });
   const serviceRow = row('서비스 이름', $service);
   const databaseRow = row('데이터베이스', $database);
   const urlRow = row('접속 주소', $url);
@@ -272,8 +272,8 @@ export async function showDbConnForm(fill, done) {
     fileRow.hidden = !file;
     for (const el of [...serverRows, $keep.row, zoneRow, urlRow]) el.hidden = file;
     note.textContent = file
-      ? 'DB 파일이 있는 자리만 저장합니다. 파일을 옮기면 다시 선택하세요.'
-      : '비밀번호는 암호화해 이 PC에만 저장합니다(Windows 계정으로 잠금). 주소나 사용자 이름을 고치면 저장해 둔 비밀번호는 지워집니다.';
+      ? 'DB 파일의 경로만 저장합니다. 파일을 옮기면 다시 선택하세요.'
+      : '비밀번호는 Windows 계정으로 암호화해 이 PC에만 저장합니다. 주소나 사용자 이름을 수정하면 저장한 비밀번호는 삭제됩니다.';
     go.textContent = file ? '저장하고 열기' : '저장하고 접속';
     $test.textContent = testLabel();
     $test.title = file ? '저장하지 않고 이 파일을 열어 봅니다' : '저장하지 않고 이 설정으로 접속해 봅니다';
@@ -313,9 +313,9 @@ export async function showDbConnForm(fill, done) {
       };
     }
     const port = $port.value.trim();
-    if (port && !/^\d{1,5}$/.test(port)) { problem.textContent = '포트는 숫자로 적습니다.'; $port.focus(); return null; }
-    if (!$url.value.trim() && !$host.value.trim()) { problem.textContent = '접속할 주소를 적어 주세요.'; $host.focus(); return null; }
-    if (!$user.value.trim()) { problem.textContent = '사용자 이름을 적어 주세요.'; $user.focus(); return null; }
+    if (port && !/^\d{1,5}$/.test(port)) { problem.textContent = '포트는 숫자로 입력하세요.'; $port.focus(); return null; }
+    if (!$url.value.trim() && !$host.value.trim()) { problem.textContent = '접속할 주소를 입력하세요.'; $host.focus(); return null; }
+    if (!$user.value.trim()) { problem.textContent = '사용자 이름을 입력하세요.'; $user.focus(); return null; }
     return {
       id: fill?.id || null,
       name: $name.value, kind: $kind.value, host: $host.value, port: Number(port) || 0,
@@ -467,10 +467,10 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   // ── 화면 뼈대 ──
   const $conn = button('', '접속 정보 · 접속 끊기', (ev) => connMenu(ev));
   $conn.classList.add('db-conn');
-  const $run = button('▶ 실행', '커서가 놓인 문장(고른 부분이 있으면 그 부분)을 실행 (Ctrl+Enter)', () => run('current'));
+  const $run = button('▶ 실행', '커서가 있는 문장(선택 영역이 있으면 선택 영역)을 실행 (Ctrl+Enter)', () => run('current'));
   const $runAll = button('전체 실행', '편집기의 모든 문장을 차례로 실행 (F5 · Ctrl+Shift+Enter)', () => run('all'));
-  const $stop = button('■ 중지', '실행 중인 문장을 멈춤', () => cancel());
-  const $format = button('포맷', 'SQL을 보기 좋게 정리 (Alt+Shift+F). 고른 부분이 있으면 그 부분만', () => format());
+  const $stop = button('■ 중지', '실행 중인 문장을 중지', () => cancel());
+  const $format = button('서식 지정', 'SQL을 보기 좋게 정리 (Alt+Shift+F). 선택 영역이 있으면 선택 영역만', () => format());
   const $commit = button('커밋', '변경을 확정', () => finish('db_commit', '커밋했습니다.'));
   const $rollback = button('롤백', '커밋하지 않은 변경을 되돌림', () => finish('db_rollback', '롤백했습니다.'));
   $run.classList.add('db-run');
@@ -520,7 +520,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   const $detail = make('div', 'tbl-detail');
   $detail.hidden = true;
   const $count = make('span', 'db-count', '');
-  const $more = button('더 가져오기', '다음 줄들을 가져옵니다', () => fetchMore());
+  const $more = button('더 가져오기', '다음 행을 가져옵니다', () => fetchMore());
   const $export = button('CSV로 내보내기', '이 조회를 다시 실행해 결과 전체를 CSV 파일로 저장', () => exportResult());
   const $foot = make('div', 'db-foot');
   $foot.append($count, $more, $export);
@@ -594,12 +594,12 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     if (!runtime.ready && runtime.problem) {
       // 실행 환경(JDK와 드라이버가 든 cypher-db 폴더)이 없다: 앱 안 업데이트로 옛 버전에서 올라왔으면 이 단추로 받는다.
       const get = make('button', '', installing ? '다운로드 중…' : 'DB 실행 환경 다운로드');
-      get.title = 'GitHub의 이 버전 릴리스에서 DB 실행 환경(약 70MB)을 받아 cypher.exe 옆에 설치합니다';
+      get.title = 'GitHub의 이 버전 릴리스에서 DB 실행 환경(약 70MB)을 다운로드해 cypher.exe 옆에 설치합니다';
       get.disabled = installing;
       const progress = make('div', 'empty-hint', installing ? '다운로드 중…' : '');
       if (installing) installSink = (payload) => { progress.textContent = installText(payload); };
       get.onclick = async () => {
-        if (installing || !confirm('GitHub에서 이 버전의 패키지(약 70MB)를 받아 DB 실행 환경을 설치할까요?')) return;
+        if (installing || !confirm('GitHub에서 이 버전의 패키지(약 70MB)를 다운로드해 DB 실행 환경을 설치할까요?')) return;
         installing = true;
         get.disabled = true;
         get.textContent = '다운로드 중…';
@@ -659,7 +659,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       for (const other of known) {
         const line = make('div', 'row');
         const use = make('button', 'row-title', `⛃ ${labelOf(other)}`);
-        use.append(make('span', 'template-summary', `${KIND_NAMES[other.kind] || other.kind} · ${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${asksPassword(other) ? ' · 비밀번호 물음' : ''}`));
+        use.append(make('span', 'template-summary', `${KIND_NAMES[other.kind] || other.kind} · ${placeText(other)}${other.read_only ? ' · 읽기 전용' : ''}${asksPassword(other) ? ' · 비밀번호 입력 필요' : ''}`));
         use.title = placeText(other);
         use.onclick = () => { conn = other; gateProblem = ''; onChange(); drawBar(); if (!asksPassword(other) && runtime.ready) connect(null); else drawGate(); };
         const edit = make('button', 'close', '✎');
@@ -671,7 +671,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
         const remove = make('button', 'close', '×');
         remove.title = '삭제';
         remove.onclick = async () => {
-          if (!confirm(`DB 접속 정보 "${labelOf(other)}"을(를) 지울까요?\n저장해 둔 비밀번호도 함께 지웁니다(DB의 내용은 그대로입니다).`)) return;
+          if (!confirm(`DB 접속 정보 "${labelOf(other)}"을(를) 삭제할까요?\n저장한 비밀번호도 함께 삭제합니다(DB의 내용은 그대로입니다).`)) return;
           await invoke('db_conn_remove', { id: other.id }).catch((err) => setStatus(String(err)));
           loadKnown();
         };
@@ -695,7 +695,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function giveUp() {
     if (!connecting) return;
     connecting = null;
-    setStatus('접속을 그만두었습니다.');
+    setStatus('접속을 취소했습니다.');
     drawGate();
   }
 
@@ -848,12 +848,12 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function drawIdle() {
     const soon = connected() && !running && !status.dirty && idleLeft <= Math.min(IDLE_WARN_SECS, (session.idle_minutes * 60) / 2);
     $idle.textContent = soon ? `${count(Math.max(1, Math.ceil(idleLeft / 60)))}분 뒤 접속 끊김` : '';
-    $idle.title = soon ? `${count(session.idle_minutes)}분 동안 쓰지 않으면 접속을 끊습니다. 이 항목을 쓰면 다시 셉니다.` : '';
+    $idle.title = soon ? `${count(session.idle_minutes)}분 동안 쓰지 않으면 접속을 끊습니다. 이 항목을 사용하면 시간이 초기화됩니다.` : '';
   }
 
   /** 버려도 되는지 묻는다(실행 중이거나 커밋하지 않은 변경이 있을 때). */
   function mayDrop(question) {
-    if (running && !confirm(`실행 중인 문장이 있습니다. 멈추고 ${question}`)) return false;
+    if (running && !confirm(`실행 중인 문장이 있습니다. 중지하고 ${question}`)) return false;
     if (status.dirty && !confirm(`커밋하지 않은 변경이 있습니다. 계속하면 변경을 되돌립니다(롤백).\n\n${question}`)) return false;
     return true;
   }
@@ -968,7 +968,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
 
   /** 접속이 끊겨서 난 오류면 접속 화면으로 돌아간다. */
   function applyLost(err) {
-    if (connected() && /접속이 끊겼습니다|실행 환경이 멈췄습니다/.test(String(err))) {
+    if (connected() && /접속이 끊겼습니다|실행 환경이 종료되었습니다/.test(String(err))) {
       const own = handle;
       dropSession(String(err));
       invoke('db_disconnect', { handle: own }).catch(() => {});
@@ -1051,7 +1051,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       const views = schema.groups.view.list.filter((object) => hit(object.name));
       // 걸러 보는 중에는 맞는 객체가 있는 스키마(와 이름이 맞는 스키마)만 남긴다. 아직 읽지 않은 스키마는 이름으로만 본다.
       if (needle && !hit(schema.name) && !tables.length && !views.length) continue;
-      const head = line(0, schema.open ? '▾' : '▸', '⛁', schema.name, schema.name === session?.schema ? '지금' : '', `${unit} ${schema.name}`, 'db-schema');
+      const head = line(0, schema.open ? '▾' : '▸', '⛁', schema.name, schema.name === session?.schema ? '현재' : '', `${unit} ${schema.name}`, 'db-schema');
       head.onclick = () => { if (schema.open) { schema.open = false; drawTree(); } else openSchema(schema); };
       head.oncontextmenu = (ev) => schemaMenu(ev, schema);
       if (!schema.open) continue;
@@ -1137,7 +1137,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       // 기다리는 사이 글이 바뀌었으면 다시 본다.
       if ($text.value !== whole) continue;
       if (glue == null) {
-        setStatus('편집기의 글이 끝나지 않아(닫지 않은 주석이나 문자열) 문장을 넣지 않았습니다.');
+        setStatus('편집기에 닫지 않은 주석이나 문자열이 있어 문장을 넣지 않았습니다.');
         return false;
       }
       typeInto(body.length, whole.length, glue + sql);
@@ -1184,7 +1184,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     showMenu(ev, [
       { caption: object.comment ? `${object.name} — ${object.comment}` : object.name },
       { label: 'SELECT 문을 편집기에 넣기', action: () => putQuery(schema, object) },
-      { label: '열 이름을 적은 SELECT 문을 편집기에 넣기', action: () => insertSelect(schema, object) },
+      { label: '열 이름을 나열한 SELECT 문을 편집기에 넣기', action: () => insertSelect(schema, object) },
       { label: 'COUNT 문을 편집기에 넣기', action: () => putQuery(schema, object, 'count(*)') },
       { label: '이름을 편집기에 넣기', action: async () => insertText(await qualified(schema, object)) },
       { label: 'DDL 보기', action: () => showDdl(schema, object) },
@@ -1297,7 +1297,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function drawTabs() {
     const nodes = tabs.map((tab) => {
       const el = make('button', `db-tab${tab === current ? ' on' : ''}`, tab.title);
-      el.title = tab.text.length > MAX_SAVED_CHARS ? `${tab.title} — ${count(MAX_SAVED_CHARS)}자를 넘어 다시 켜면 되살리지 않습니다` : '두 번 누르면 이름 바꾸기';
+      el.title = tab.text.length > MAX_SAVED_CHARS ? `${tab.title} — ${count(MAX_SAVED_CHARS)}자를 넘어 다시 시작하면 복원되지 않습니다` : '더블클릭: 이름 바꾸기';
       if (tab.text.length > MAX_SAVED_CHARS) el.classList.add('big');
       el.onclick = () => { showTab(tab); $text.focus(); };
       el.ondblclick = async () => {
@@ -1330,7 +1330,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
 
   function closeTab(tab) {
     if (tabs.length <= 1) return;
-    if ((tab === current ? $text.value : tab.text).trim() && !confirm(`"${tab.title}" 탭을 닫을까요? 적어 둔 SQL이 사라집니다.`)) return;
+    if ((tab === current ? $text.value : tab.text).trim() && !confirm(`"${tab.title}" 탭을 닫을까요? 입력한 SQL이 사라집니다.`)) return;
     dropResults(tab);
     const at = tabs.indexOf(tab);
     tabs.splice(at, 1);
@@ -1395,7 +1395,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     const after = await invoke('db_format', { text: before, kind: kindOf() }).catch((err) => { setStatus(String(err)); return null; });
     // 기다리는 사이 글이 바뀌었으면 넣지 않는다.
     if (after == null || $text.value !== whole) return;
-    if (after === before) { setStatus('바꿀 것이 없습니다.'); return; }
+    if (after === before) { setStatus('정리할 내용이 없습니다.'); return; }
     $text.focus();
     if (part) $text.setSelectionRange(start, end);
     else $text.select();
@@ -1490,7 +1490,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       for (const result of done.results) {
         if (result.kind === 'rows') {
           rowsets += 1;
-          parts.push(`${count(result.rows.length)}줄${result.more ? ' (더 있음)' : ''}`);
+          parts.push(`${count(result.rows.length)}행${result.more ? ' (더 있음)' : ''}`);
           if (tab.results.length < MAX_RESULTS) {
             tab.results.push({
               title: `결과 ${tab.results.length + 1}`, sql: done.sql, columns: result.columns, rows: result.rows, more: !!result.more,
@@ -1499,7 +1499,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
             });
           }
         } else if (done.kind === 'dml' || result.count > 0) {
-          parts.push(`${count(result.count)}줄 적용`);
+          parts.push(`${count(result.count)}행 적용`);
         }
       }
       if (!parts.length) parts.push('완료');
@@ -1507,8 +1507,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       for (const warning of done.warnings) addLog(tab, 'warn', `경고: ${warning}`);
       if (done.output) addLog(tab, 'out', 'DBMS_OUTPUT', done.output);
     }
-    if (rowsets > MAX_RESULTS) addLog(tab, 'warn', `결과가 ${count(rowsets)}개여서 앞의 ${MAX_RESULTS}개만 표로 보입니다.`);
-    if (ran.skipped) addLog(tab, 'warn', failed ? `오류가 나서 뒤의 문장 ${count(ran.skipped)}개는 실행하지 않았습니다.` : `중지해서 문장 ${count(ran.skipped)}개는 실행하지 않았습니다.`);
+    if (rowsets > MAX_RESULTS) addLog(tab, 'warn', `결과가 ${count(rowsets)}개여서 앞의 ${MAX_RESULTS}개만 표로 표시합니다.`);
+    if (ran.skipped) addLog(tab, 'warn', failed ? `오류가 발생해 뒤의 문장 ${count(ran.skipped)}개는 실행하지 않았습니다.` : `중지해서 문장 ${count(ran.skipped)}개는 실행하지 않았습니다.`);
     tab.shown = failed || !tab.results.length ? 'log' : 0;
     if (tab === current) drawResults();
     const summary = failed ? `오류: ${failed.error.message.split('\n')[0]}` : `문장 ${count(ran.statements.length)}개를 실행했습니다 (${count(elapsed)}ms)`;
@@ -1523,7 +1523,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
 
   async function cancel() {
     if (!connected() || !running) return;
-    setStatus('멈추는 중…');
+    setStatus('중지하는 중…');
     await invoke('db_cancel', { handle }).catch((err) => setStatus(String(err)));
   }
 
@@ -1618,10 +1618,10 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function drawFoot() {
     const result = shownResult();
     if (!result) return;
-    $count.textContent = `${count(result.rows.length)}줄${result.more ? ' · 더 있음' : ''} · ${count(result.ms)}ms`;
+    $count.textContent = `${count(result.rows.length)}행${result.more ? ' · 더 있음' : ''} · ${count(result.ms)}ms`;
     $more.hidden = !result.more || (result.cursor == null && !result.requery);
     $more.disabled = result.fetching || running;
-    $more.textContent = result.fetching ? '가져오는 중…' : result.cursor != null ? `다음 ${count(PAGE)}줄` : `${count(Math.min(result.page * 4, MAX_PAGE))}줄까지 다시 조회`;
+    $more.textContent = result.fetching ? '가져오는 중…' : result.cursor != null ? `다음 ${count(PAGE)}행` : `${count(Math.min(result.page * 4, MAX_PAGE))}행까지 다시 조회`;
     if (result.requery && result.page >= MAX_PAGE) $more.hidden = true;
     $export.hidden = !result.exportable;
     $export.disabled = running;
@@ -1686,8 +1686,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     try {
       const saved = await invoke('db_export', { handle: own, sql: result.sql, name: `${title()}-${result.title}` });
       if (handle !== own) return;
-      setStatus(saved ? `${count(saved.rows)}줄을 내보냈습니다: ${saved.path}` : '');
-      if (saved) addLog(current, 'ok', `CSV로 내보냈습니다: ${saved.path}`, `${count(saved.rows)}줄 · ${count(saved.ms)}ms`);
+      setStatus(saved ? `${count(saved.rows)}행을 내보냈습니다: ${saved.path}` : '');
+      if (saved) addLog(current, 'ok', `CSV로 내보냈습니다: ${saved.path}`, `${count(saved.rows)}행 · ${count(saved.ms)}ms`);
     } catch (err) {
       if (handle !== own) return;
       setStatus(String(err));
@@ -1705,7 +1705,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
       if (entry.extra) el.append(make(entry.level === 'out' || entry.level === 'bad' ? 'pre' : 'span', 'db-log-extra', entry.extra));
       return el;
     });
-    if (!nodes.length) nodes.push(make('div', 'db-log-empty', '실행한 문장의 결과와 오류가 여기에 보입니다.'));
+    if (!nodes.length) nodes.push(make('div', 'db-log-empty', '실행한 문장의 결과와 오류가 여기에 표시됩니다.'));
     $log.replaceChildren(...nodes);
     $log.scrollTop = $log.scrollHeight;
   }
@@ -1727,7 +1727,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
   function copyRows(result, rows) {
     const lines = [result.columns.map((column) => column.name).join('\t')];
     for (const row of rows.slice(0, COPY_ROWS)) lines.push(row.map(tsvCell).join('\t'));
-    copy(lines.join('\n'), `${count(Math.min(rows.length, COPY_ROWS))}줄을`);
+    copy(lines.join('\n'), `${count(Math.min(rows.length, COPY_ROWS))}행을`);
   }
 
   const cellAt = (target) => {
@@ -1750,12 +1750,12 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     const items = [];
     if (at) {
       items.push(
-        { label: '칸 복사', action: () => { const value = result.rows[at.row][at.column]; copy(cellFull(value), cellNote(value) && value.e == null ? `칸의 앞부분만(${cellNote(value)})` : '칸을'); } },
-        { label: '줄 복사', action: () => copyRows(result, [result.rows[at.row]]) },
+        { label: '셀 복사', action: () => { const value = result.rows[at.row][at.column]; copy(cellFull(value), cellNote(value) && value.e == null ? `셀의 앞부분만(${cellNote(value)})` : '셀을'); } },
+        { label: '행 복사', action: () => copyRows(result, [result.rows[at.row]]) },
         { label: '열 이름 복사', action: () => copy(result.columns[at.column].name, '열 이름을') },
       );
     }
-    items.push({ label: `가져온 줄 모두 복사 (${count(Math.min(result.rows.length, COPY_ROWS))}줄)`, action: () => copyRows(result, result.rows) });
+    items.push({ label: `가져온 행 모두 복사 (${count(Math.min(result.rows.length, COPY_ROWS))}행)`, action: () => copyRows(result, result.rows) });
     if (result.exportable) items.push({ label: 'CSV로 내보내기…', action: () => exportResult() });
     showMenu(ev, items);
   });
@@ -1765,7 +1765,7 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     const { row, column } = result.picked;
     if (ev.ctrlKey && ev.key.toLowerCase() === 'c' && !String(getSelection())) {
       ev.preventDefault();
-      copy(cellFull(result.rows[row][column]), '칸을');
+      copy(cellFull(result.rows[row][column]), '셀을');
       return;
     }
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[ev.key];

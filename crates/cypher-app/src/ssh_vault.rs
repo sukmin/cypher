@@ -184,7 +184,7 @@ fn check_name(text: &str) -> String {
 
 fn check_password(text: &str) -> Result<(), String> {
     if text.chars().count() > MAX_FIELD || text.contains(['\r', '\n', '\0']) {
-        return Err("비밀번호에는 줄바꿈을 넣을 수 없습니다(256자까지).".into());
+        return Err("비밀번호에는 줄 바꿈을 넣을 수 없습니다(256자까지).".into());
     }
     Ok(())
 }
@@ -283,7 +283,7 @@ pub fn save_at(path: &Path, input: &HostInput) -> Result<HostInfo, String> {
     let _guard = guard();
     let mut vault = load(path)?.unwrap_or_default();
     let at = match input.id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => Some(vault.hosts.iter().position(|h| h.id == id).ok_or("편집하려는 서버가 없습니다(지워졌습니다).")?),
+        Some(id) => Some(vault.hosts.iter().position(|h| h.id == id).ok_or("편집하려는 서버가 없습니다(삭제되었습니다).")?),
         None => vault.hosts.iter().position(|h| same_account(h, &target, input.port, &user)),
     };
     let id = match at {

@@ -232,7 +232,7 @@ export function createImage(item, host, saved = {}, onChange = () => {}) {
     }
     try {
       const info = await invoke('image_info', { id: image.id, ext: image.ext });
-      if (!info) throw new Error('이미지 파일이 지워졌습니다.');
+      if (!info) throw new Error('이미지 파일이 삭제되었습니다.');
       path = info.path;
       bytes = info.bytes;
       const data = await invoke('image_read', { id: image.id, ext: image.ext });

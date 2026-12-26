@@ -251,7 +251,7 @@ export function renderMarkdown(source, { onLink = null, className = '', lang = '
   } catch {
     root.replaceChildren(el('pre', 'rust-md-code', text));
   }
-  if (cut) root.append(el('p', 'rust-md-cut', '… (너무 길어 뒤는 줄였습니다)'));
+  if (cut) root.append(el('p', 'rust-md-cut', '… (너무 길어 뒷부분을 생략했습니다)'));
   return root;
 }
 

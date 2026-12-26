@@ -66,7 +66,7 @@ export const rustProfile = {
     readError: (err) => `Cargo.toml을 읽지 못했습니다: ${err}`,
     whole: {
       title: 'Cargo 작업 공간의 패키지입니다',
-      hint: '이 폴더는 Cargo 작업 공간에 든 패키지입니다. 작업 공간 전체를 열면 다른 패키지의 파일도 열 수 있습니다(정의로 가기, [문제]의 줄, 출력의 위치).',
+      hint: '이 폴더는 Cargo 작업 공간에 든 패키지입니다. 작업 공간 전체를 열면 다른 패키지의 파일도 열 수 있습니다(정의로 이동, [문제]의 줄, 출력의 위치).',
       all: '작업 공간 전체 열기 (권장)',
       only: '이 폴더만 열기',
       label: '작업 공간',
@@ -76,12 +76,12 @@ export const rustProfile = {
       // 위쪽에 Cargo 작업 공간이 있으면(이 폴더가 그 패키지) 분석은 작업 공간 전체를 불러, 다른 패키지의 것도 실행된다.
       const members = whole ? ` Cargo 작업 공간(${whole})에 든 다른 패키지의 빌드 스크립트·매크로도 함께 실행됩니다.` : '';
       const above = upper.length ? ` 위쪽 폴더의 Cargo 설정(작업 공간·.cargo\\config·rust-toolchain)도 함께 적용됩니다: ${upper.join(', ')}` : '';
-      return `이 프로젝트는 아직 신뢰하지 않았습니다. 분석을 켜면 이 프로젝트의 빌드 스크립트(build.rs)와 매크로가 이 컴퓨터에서 실행됩니다.${members}${above}`;
+      return `이 프로젝트는 아직 신뢰하지 않았습니다. 분석을 켜면 이 프로젝트의 빌드 스크립트(build.rs)와 매크로가 이 PC에서 실행됩니다.${members}${above}`;
     },
-    runTrust: (root) => `이 프로젝트는 아직 신뢰하지 않았습니다.\n실행하면 이 프로젝트의 코드(build.rs·매크로·프로그램)가 이 컴퓨터에서 실행됩니다.\n\n${root}\n\n실행할까요?`,
+    runTrust: (root) => `이 프로젝트는 아직 신뢰하지 않았습니다.\n실행하면 이 프로젝트의 코드(build.rs·매크로·프로그램)가 이 PC에서 실행됩니다.\n\n${root}\n\n실행할까요?`,
     installed: 'rust-analyzer와 rust-src를 설치했습니다.',
     libraryBanner: () => '라이브러리 소스입니다(읽기 전용).',
-    newFileHint: '예: utils.rs (a/b.rs처럼 사이 폴더도 됩니다)',
+    newFileHint: '예: utils.rs (a/b.rs처럼 폴더를 포함할 수 있습니다)',
     newFolderHint: '예: tests',
   },
   /** Claude에 넣는 코드 블록의 언어. */
@@ -195,8 +195,8 @@ export const rustProfile = {
       Object.assign($name, { placeholder: 'hello', spellcheck: false, autocomplete: 'off' });
       const $parent = make('input');
       Object.assign($parent, { value: item.cwd || '', spellcheck: false, autocomplete: 'off' });
-      const browse = button('찾아보기…', '둘 폴더 고르기', async () => {
-        const picked = await invoke('pick_folder', { start: $parent.value || item.cwd || '', title: '새 프로젝트를 둘 폴더' }).catch(() => null);
+      const browse = button('찾아보기…', '만들 위치 선택', async () => {
+        const picked = await invoke('pick_folder', { start: $parent.value || item.cwd || '', title: '새 프로젝트를 만들 폴더' }).catch(() => null);
         if (picked) { $parent.value = picked; preview(); }
       });
       const kinds = make('div', 'rust-field rust-kinds');
@@ -218,7 +218,7 @@ export const rustProfile = {
       const cancel = button('취소', '', () => host.renderEmpty());
       const actions = make('div', 'empty-actions');
       actions.append(create, cancel);
-      form.append(make('div', 'empty-title', '새 프로젝트'), field('이름', $name), field('둘 곳', $parent, browse), kinds, git, where, actions, message);
+      form.append(make('div', 'empty-title', '새 프로젝트'), field('이름', $name), field('위치', $parent, browse), kinds, git, where, actions, message);
       const preview = () => {
         const name = $name.value.trim();
         where.textContent = name && $parent.value.trim() ? `만들 폴더: ${host.join(cleanPath($parent.value), name)}` : '';
@@ -231,8 +231,8 @@ export const rustProfile = {
       async function submit() {
         const name = $name.value.trim();
         const parent = host.norm(cleanPath($parent.value));
-        if (!name) { message.textContent = '이름을 적어 주세요.'; $name.focus(); return; }
-        if (!host.absolute(parent)) { message.textContent = '둘 곳은 전체 경로로 적어 주세요.'; $parent.focus(); return; }
+        if (!name) { message.textContent = '이름을 입력하세요.'; $name.focus(); return; }
+        if (!host.absolute(parent)) { message.textContent = '위치는 전체 경로로 입력하세요.'; $parent.focus(); return; }
         const kind = form.querySelector(`input[name="rust-kind-${item.key}"]:checked`)?.value || 'bin';
         create.disabled = true;
         create.textContent = '만드는 중…';

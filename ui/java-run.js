@@ -222,14 +222,14 @@ export function mavenFailed(ph, deps) {
   return async function failed(err, { write }) {
     if (/^no-jdk/.test(err)) {
       const major = await deps.suggestJdk();
-      if (!confirm(`${err.replace(/^no-jdk:\s*/, '')}\n\nEclipse Temurin ${major} JDK를 GitHub(adoptium)에서 받아 sha256을 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?`)) {
-        write('도구 줄의 [JDK] 버튼에서 JDK를 고르거나 설치한 뒤 다시 실행하세요.');
+      if (!confirm(`${err.replace(/^no-jdk:\s*/, '')}\n\nEclipse Temurin ${major} JDK를 GitHub(adoptium)에서 다운로드해 SHA-256을 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?`)) {
+        write('도구 모음의 [JDK] 버튼에서 JDK를 선택하거나 설치한 뒤 다시 실행하세요.');
         return false;
       }
       return deps.installJdk(major, (line) => write(line));
     }
     if (!/^no-maven/.test(err)) return false;
-    const ok = confirm('Maven을 찾지 못했습니다(프로젝트에 mvnw.cmd가 없고 PATH에도 mvn이 없습니다).\n\nrepo.maven.apache.org에서 Maven 3.10.2(약 9MB)를 받아 sha512를 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?');
+    const ok = confirm('Maven을 찾지 못했습니다(프로젝트에 mvnw.cmd가 없고 PATH에도 mvn이 없습니다).\n\nrepo.maven.apache.org에서 Maven 3.10.2(약 9MB)를 다운로드해 SHA-512를 확인한 뒤 Cypher 폴더에 설치하고 다시 실행할까요?');
     if (!ok) { write('Maven을 설치하거나 PATH에 넣은 뒤 다시 실행하세요. 빈 화면의 [도구]에서도 설치할 수 있습니다.'); return false; }
     try {
       await deps.installMaven((line) => write(line));
@@ -289,7 +289,7 @@ export function mavenSpec(ph, deps) {
     placeholder: 'Maven 인자 (예: verify -DskipTests)',
     argsTip: 'Maven(mvnw·mvn) 뒤에 붙일 인자. 명령 해석기를 거치므로 % ^ ! " & | < > ( ) 는 쓸 수 없습니다. Enter: 실행',
     emptyHint: 'Maven 인자를 입력하세요(예: verify -DskipTests).',
-    stopTip: '실행 중인 Maven과 그것이 띄운 프로그램(Spring Boot 앱 등)을 모두 끝냅니다 (Shift+F5)',
+    stopTip: '실행 중인 Maven과 Maven이 실행한 프로그램(Spring Boot 앱 등)을 모두 중지합니다 (Shift+F5)',
     strip: /^(?:\.[\\/])?mvnw?(?:\.cmd)?$/i,
     start: async (invoke, base) => invoke('java_run_start', {
       root: base.root, cwd: base.cwd, jdk: (await deps.jdk()) || null, args: base.args, cols: base.cols, rows: base.rows, onOutput: base.onOutput,

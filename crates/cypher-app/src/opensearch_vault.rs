@@ -142,17 +142,17 @@ fn check(input: &ConnInput) -> Result<Stored, String> {
     let url = normalize_base(&input.url)?;
     let user = input.user.trim().to_string();
     if user.chars().any(char::is_control) || user.chars().count() > MAX_FIELD {
-        return Err(format!("사용자 이름이 올바르지 않습니다(줄바꿈 없이 {MAX_FIELD}자까지)."));
+        return Err(format!("사용자 이름이 올바르지 않습니다(줄 바꿈 없이 {MAX_FIELD}자까지)."));
     }
     // 기본 인증은 `이름:비밀번호`를 이어 보낸다: 이름에 `:`가 있으면 다른 계정이 된다.
     if user.contains(':') {
-        return Err("사용자 이름에는 : 를 넣을 수 없습니다.".into());
+        return Err("사용자 이름에는 콜론(:)을 넣을 수 없습니다.".into());
     }
     if input.password.chars().count() > MAX_FIELD || input.password.contains(['\r', '\n', '\0']) {
-        return Err(format!("비밀번호에는 줄바꿈을 넣을 수 없습니다({MAX_FIELD}자까지)."));
+        return Err(format!("비밀번호에는 줄 바꿈을 넣을 수 없습니다({MAX_FIELD}자까지)."));
     }
     if user.is_empty() && !input.password.is_empty() {
-        return Err("비밀번호를 쓰려면 사용자 이름도 적어 주세요.".into());
+        return Err("비밀번호를 사용하려면 사용자 이름도 입력해 주세요.".into());
     }
     if input.timeout > MAX_TIMEOUT {
         return Err(format!("응답 제한 시간은 {MAX_TIMEOUT}초까지입니다."));
@@ -252,7 +252,7 @@ pub fn save_at(path: &Path, input: &ConnInput) -> Result<ConnInfo, String> {
     let _guard = guard();
     let mut vault = load(path)?.unwrap_or_default();
     let at = match input.id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("고치려는 접속 정보가 없습니다(지워졌습니다).")?),
+        Some(id) => Some(vault.connections.iter().position(|c| c.id == id).ok_or("편집하려는 접속 정보가 없습니다(삭제되었습니다).")?),
         None => None,
     };
     stored.id = match at {
@@ -297,7 +297,7 @@ pub fn remove_at(path: &Path, id: &str) -> Result<(), String> {
 pub fn open_at(path: &Path, id: &str) -> Result<Opened, String> {
     let stored = {
         let _guard = guard();
-        load(path)?.and_then(|vault| vault.connections.into_iter().find(|c| c.id == id)).ok_or("저장한 접속 정보가 없습니다(지워졌습니다).")?
+        load(path)?.and_then(|vault| vault.connections.into_iter().find(|c| c.id == id)).ok_or("저장한 접속 정보가 없습니다(삭제되었습니다).")?
     };
     let password = if stored.password.trim().is_empty() { None } else { Some(open(&stored.id, &stored.password)?) };
     Ok(Opened { info: ConnInfo::from(&stored), password })

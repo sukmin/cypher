@@ -18,14 +18,14 @@
       <button id="waiting" title="대기 중인 세션만 보기 · 다음 대기 세션 (Ctrl+Shift+N)">대기 0</button>
       <button id="notices" title="알림 기록 (Ctrl+Shift+A)">알림 0</button>
       <button id="timers" title="타이머·알람 맞추기">타이머</button>
-      <button id="health" title="헬스체크" hidden>헬스</button>
+      <button id="health" title="헬스체크" hidden>헬스체크</button>
       <button id="changes" title="바뀐 파일 보기·비교 (Ctrl+Shift+G)">변경 내용</button>
     </div>
   </aside>
   <div id="sidebar-grip" title="드래그: 너비 조절 · 더블클릭: 기본 너비"></div>
   <main>
     <div id="where" hidden></div>
-    <div id="terms"><div id="empty">왼쪽 위의 [+ 워크스페이스]로 워크스페이스를 만들고, 워크스페이스 이름 줄의 +로 세션이나 항목을 추가하세요.</div></div>
+    <div id="terms"><div id="empty">왼쪽 목록에서 루트의 +로 바로 시작하거나, [+ 워크스페이스]로 업무마다 워크스페이스를 만드세요.</div></div>
     <div id="composer" hidden>
       <div id="composer-grip" title="드래그: 높이 조절 · 더블클릭: 기본 높이"></div>
       <div id="composer-body">
@@ -51,7 +51,7 @@
     </div>
     <div id="shots" hidden></div>
     <footer id="status">
-      <span id="status-text"></span><span id="status-model" title="모델 · effort · 컨텍스트 사용률"></span><span id="status-mode"></span><span id="status-limits"></span>
+      <span id="status-text"></span><span id="status-model" title="모델 · 추론 강도 · 컨텍스트 사용률"></span><span id="status-mode"></span><span id="status-limits"></span>
     </footer>
   </main>
   <aside id="diff" class="side" hidden>
@@ -75,7 +75,7 @@
   <dialog id="restarting">
     <b>새 버전으로 다시 시작하는 중입니다</b>
     <progress></progress>
-    <p>새 창이 뜰 때까지 잠시 기다려 주세요.</p>
+    <p>새 창이 열릴 때까지 잠시 기다려 주세요.</p>
     <p class="dim">처음 실행할 때는 Windows 검사로 수십 초 걸릴 수 있습니다.</p>
   </dialog>
   <dialog id="ask">

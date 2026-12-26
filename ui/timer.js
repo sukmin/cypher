@@ -223,7 +223,7 @@ export function addTimer({ at, kind = 'timer', label = '' }, now = Date.now()) {
   if (at - now < 1000) return { ok: false, reason: '1초 뒤부터 맞출 수 있습니다.' };
   if (at - now > DAY_MS) return { ok: false, reason: '24시간 이내로만 맞출 수 있습니다.' };
   list = load(); // 다른 창이 맞춘 것을 지우지 않게, 저장된 목록에 더한다.
-  if (list.length >= MAX_TIMERS) return { ok: false, reason: `한꺼번에 ${MAX_TIMERS}개까지 맞춰 둘 수 있습니다. 필요 없는 것을 지우고 다시 맞추세요.` };
+  if (list.length >= MAX_TIMERS) return { ok: false, reason: `한꺼번에 ${MAX_TIMERS}개까지 맞춰 둘 수 있습니다. 필요 없는 것을 삭제하고 다시 맞추세요.` };
   const entry = {
     id: `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`, at: Math.round(at), made: now,
     kind: kind === 'alarm' ? 'alarm' : 'timer', label: String(label ?? '').trim().slice(0, 200),
@@ -266,7 +266,7 @@ export function showTimers() {
         ...(entry.label ? [make('span', 'timer-label', entry.label)] : []),
       );
       const remove = make('button', 'close', '×');
-      remove.title = '이 타이머·알람 지우기';
+      remove.title = '이 타이머·알람 삭제';
       remove.onclick = () => { removeTimer(entry.id); draw(); };
       row.append(text, remove);
       return row;
@@ -310,7 +310,7 @@ export function showTimers() {
     row.append(make('span', '', caption), input, go);
     return { row, input };
   };
-  const span = line('타이머', '예: 25 (분) · 1시간 30분 · 90초 · 1:30', '숫자만 적으면 분', '시작', (text) => {
+  const span = line('타이머', '예: 25 (분) · 1시간 30분 · 90초 · 1:30', '숫자만 입력하면 분', '시작', (text) => {
     const ms = parseSpan(text);
     if (ms == null) { problem.textContent = '시간을 읽지 못했습니다. 예: 25 (분), 1시간 30분, 90초, 1:30'; return false; }
     return set(Date.now() + ms, 'timer');

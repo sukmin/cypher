@@ -78,12 +78,12 @@ async function restore(info, record) {
 
 /** 기록 하나를 지울지 묻고 지운다. 지웠으면 참. */
 async function remove(info) {
-  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 지울까요?\n보관해 둔 메모·TODO의 글도 함께 지워집니다.`)) return false;
+  if (!confirm(`삭제한 워크스페이스 "${info.name}"의 기록을 삭제할까요?\n보관한 메모·TODO의 내용도 함께 삭제됩니다.`)) return false;
   try {
     await api.invoke('history_remove', { id: info.id });
     return true;
   } catch (err) {
-    api.setStatus(`기록을 지우지 못했습니다: ${err}`);
+    api.setStatus(`기록을 삭제하지 못했습니다: ${err}`);
     return false;
   }
 }
@@ -126,7 +126,7 @@ async function showRecord(info) {
   const revive = make('button', 'row add', '워크스페이스로 복원…');
   revive.disabled = !items.length;
   revive.onclick = () => { close(); restore(info, record); };
-  const erase = make('button', 'row add history-erase', '이 기록 지우기…');
+  const erase = make('button', 'row add history-erase', '이 기록 삭제…');
   erase.onclick = async () => { if (await remove(info)) { close(); showHistory(); } };
   const folder = typeof record.folder === 'string' && record.folder ? record.folder : '';
   const close = openPopup(`삭제한 워크스페이스: ${info.name}`, [
@@ -152,7 +152,7 @@ export async function showHistory() {
     open.title = `${info.folder ? `폴더: ${info.folder}\n` : ''}${when(info.until, true)}까지 보관`;
     open.onclick = () => { close(); showRecord(info); };
     const erase = make('button', 'close', '×');
-    erase.title = '이 기록 지우기';
+    erase.title = '이 기록 삭제';
     erase.onclick = async () => { if (await remove(info)) { close(); showHistory(); } };
     row.append(open, make('span', 'row-note', `${when(info.deleted)} 삭제`), erase);
     return row;
@@ -161,6 +161,6 @@ export async function showHistory() {
     ...rows,
     make('p', 'note', list.length
       ? '삭제한 워크스페이스는 3년 동안 보관됩니다. 누르면 내용을 보고 복원할 수 있습니다.'
-      : '삭제한 워크스페이스가 없습니다. 삭제한 워크스페이스는 여기에 3년 동안 남습니다.'),
+      : '삭제한 워크스페이스가 없습니다. 삭제한 워크스페이스는 여기에 3년 동안 보관됩니다.'),
   ]);
 }

@@ -20,7 +20,7 @@ const SYMBOL = {
   1: ['module', '파일'], 2: ['module', '모듈'], 3: ['module', '네임스페이스'], 4: ['module', '패키지'], 5: ['class', '클래스'], 6: ['method', '메서드'],
   7: ['field', '속성'], 8: ['field', '필드'], 9: ['constructor', '생성자'], 10: ['enum', '열거형'], 11: ['trait', '트레이트'], 12: ['function', '함수'],
   13: ['variable', '변수'], 14: ['constant', '상수'], 15: ['constant', '문자열'], 16: ['constant', '숫자'], 17: ['constant', '불리언'], 18: ['variable', '배열'],
-  19: ['impl', 'impl'], 20: ['field', '키'], 21: ['constant', 'null'], 22: ['variant', '배리언트'], 23: ['struct', '구조체'], 24: ['field', '이벤트'],
+  19: ['impl', 'impl'], 20: ['field', '키'], 21: ['constant', 'null'], 22: ['variant', '열거형 멤버'], 23: ['struct', '구조체'], 24: ['field', '이벤트'],
   25: ['function', '연산자'], 26: ['type', '타입 매개변수'],
 };
 const ICONS = {
@@ -191,17 +191,17 @@ export function createNav(ide) {
     const tab = ide.tabOf(view);
     const spec = GOTO[kind];
     if (!lsp || !tab) { status('분석 서버가 준비되지 않았습니다.'); return; }
-    if (!caps()[spec.cap]) { status(`분석 서버가 ${spec.name}로 가기를 지원하지 않습니다.`); return; }
+    if (!caps()[spec.cap]) { status(`분석 서버가 ${spec.name} 위치로 이동하는 기능을 지원하지 않습니다.`); return; }
     if (!lsp.isOpen(tab.uri)) { status('이 파일은 분석하지 않습니다.'); return; }
     let result;
     try {
       result = await lsp.requestFor(tab.uri, spec.method, { textDocument: { uri: tab.uri }, position: toPosition(view.state.doc, pos) }, { timeout: 15000 });
     } catch (err) {
-      if (!(err instanceof StaleError) && err?.code !== CODES.RequestCancelled) status(`${spec.name}를 찾지 못했습니다: ${err?.message || err}`);
+      if (!(err instanceof StaleError) && err?.code !== CODES.RequestCancelled) status(`${spec.name} 위치를 찾지 못했습니다: ${err?.message || err}`);
       return;
     }
     const found = locationsOf(result, toPath);
-    if (!found.length) { status(ide.analyzing() ? `아직 분석하는 중이라 ${spec.name}를 찾지 못했습니다. 끝난 뒤에 다시 해 보세요.` : `${spec.name}를 찾지 못했습니다.`); return; }
+    if (!found.length) { status(ide.analyzing() ? `아직 분석하는 중이라 ${spec.name} 위치를 찾지 못했습니다. 끝난 뒤에 다시 시도하세요.` : `${spec.name} 위치를 찾지 못했습니다.`); return; }
     if (found.length === 1) { await jump(found[0]); return; }
     // 여럿이면 고른다(트레이트의 구현 등).
     const word = view.state.wordAt(pos);
@@ -298,7 +298,7 @@ export function createNav(ide) {
     const make = ide.make;
     const rows = [];
     if (!refs) {
-      rows.push(make('div', 'rust-prob-none', '사용처 찾기(Shift+F12, Alt+F7)의 결과가 여기에 보입니다.'));
+      rows.push(make('div', 'rust-prob-none', '사용처 찾기(Shift+F12, Alt+F7)의 결과가 여기에 표시됩니다.'));
       node.replaceChildren(...rows);
       return;
     }
@@ -306,7 +306,7 @@ export function createNav(ide) {
     const counts = new Map(); // 파일 → 그 파일의 사용처 수(파일마다 전체를 다시 세지 않게 한 번에 센다)
     for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
     const head = make('div', 'rust-ref-head');
-    head.append(make('b', '', refs.title), make('span', 'rust-dim', refs.hits.length ? `${refs.hits.length}곳 · 파일 ${counts.size}개${refs.cut ? ' (많아서 앞의 것만 보입니다)' : ''}` : refs.note));
+    head.append(make('b', '', refs.title), make('span', 'rust-dim', refs.hits.length ? `${refs.hits.length}곳 · 파일 ${counts.size}개${refs.cut ? ' (많아서 앞의 것만 표시합니다)' : ''}` : refs.note));
     rows.push(head);
     let last = '';
     for (const [index, hit] of refs.hits.entries()) {

@@ -30,7 +30,7 @@ use tauri::ipc::Channel;
 const MAX_ROUNDS: usize = 60;
 /// 한 응답에서 받을 토큰의 한도(같은 말을 끝없이 되풀이하는 것을 막는다).
 const MAX_OUTPUT: u64 = 16_384;
-const LOOPED: &str = "같은 도구를 되풀이해 불러 멈췄습니다. 요청을 다르게 적거나 더 큰 모델을 써 보세요.";
+const LOOPED: &str = "같은 도구를 반복해서 호출해 중지했습니다. 요청을 바꾸거나 더 큰 모델을 사용해 보세요.";
 const MAX_READ: u64 = 10 << 20;
 const MAX_MESSAGE: usize = 200_000;
 const COMMAND_WAIT: u64 = 120;
@@ -131,7 +131,7 @@ impl Chat {
         let done: Vec<&String> = self.log[at..].iter().filter_map(|entry| match entry { Entry::Tool { id, .. } => Some(id), _ => None }).collect();
         let missing: Vec<Call> = calls.iter().filter(|call| !done.contains(&&call.id)).cloned().collect();
         let end = at + 1 + self.log[at + 1..].iter().take_while(|entry| matches!(entry, Entry::Tool { .. })).count();
-        let entries = missing.into_iter().map(|call| Entry::Tool { id: call.id, name: call.name, ok: false, text: "앱이 꺼져 끝났는지 알 수 없습니다. 파일을 고치거나 명령을 실행하던 중이었으면 먼저 확인하세요.".into(), view: View { note: "앱이 꺼져 끝났는지 알 수 없음".into(), ..View::default() } });
+        let entries = missing.into_iter().map(|call| Entry::Tool { id: call.id, name: call.name, ok: false, text: "앱이 꺼져 끝났는지 알 수 없습니다. 파일을 고치거나 명령을 실행하던 중이었으면 먼저 확인하세요.".into(), view: View { note: "앱이 종료되어 완료 여부를 알 수 없음".into(), ..View::default() } });
         self.log.splice(end..end, entries.collect::<Vec<_>>());
     }
 
@@ -653,7 +653,7 @@ fn perform(live: &Live, work: Work, budget: u64) -> Outcome {
                 crate::memo::write_safely(&place.path, &after).map_err(|e| format!("{}을(를) 쓰지 못했습니다: {e}", place.name))?;
                 let (plus, minus) = (rows.iter().filter(|row| row.mark == '+').count(), rows.iter().filter(|row| row.mark == '-').count());
                 let note = if fresh { format!("새 파일, {plus}줄") } else { format!("{plus}줄 추가, {minus}줄 삭제{}", if mixed { ", 줄 끝을 하나로 맞춤" } else { "" }) };
-                Ok(Outcome { ok: true, text: format!("{}을(를) {}. {note}", place.name, if fresh { "만들었습니다" } else { "고쳤습니다" }), view: View { note, rows, ..View::default() } })
+                Ok(Outcome { ok: true, text: format!("{}을(를) {}. {note}", place.name, if fresh { "만들었습니다" } else { "수정했습니다" }), view: View { note, rows, ..View::default() } })
             }
             Work::Run { command, wait } => {
                 let done = run_command(live, &command, wait, false)?;
@@ -729,7 +729,7 @@ fn run_command(live: &Live, command: &str, wait: u64, mine: bool) -> Result<Ran,
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("PowerShell을 띄우지 못했습니다: {e}"))?;
+        .map_err(|e| format!("PowerShell을 시작하지 못했습니다: {e}"))?;
     let job = job::Job::holding(&child).map(Arc::new);
     *lock(&live.job) = job.clone();
     let kept: Arc<Mutex<Kept>> = Arc::default();
@@ -1007,11 +1007,11 @@ fn work(live: &Live) -> Result<(), String> {
         live.tell(json!({ "type": "meta", "used": reply.used, "context": server.context, "speed": reply.speed }));
         if calls.is_empty() {
             if cut {
-                live.push(Entry::Note { text: "답이 너무 길어 끊었습니다. 이어서 하려면 \"계속\"이라고 보내 주세요.".into(), bad: false });
+                live.push(Entry::Note { text: "답변이 너무 길어 중단했습니다. 이어서 하려면 \"계속\"이라고 보내 주세요.".into(), bad: false });
             } else if looped {
                 live.push(Entry::Note { text: LOOPED.into(), bad: false });
             } else if empty {
-                live.push(Entry::Note { text: "모델이 빈 답을 보냈습니다. 다시 물어보거나 다른 모델로 바꿔 주세요.".into(), bad: true });
+                live.push(Entry::Note { text: "모델이 빈 답변을 보냈습니다. 다시 요청하거나 다른 모델로 바꿔 주세요.".into(), bad: true });
             }
             return Ok(());
         }
@@ -1034,7 +1034,7 @@ fn work(live: &Live) -> Result<(), String> {
             }
         }
     }
-    live.push(Entry::Note { text: format!("도구를 {MAX_ROUNDS}번 써서 멈췄습니다. 이어서 하려면 \"계속\"이라고 보내 주세요."), bad: false });
+    live.push(Entry::Note { text: format!("도구를 {MAX_ROUNDS}번 사용해 중지했습니다. 이어서 하려면 \"계속\"이라고 보내 주세요."), bad: false });
     Ok(())
 }
 
@@ -1047,7 +1047,7 @@ fn use_tool(live: &Live, call: &Call, budget: u64, repeated: bool) -> Result<boo
     let failed = |e: String, title: String| Outcome { ok: false, text: format!("오류: {e}"), view: View { title, note: e, ..View::default() } };
     let given: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
     let rough = ["path", "command", "pattern"].iter().find_map(|key| given[key].as_str()).map(|text| core::clip(text, 300)).unwrap_or_default();
-    let declined = |title: String| Outcome { ok: false, text: "사용자가 거절했습니다. 다른 방법으로 시도하지 말고 사용자의 말을 기다리세요.".into(), view: View { title, note: "거절함".into(), ..View::default() } };
+    let declined = |title: String| Outcome { ok: false, text: "사용자가 거부했습니다. 다른 방법으로 시도하지 말고 사용자의 말을 기다리세요.".into(), view: View { title, note: "거부함".into(), ..View::default() } };
     let mode_now = || lock(&live.chat).mode;
     let mut gate = |place: &Place| -> Result<(), Halt> {
         if mode_now() == Mode::Plan {
@@ -1173,7 +1173,7 @@ fn begin(live: &Arc<Live>, job: impl FnOnce(&Live) -> Result<(), String> + Send 
         let began = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&live))).unwrap_or_else(|_| {
             lock(&live.chat).mend();
-            Err("예상하지 못한 오류로 멈췄습니다.".into())
+            Err("예상하지 못한 오류로 중지되었습니다.".into())
         });
         // 도중에 멈췄으면 그때까지 쓴 글을 남긴다.
         let (text, think) = { let mut now = lock(&live.now); now.asking = None; now.status.clear(); (std::mem::take(&mut now.text), std::mem::take(&mut now.think)) };
@@ -1296,7 +1296,7 @@ pub async fn llm_send(chat: String, text: String, files: Vec<String>) -> Result<
         let live = live(&chat)?;
         let text = text.trim().to_string();
         if text.is_empty() || text.len() > MAX_MESSAGE {
-            return Err(if text.is_empty() { "보낼 글이 없습니다." } else { "글이 너무 깁니다. 파일로 저장해 @로 넣어 주세요." }.into());
+            return Err(if text.is_empty() { "보낼 내용이 없습니다." } else { "글이 너무 깁니다. 파일로 저장해 @로 넣어 주세요." }.into());
         }
         let budget = (llm::context_size() / 6).clamp(1000, 12_000);
         let mut extra = String::new();
@@ -1362,8 +1362,8 @@ pub fn llm_answer(chat: String, id: String, choice: String) -> Result<(), String
     let live = live(&chat)?;
     let answer = lock(&live.answer);
     match answer.as_ref() {
-        Some((asked, sender)) if *asked == id => sender.send(choice).map_err(|_| "이미 끝난 물음입니다.".to_string()),
-        _ => Err("이미 끝난 물음입니다.".into()),
+        Some((asked, sender)) if *asked == id => sender.send(choice).map_err(|_| "이미 처리된 확인 요청입니다.".to_string()),
+        _ => Err("이미 처리된 확인 요청입니다.".into()),
     }
 }
 

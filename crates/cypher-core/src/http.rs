@@ -485,7 +485,7 @@ fn tokens(text: &str) -> Result<Vec<&str>, String> {
             Some(quoted) => {
                 let end = quoted.find('"').ok_or("닫는 따옴표가 없습니다")? + 2;
                 if rest[end..].chars().next().is_some_and(|c| !c.is_whitespace()) {
-                    return Err("따옴표로 감싼 값 뒤에 다른 글자가 붙어 있습니다(인자는 공백으로 구분합니다)".into());
+                    return Err("따옴표로 감싼 값 뒤에 다른 문자가 붙어 있습니다(인자는 공백으로 구분합니다)".into());
                 }
                 end
             }
@@ -578,7 +578,7 @@ impl<'a> Scope<'a> {
                     // 변수가 서로를 여러 번 부르면 단계마다 곱으로 불어난다(10번씩 10단이면 10^10배).
                     // 깊이만으로는 막지 못하므로 채운 글의 길이에 한도를 두고, 넘으면 남은 것은 채우지 않는다.
                     if out.len() > MAX_EXPANDED {
-                        let problem = format!("값을 채운 결과가 너무 깁니다({}MB까지). 변수가 서로를 여러 번 불러 길어지지 않았는지 확인하세요", MAX_EXPANDED >> 20);
+                        let problem = format!("값을 채운 결과가 너무 깁니다({}MB까지). 변수가 서로를 반복해서 참조하지 않는지 확인하세요", MAX_EXPANDED >> 20);
                         if !self.problems.contains(&problem) {
                             self.problems.push(problem);
                         }
@@ -657,7 +657,7 @@ impl<'a> Scope<'a> {
     fn builtin(&mut self, name: &str, rest: &str, depth: usize) -> Result<String, String> {
         let args = tokens(rest)?;
         let count = |min: usize, max: usize, usage: &str| {
-            if (min..=max).contains(&args.len()) { Ok(()) } else { Err(format!("쓰는 법: {{{{${usage}}}}}")) }
+            if (min..=max).contains(&args.len()) { Ok(()) } else { Err(format!("사용법: {{{{${usage}}}}}")) }
         };
         let url = |scope: &Self| scope.url.clone().ok_or_else(|| "이 위치에서는 아직 쓸 수 없는 값입니다".to_string());
         match name {

@@ -3,11 +3,13 @@
 //! - Claude Code와는 아무것도 함께 쓰지 않는다: `claude` 프로그램을 부르지 않고 `~/.claude`의 설정·로그인·기록을 읽거나 쓰지 않는다.
 //! - 엔진은 `cypher.exe` 옆의 `cypher-llm` 폴더(배포 묶음에 들어 있다)에서 찾고, 없으면 사용자가 버튼을 누를 때 GitHub에서 받아
 //!   sha256을 확인한 뒤 `%LOCALAPPDATA%\cypher\llm\engine\<판>`에 푼다. Vulkan 판이라 NVIDIA·AMD·Intel 그래픽에서 돌고, 그래픽 장치가 없으면 CPU로 돈다.
-//! - 모델은 싣지 않는다. 사용자가 고른 것만 받는다. 목록의 모델(`CATALOG`)은 허깅페이스의 정해 둔 판(revision)에서 받고 크기와 sha256을 확인한다. 받다 멈추면 이어 받는다.
+//! - 모델은 싣지 않는다. 사용자가 고른 것만 받는다. 추천 모델(`CATALOG`)은 정해 둔 판에서, 인기 목록과 검색의 모델(`llm_hub.rs`)은
+//!   허깅페이스가 알려 준 판에서 받고, 크기와 sha256을 확인한다. 받다 멈추면 이어 받는다.
 //! - 서버(`llama-server`)는 하나만 띄운다: 127.0.0.1의 빈 포트에, 실행할 때마다 새로 만든 키로. 앱이 어떻게 끝나든 함께 끝나게 묶고(Job),
 //!   한동안 쓰지 않으면 내려 그래픽 메모리를 돌려준다. 모델 서버는 인터넷에 나가지 않는다(`--offline`).
 
 use crate::java_ide::unzip;
+use crate::llm_hub;
 use crate::rust_ide::{blocking, err, job, lock, CREATE_NO_WINDOW};
 use cypher_core::llm::{self as core, Device};
 use serde::{Deserialize, Serialize};
@@ -31,7 +33,7 @@ pub const FOLDER: &str = "cypher-llm";
 const PROGRAM: &str = "llama-server.exe";
 
 /// 받아 쓰는 llama.cpp의 판·주소·크기·sha256(2026-12-26에 GitHub 릴리즈의 값과 받은 파일로 확인).
-const ENGINE_VERSION: &str = "b13718";
+pub const ENGINE_VERSION: &str = "b13718";
 const ENGINE_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-vulkan-x64.zip";
 const ENGINE_SIZE: u64 = 31_191_918;
 const ENGINE_SHA256: &str = "5d23e70dfc05201518b05ec7d5b3f475c8a068febf9faf86e79d6d717597f5af";
@@ -39,14 +41,14 @@ const MAX_ENGINE: u64 = 400 << 20;
 /// 한 응답에서 생각에 쓸 토큰의 한도.
 const MAX_THINK: &str = "2048";
 
-struct ModelFile {
-    /// 저장소 안의 경로. 저장하는 이름은 마지막 조각.
+struct FixedFile {
     path: &'static str,
     size: u64,
     sha256: &'static str,
 }
 
-struct Model {
+/// 추천 모델 하나.
+struct Fixed {
     id: &'static str,
     name: &'static str,
     maker: &'static str,
@@ -54,19 +56,67 @@ struct Model {
     repo: &'static str,
     revision: &'static str,
     /// 나뉜 모델이면 여럿(첫 파일을 연다).
-    files: &'static [ModelFile],
+    files: &'static [FixedFile],
     license: &'static str,
     note: &'static str,
     /// 전문가 혼합(MoE) 모델: 그래픽 메모리를 넘쳐 일부를 CPU로 돌려도 쓸 만하다.
     sparse: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelFile {
+    /// 저장소 안의 경로. 저장하는 이름은 마지막 조각.
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// 받을 수 있거나 받은 모델 하나.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    pub maker: String,
+    pub repo: String,
+    pub revision: String,
+    pub files: Vec<ModelFile>,
+    pub license: String,
+    pub note: String,
+    pub sparse: bool,
+    /// 모델 폴더 안에서 파일을 두는 폴더. 추천 모델은 빈 글(바로 그 폴더).
+    pub folder: String,
+    /// 어느 저장소의 어떤 크기인지(툴팁).
+    pub detail: String,
+}
+
+impl From<&Fixed> for Model {
+    fn from(fixed: &Fixed) -> Model {
+        Model {
+            id: fixed.id.into(),
+            name: fixed.name.into(),
+            maker: fixed.maker.into(),
+            repo: fixed.repo.into(),
+            revision: fixed.revision.into(),
+            files: fixed.files.iter().map(|file| ModelFile { path: file.path.into(), size: file.size, sha256: file.sha256.into() }).collect(),
+            license: fixed.license.into(),
+            note: fixed.note.into(),
+            sparse: fixed.sparse,
+            folder: String::new(),
+            detail: fixed.repo.into(),
+        }
+    }
+}
+
 impl Model {
     fn size(&self) -> u64 {
         self.files.iter().map(|file| file.size).sum()
     }
-    fn file_name(&self, index: usize) -> &'static str {
-        self.files[index].path.rsplit('/').next().unwrap_or(self.files[index].path)
+    fn file_name(&self, index: usize) -> &str {
+        self.files[index].path.rsplit('/').next().unwrap_or(&self.files[index].path)
+    }
+    /// `dir`(모델 폴더)에서 이 모델의 파일이 놓이는 곳.
+    fn home(&self, dir: &Path) -> PathBuf {
+        if self.folder.is_empty() { dir.to_path_buf() } else { dir.join(&self.folder) }
     }
     fn page(&self) -> String {
         format!("https://huggingface.co/{}", self.repo)
@@ -78,135 +128,165 @@ pub const DEFAULT_MODEL: &str = "qwen3.5-4b";
 
 /// 고를 수 있는 모델: 기본 모델과, 허깅페이스에서 많이 받는 것 가운데 만든 곳이 분명하고 도구를 쓸 줄 아는 것.
 /// 2026-12-26에 허깅페이스 API로 판·크기·sha256·라이선스를 확인했다. 크기가 작은 것부터 적는다.
-const CATALOG: &[Model] = &[
-    Model {
+const CATALOG: &[Fixed] = &[
+    Fixed {
         id: DEFAULT_MODEL,
         name: "Qwen3.5 4B",
         maker: "Alibaba",
         repo: "unsloth/Qwen3.5-4B-GGUF",
         revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
-        files: &[ModelFile { path: "Qwen3.5-4B-UD-IQ3_XXS.gguf", size: 1_949_047_968, sha256: "00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40" }],
+        files: &[FixedFile { path: "Qwen3.5-4B-UD-IQ3_XXS.gguf", size: 1_949_047_968, sha256: "00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40" }],
         license: "Apache 2.0",
         note: "작고 빠름. 간단한 질문과 작은 수정",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "gemma-4-e4b",
         name: "Gemma 4 E4B",
         maker: "Google",
         repo: "google/gemma-4-E4B-it-qat-q4_0-gguf",
         revision: "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
-        files: &[ModelFile { path: "gemma-4-E4B_q4_0-it.gguf", size: 5_154_941_280, sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee" }],
+        files: &[FixedFile { path: "gemma-4-E4B_q4_0-it.gguf", size: 5_154_941_280, sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee" }],
         license: "Apache 2.0",
         note: "노트북에도 맞는 크기",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "qwen3.5-9b",
         name: "Qwen3.5 9B",
         maker: "Alibaba",
         repo: "unsloth/Qwen3.5-9B-GGUF",
         revision: "3885219b6810b007914f3a7950a8d1b469d598a5",
-        files: &[ModelFile { path: "Qwen3.5-9B-Q4_K_M.gguf", size: 5_680_522_464, sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8" }],
+        files: &[FixedFile { path: "Qwen3.5-9B-Q4_K_M.gguf", size: 5_680_522_464, sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8" }],
         license: "Apache 2.0",
         note: "기본 모델보다 정확함",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "ornith-1.5-9b",
         name: "Ornith 1.5 9B",
         maker: "Ornith AI",
         repo: "ornith-ai/Ornith-1.5-9B-GGUF",
         revision: "abdd624b12ebf020b767fff532ff44fe552b28c3",
-        files: &[ModelFile { path: "Ornith-1.5-9B-Q4_K_M.gguf", size: 5_780_090_816, sha256: "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6" }],
+        files: &[FixedFile { path: "Ornith-1.5-9B-Q4_K_M.gguf", size: 5_780_090_816, sha256: "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6" }],
         license: "MIT",
         note: "코딩 작업용",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "gemma-4-12b",
         name: "Gemma 4 12B",
         maker: "Google",
         repo: "google/gemma-4-12B-it-qat-q4_0-gguf",
         revision: "29d097773436b69ff9feafd636ab4cf873786537",
-        files: &[ModelFile { path: "gemma-4-12b-it-qat-q4_0.gguf", size: 6_975_879_296, sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b" }],
+        files: &[FixedFile { path: "gemma-4-12b-it-qat-q4_0.gguf", size: 6_975_879_296, sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b" }],
         license: "Apache 2.0",
         note: "그래픽 메모리 12GB용",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "gpt-oss-20b",
         name: "gpt-oss 20B",
         maker: "OpenAI",
         repo: "ggml-org/gpt-oss-20b-GGUF",
         revision: "41e8a94d15d62070b36cf4553a0250717ecf46b8",
-        files: &[ModelFile { path: "gpt-oss-20b-MXFP4.gguf", size: 12_109_566_624, sha256: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901" }],
+        files: &[FixedFile { path: "gpt-oss-20b-MXFP4.gguf", size: 12_109_566_624, sha256: "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901" }],
         license: "Apache 2.0",
         note: "그래픽 메모리 16GB용",
         sparse: true,
     },
-    Model {
+    Fixed {
         id: "gemma-4-26b",
         name: "Gemma 4 26B A4B",
         maker: "Google",
         repo: "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
         revision: "d1c082be9cf3c8a514acf63b8761f4b41935842e",
-        files: &[ModelFile { path: "gemma-4-26B_q4_0-it.gguf", size: 14_439_363_584, sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d" }],
+        files: &[FixedFile { path: "gemma-4-26B_q4_0-it.gguf", size: 14_439_363_584, sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d" }],
         license: "Apache 2.0",
         note: "크기에 비해 빠름",
         sparse: true,
     },
-    Model {
+    Fixed {
         id: "muse-glimmer-1.5-30b",
         name: "Muse Glimmer 1.5 30B",
         maker: "Meta",
         repo: "meta-models/Muse-Glimmer-1.5-30B-GGUF",
         revision: "916bf4e6737f6e99751310a7d4c569f21da516aa",
-        files: &[ModelFile { path: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", size: 15_686_273_440, sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91" }],
+        files: &[FixedFile { path: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", size: 15_686_273_440, sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91" }],
         license: "Apache 2.0",
         note: "그래픽 메모리 24GB용",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "qwen3.8-27b",
         name: "Qwen3.8 27B",
         maker: "Alibaba",
         repo: "unsloth/Qwen3.8-27B-GGUF",
         revision: "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
-        files: &[ModelFile { path: "Qwen3.8-27B-UD-Q4_K_M.gguf", size: 16_564_259_744, sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529" }],
+        files: &[FixedFile { path: "Qwen3.8-27B-UD-Q4_K_M.gguf", size: 16_564_259_744, sha256: "1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529" }],
         license: "Apache 2.0",
         note: "코딩에 강함. 그래픽 메모리 24GB용",
         sparse: false,
     },
-    Model {
+    Fixed {
         id: "inkling-2-mini",
         name: "Inkling 2 Mini",
         maker: "Thinking Machines",
         repo: "unsloth/Inkling-2-Mini-GGUF",
         revision: "8078d149286eec7193795413b9e0643da6d11fa1",
-        files: &[ModelFile { path: "Inkling-2-Mini-UD-Q4_K_M.gguf", size: 16_610_544_608, sha256: "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae" }],
+        files: &[FixedFile { path: "Inkling-2-Mini-UD-Q4_K_M.gguf", size: 16_610_544_608, sha256: "78fcedcf93c5d1bfe83e225513b71392bb52259be0eaa5f8899c856a2e5834ae" }],
         license: "Apache 2.0",
         note: "크기에 비해 빠름. 메모리 32GB용",
         sparse: true,
     },
-    Model {
+    Fixed {
         id: "qwen4-35b",
         name: "Qwen4 35B A3B",
         maker: "Alibaba",
         repo: "unsloth/Qwen4-35B-A3B-GGUF",
         revision: "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
         files: &[
-            ModelFile { path: "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf", size: 16_161_538_144, sha256: "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406" },
-            ModelFile { path: "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
+            FixedFile { path: "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf", size: 16_161_538_144, sha256: "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406" },
+            FixedFile { path: "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf", size: 11_520_258_240, sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4" },
         ],
         license: "Apache 2.0",
-        note: "허깅페이스에서 가장 많이 받는 모델. 메모리 32GB 이상",
+        note: "크기에 비해 빠름. 메모리 32GB 이상",
         sparse: true,
     },
 ];
 
-fn catalog(id: &str) -> Option<&'static Model> {
-    CATALOG.iter().find(|model| model.id == id)
+static FIXED: LazyLock<Vec<Model>> = LazyLock::new(|| CATALOG.iter().map(Model::from).collect());
+
+/// 인기 목록이나 검색에서 골라 받은(받고 있는) 모델의 기록. 추천 모델은 표에 있으므로 적지 않는다.
+fn records() -> Vec<Model> {
+    let read = || -> Option<Vec<Model>> { serde_json::from_slice(&fs::read(local_dir().ok()?.join("fetched.json")).ok()?).ok() };
+    read().unwrap_or_default().into_iter().filter(llm_hub::is_safe).collect()
+}
+
+fn change_records(change: impl FnOnce(&mut Vec<Model>)) -> Result<(), String> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = lock(&WRITING);
+    let mut now = records();
+    change(&mut now);
+    let dir = local_dir()?;
+    fs::create_dir_all(&dir).map_err(err)?;
+    crate::memo::write_safely(&dir.join("fetched.json"), &serde_json::to_vec_pretty(&now).map_err(err)?)
+}
+
+/// 화면에 보인 인기 목록과 검색 결과. 화면은 id만 보내므로, 여기 있는 것만 받을 수 있다.
+static OFFERS: LazyLock<Mutex<HashMap<String, Model>>> = LazyLock::new(Default::default);
+
+fn offer(models: &[Model]) {
+    let mut offers = lock(&OFFERS);
+    if offers.len() > 1000 {
+        offers.clear();
+    }
+    offers.extend(models.iter().map(|model| (model.id.clone(), model.clone())));
+}
+
+/// 추천 모델이거나 앞서 고른 모델.
+fn catalog(id: &str) -> Option<Model> {
+    FIXED.iter().find(|model| model.id == id).cloned().or_else(|| records().into_iter().find(|model| model.id == id))
 }
 
 // ───────────────────────── 폴더와 설정 ─────────────────────────
@@ -286,12 +366,14 @@ pub fn is_engine(dir: &Path) -> bool {
 /// 목록의 모델이 온전히 있는 폴더(모든 파일이 있고 크기가 맞다).
 fn catalog_place(model: &Model) -> Option<PathBuf> {
     let whole = |dir: &Path| {
+        let dir = model.home(dir);
         (0..model.files.len()).all(|index| fs::metadata(dir.join(model.file_name(index))).is_ok_and(|meta| meta.is_file() && meta.len() == model.files[index].size))
     };
     model_folder()
         .ok()
         .filter(|dir| whole(dir))
         .or_else(|| local_dir().ok().map(|dir| dir.join("models")).filter(|dir| whole(dir)))
+        .map(|dir| model.home(&dir))
 }
 
 /// 폴더에서 사용자가 받아 둔 모델 파일(`*.gguf`)을 찾는다. 나뉜 모델은 첫 파일만, 그림 읽기용 덧붙임 파일(mmproj)은 뺀다.
@@ -345,8 +427,8 @@ fn is_model_name(name: &str) -> bool {
 /// 모델의 번호(목록의 id이거나 사용자의 파일 경로)로 열 파일과 이름을 찾는다. 경로는 모델 폴더에서 찾은 것만 받는다.
 fn locate(id: &str) -> Result<(PathBuf, String), String> {
     if let Some(model) = catalog(id) {
-        let dir = catalog_place(model).ok_or_else(|| format!("{} 모델을 아직 받지 않았습니다.", model.name))?;
-        return Ok((dir.join(model.file_name(0)), model.name.to_string()));
+        let dir = catalog_place(&model).ok_or_else(|| format!("{} 모델을 아직 다운로드하지 않았습니다.", model.name))?;
+        return Ok((dir.join(model.file_name(0)), model.name.clone()));
     }
     let wanted = Path::new(id);
     let known = own_models(&model_folder()?).into_iter().map(|(path, _)| path).find(|path| crate::paths::same_place(path, wanted));
@@ -357,7 +439,9 @@ fn locate(id: &str) -> Result<(PathBuf, String), String> {
 
 /// 화면에 보일 모델 이름.
 pub fn model_name(id: &str) -> String {
-    catalog(id).map(|model| model.name.to_string()).unwrap_or_else(|| Path::new(id).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default())
+    // 받았다가 지운 모델은 기록이 없으므로 저장소의 이름으로 보인다.
+    let gone = || id.strip_prefix("hf:").and_then(|rest| rest.split(':').next()).map(llm_hub::title);
+    catalog(id).map(|model| model.name).or_else(gone).unwrap_or_else(|| Path::new(id).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 /// 그 폴더가 있는 드라이브에 남은 바이트.
@@ -378,10 +462,11 @@ fn free_space(dir: &Path) -> Option<u64> {
 pub struct ModelView {
     id: String,
     name: String,
-    maker: &'static str,
+    maker: String,
     size: u64,
-    license: &'static str,
-    note: &'static str,
+    license: String,
+    note: String,
+    detail: String,
     page: String,
     /// 받아 둔 파일(없으면 받지 않은 것).
     path: Option<String>,
@@ -413,6 +498,9 @@ pub struct LlmState {
     contexts: [u64; 5],
     /// 지금 메모리에 올라 있는 모델.
     loaded: Option<String>,
+    /// 인기 목록을 받은 때(유닉스 시각, 초. 없으면 0)와, 오래돼 새로 받아야 하는지.
+    hub_at: u64,
+    hub_old: bool,
 }
 
 /// 이 PC에서 돌 만한지 어림한다. 모델 파일에 컨텍스트와 계산에 쓰는 몫을 더해 견준다.
@@ -425,6 +513,55 @@ fn fit(size: u64, sparse: bool, gpu: u64, memory: u64) -> &'static str {
     } else {
         "no"
     }
+}
+
+/// 이 PC가 모델에 쓸 수 있는 것.
+struct Machine {
+    /// 엔진이 있어 그래픽 장치를 아는지.
+    known: bool,
+    gpu: u64,
+    memory: u64,
+}
+
+impl Machine {
+    fn look(fresh: bool) -> (Machine, Vec<Device>) {
+        let devices = devices(fresh);
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        // 여러 장이면 가장 큰 것으로 어림한다.
+        let gpu = devices.iter().map(|device| device.total).max().unwrap_or(0);
+        (Machine { known: engine_dir().is_some(), gpu, memory: system.total_memory() }, devices)
+    }
+    fn fit(&self, size: u64, sparse: bool) -> &'static str {
+        fit(size, sparse, self.gpu, self.memory)
+    }
+    fn shown_fit(&self, size: u64, sparse: bool) -> &'static str {
+        if self.known { self.fit(size, sparse) } else { "" }
+    }
+    fn view(&self, model: &Model, folder: &Path) -> ModelView {
+        let place = catalog_place(model);
+        let partial = if place.is_some() { 0 } else { partial_size(model, folder) };
+        ModelView {
+            id: model.id.clone(),
+            name: model.name.clone(),
+            maker: model.maker.clone(),
+            size: model.size(),
+            license: model.license.clone(),
+            note: model.note.clone(),
+            detail: model.detail.clone(),
+            page: model.page(),
+            removable: place.is_some() || partial > 0,
+            path: place.map(|dir| dir.join(model.file_name(0)).to_string_lossy().into_owned()),
+            partial,
+            fit: self.shown_fit(model.size(), model.sparse),
+            builtin: model.id == DEFAULT_MODEL,
+            fetching: lock(&FETCHES).contains_key(&model.id),
+        }
+    }
+}
+
+fn hub_file() -> Result<PathBuf, String> {
+    Ok(local_dir()?.join("popular.json"))
 }
 
 /// 명령의 출력. 드라이버가 멈춰 끝나지 않으면 20초 뒤 그만둔다.
@@ -481,53 +618,49 @@ fn engine_command(dir: &Path) -> Command {
 pub async fn llm_state(fresh: Option<bool>) -> Result<LlmState, String> {
     blocking(move || {
         let folder = model_folder()?;
-        let devices = devices(fresh == Some(true));
-        // 여러 장이면 가장 큰 것으로 어림한다.
-        let gpu = devices.iter().map(|device| device.total).max().unwrap_or(0);
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        let memory = system.total_memory();
-        let fetching = |id: &str| lock(&FETCHES).contains_key(id);
-        let known = engine_dir().is_some();
-        let fit = |size: u64, sparse: bool| if known { fit(size, sparse, gpu, memory) } else { "" };
-        let mut models: Vec<ModelView> = CATALOG
-            .iter()
-            .map(|model| {
-                let place = catalog_place(model);
-                let partial = if place.is_some() { 0 } else { partial_size(model, &folder) };
-                ModelView {
-                    id: model.id.into(),
-                    name: model.name.into(),
-                    maker: model.maker,
-                    size: model.size(),
-                    license: model.license,
-                    note: model.note,
-                    page: model.page(),
-                    removable: place.is_some(),
-                    path: place.map(|dir| dir.join(model.file_name(0)).to_string_lossy().into_owned()),
-                    partial,
-                    fit: fit(model.size(), model.sparse),
-                    builtin: model.id == DEFAULT_MODEL,
-                    fetching: fetching(model.id),
-                }
-            })
-            .collect();
+        let (machine, devices) = Machine::look(fresh == Some(true));
+        let records = records();
+        let (popular, hub_at, hub_old) = llm_hub::popular(&hub_file()?, &|size, sparse| machine.fit(size, sparse));
+        offer(&popular);
+        let selected = default_model();
+        let view = |model: &Model| machine.view(model, &folder);
+        let kept = |view: &ModelView| view.path.is_some() || view.partial > 0 || view.fetching;
+        let fixed_of = |model: &Model| FIXED.iter().find(|fixed| llm_hub::key(&fixed.repo) == llm_hub::key(&model.repo));
+        // 기본 모델, 골라 받은 모델, 인기순. 인기 목록에 추천 모델이 있으면 확인해 둔 추천 모델의 것을 보인다.
+        let mut models: Vec<ModelView> = FIXED.iter().filter(|model| model.id == DEFAULT_MODEL).map(view).collect();
+        models.extend(records.iter().map(view).filter(kept));
+        for model in &popular {
+            let shown = view(fixed_of(model).unwrap_or(model));
+            // 같은 저장소의 다른 크기를 이미 받았으면 그것만 보인다.
+            if !models.iter().any(|known| known.id == shown.id || known.page == shown.page) {
+                models.push(shown);
+            }
+        }
+        // 목록을 받지 못했으면 추천 모델을 모두, 받았으면 거기 없는 추천 모델은 받아 둔 것만 보인다.
+        for model in FIXED.iter() {
+            let shown = view(model);
+            if !models.iter().any(|known| known.id == shown.id) && (popular.is_empty() || kept(&shown) || shown.id == selected) {
+                models.push(shown);
+            }
+        }
+        let known: Vec<PathBuf> = models.iter().filter_map(|model| model.path.as_ref().map(PathBuf::from)).collect();
         for (path, size) in own_models(&folder) {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if CATALOG.iter().any(|model| model.file_name(0).eq_ignore_ascii_case(&name) && catalog_place(model).is_some()) {
+            if known.iter().any(|known| crate::paths::same_place(known, &path)) {
                 continue;
             }
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             models.push(ModelView {
                 id: path.to_string_lossy().into_owned(),
                 name: name.trim_end_matches(".gguf").to_string(),
-                maker: "",
+                maker: String::new(),
                 size,
-                license: "",
-                note: "모델 폴더에 있는 파일",
+                license: String::new(),
+                note: "모델 폴더에 있는 파일".into(),
+                detail: String::new(),
                 page: String::new(),
                 path: Some(path.to_string_lossy().into_owned()),
                 partial: 0,
-                fit: fit(size, false),
+                fit: machine.shown_fit(size, false),
                 builtin: false,
                 removable: false,
                 fetching: false,
@@ -535,20 +668,47 @@ pub async fn llm_state(fresh: Option<bool>) -> Result<LlmState, String> {
         }
         let now = settings();
         Ok(LlmState {
-            engine: engine_dir().is_some(),
+            engine: machine.known,
             engine_size: ENGINE_SIZE,
-            engine_fetching: fetching(ENGINE_ID),
+            engine_fetching: lock(&FETCHES).contains_key(ENGINE_ID),
             models,
             disk_free: free_space(&folder),
             folder: folder.to_string_lossy().into_owned(),
             custom_folder: !now.folder.is_empty(),
             devices,
-            memory,
-            selected: default_model(),
+            memory: machine.memory,
+            selected,
+            hub_at,
+            hub_old,
             context: context_size(),
             contexts: CONTEXTS,
             loaded: lock(&SERVER).as_ref().filter(|server| server.alive()).map(|server| server.model.clone()),
         })
+    })
+    .await
+}
+
+/// 허깅페이스의 인기 목록을 새로 받는다. 화면을 열었을 때 오래됐거나, 사용자가 [새로 고침]을 눌렀을 때 부른다.
+#[tauri::command]
+pub async fn llm_hub_refresh() -> Result<(), String> {
+    blocking(|| {
+        let (machine, _) = Machine::look(false);
+        llm_hub::refresh(&hub_file()?, machine.gpu + machine.memory)
+    })
+    .await
+}
+
+/// 허깅페이스에서 모델을 찾는다.
+#[tauri::command]
+pub async fn llm_hub_search(query: String) -> Result<Vec<ModelView>, String> {
+    blocking(move || {
+        let folder = model_folder()?;
+        let (machine, _) = Machine::look(false);
+        let found = llm_hub::search(&query, &|size, sparse| machine.fit(size, sparse))?;
+        offer(&found);
+        // 이미 고른 저장소면 받아 둔 크기로 보인다.
+        let records = records();
+        Ok(found.iter().map(|model| machine.view(records.iter().find(|known| known.repo == model.repo).unwrap_or(model), &folder)).collect())
     })
     .await
 }
@@ -574,7 +734,7 @@ pub async fn llm_choose(model: Option<String>, context: Option<u64>) -> Result<(
             locate(model)?;
         }
         if context.is_some_and(|size| !CONTEXTS.contains(&size)) {
-            return Err("고를 수 없는 컨텍스트 크기입니다.".into());
+            return Err("지원하지 않는 컨텍스트 크기입니다.".into());
         }
         save_settings(|settings| {
             if let Some(model) = model {
@@ -592,7 +752,7 @@ pub async fn llm_choose(model: Option<String>, context: Option<u64>) -> Result<(
 
 /// 엔진을 받을 때 쓰는 이름(모델의 id와 겹치지 않는다).
 const ENGINE_ID: &str = "engine";
-const CANCELLED: &str = "받기를 멈췄습니다.";
+const CANCELLED: &str = "다운로드를 중지했습니다.";
 /// 받는 중인 것과 그만두라는 표시.
 static FETCHES: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
 
@@ -613,8 +773,9 @@ fn part_path(dir: &Path, name: &str) -> PathBuf {
 
 /// 받다 만 크기(다 받은 조각 포함).
 fn partial_size(model: &Model, dir: &Path) -> u64 {
+    let dir = model.home(dir);
     let size = |path: PathBuf| fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    (0..model.files.len()).map(|index| size(dir.join(model.file_name(index))).max(size(part_path(dir, model.file_name(index)))).min(model.files[index].size)).sum()
+    (0..model.files.len()).map(|index| size(dir.join(model.file_name(index))).max(size(part_path(&dir, model.file_name(index)))).min(model.files[index].size)).sum()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -625,7 +786,7 @@ fn hex(bytes: &[u8]) -> String {
 /// `say(받은 바이트, 확인 중인지)`로 진행을 알린다.
 fn fetch_file(url: &str, to: &Path, size: u64, sha256: &str, cancel: &AtomicBool, say: &dyn Fn(u64, bool)) -> Result<(), String> {
     let stopped = || cancel.load(Ordering::SeqCst);
-    let part = part_path(to.parent().ok_or("받을 폴더가 올바르지 않습니다.")?, &to.file_name().unwrap_or_default().to_string_lossy());
+    let part = part_path(to.parent().ok_or("다운로드 폴더가 올바르지 않습니다.")?, &to.file_name().unwrap_or_default().to_string_lossy());
     let mut file = fs::File::options().read(true).write(true).create(true).truncate(false).open(&part).map_err(|e| format!("{}을(를) 만들지 못했습니다: {e}", part.display()))?;
     let mut have = file.metadata().map_err(err)?.len();
     if have > size {
@@ -684,7 +845,7 @@ fn fetch_file(url: &str, to: &Path, size: u64, sha256: &str, cancel: &AtomicBool
                             if have + read as u64 > size {
                                 drop(file);
                                 let _ = fs::remove_file(&part);
-                                return Err("받은 파일의 크기가 다릅니다.".into());
+                                return Err("다운로드한 파일의 크기가 다릅니다.".into());
                             }
                             file.write_all(&buf[..read]).map_err(|e| format!("파일에 쓰지 못했습니다: {e}"))?;
                             hash.update(&buf[..read]);
@@ -695,7 +856,7 @@ fn fetch_file(url: &str, to: &Path, size: u64, sha256: &str, cancel: &AtomicBool
                     }
                 }
             }
-            Err(ureq::Error::Status(code, _)) if code < 500 && code != 408 && code != 429 => return Err(format!("서버가 파일을 주지 않았습니다(HTTP {code}).")),
+            Err(ureq::Error::Status(code, _)) if code < 500 && code != 408 && code != 429 => return Err(format!("서버에서 파일을 다운로드하지 못했습니다(HTTP {code}).")),
             Err(e) => e.to_string(),
         };
         if have >= size {
@@ -704,7 +865,7 @@ fn fetch_file(url: &str, to: &Path, size: u64, sha256: &str, cancel: &AtomicBool
         // 조금이라도 받았으면 끊긴 횟수를 새로 센다.
         failures = if have > before { 1 } else { failures + 1 };
         if failures > 5 {
-            return Err(format!("연결이 자꾸 끊깁니다({problem}). 다시 누르면 이어서 받습니다."));
+            return Err(format!("연결이 반복해서 끊깁니다({problem}). 다시 누르면 이어서 다운로드합니다."));
         }
         for _ in 0..failures * 10 {
             if stopped() {
@@ -717,18 +878,19 @@ fn fetch_file(url: &str, to: &Path, size: u64, sha256: &str, cancel: &AtomicBool
     drop(file);
     if hex(&hash.finalize()) != sha256 {
         let _ = fs::remove_file(&part);
-        return Err("받은 파일의 sha256이 맞지 않아 지웠습니다. 다시 받아 주세요.".into());
+        return Err("다운로드한 파일의 SHA-256이 일치하지 않아 삭제했습니다. 다시 다운로드해 주세요.".into());
     }
-    fs::rename(&part, to).map_err(|e| format!("{}을(를) 놓지 못했습니다: {e}", to.display()))
+    fs::rename(&part, to).map_err(|e| format!("{}을(를) 저장하지 못했습니다: {e}", to.display()))
 }
 
 fn fetch_model(model: &Model, cancel: &AtomicBool, say: &dyn Fn(u64, bool)) -> Result<(), String> {
     if catalog_place(model).is_some() {
         return Ok(());
     }
-    let dir = model_folder()?;
+    let folder = model_folder()?;
+    let dir = model.home(&folder);
     fs::create_dir_all(&dir).map_err(|e| format!("{}을(를) 만들지 못했습니다: {e}", dir.display()))?;
-    let left = model.size().saturating_sub(partial_size(model, &dir));
+    let left = model.size().saturating_sub(partial_size(model, &folder));
     // 디스크를 가득 채우지 않는다(1GB는 남긴다).
     if let Some(free) = free_space(&dir).filter(|free| *free < left + (1 << 30)) {
         return Err(format!("디스크 공간이 부족합니다. {:.1}GB가 필요한데 {:.1}GB가 남았습니다. 공간을 비우거나 모델 폴더를 바꿔 주세요.", (left + (1 << 30)) as f64 / 1e9, free as f64 / 1e9));
@@ -741,7 +903,7 @@ fn fetch_model(model: &Model, cancel: &AtomicBool, say: &dyn Fn(u64, bool)) -> R
             continue;
         }
         let url = format!("https://huggingface.co/{}/resolve/{}/{}", model.repo, model.revision, file.path);
-        fetch_file(&url, &to, file.size, file.sha256, cancel, &|done, checking| say(before + done, checking))?;
+        fetch_file(&url, &to, file.size, &file.sha256, cancel, &|done, checking| say(before + done, checking))?;
         before += file.size;
     }
     Ok(())
@@ -781,11 +943,11 @@ fn fetch_engine(cancel: &AtomicBool, say: &dyn Fn(u64, bool)) -> Result<(), Stri
         let fresh = work.join("engine");
         unzip(&fs::read(&zip).map_err(err)?, &fresh, MAX_ENGINE)?;
         if !is_engine(&fresh) {
-            return Err("받은 엔진에 필요한 파일이 없습니다.".to_string());
+            return Err("다운로드한 엔진에 필요한 파일이 없습니다.".to_string());
         }
         let home = base.join(ENGINE_VERSION);
         let _ = fs::remove_dir_all(&home);
-        fs::rename(&fresh, &home).map_err(|e| format!("엔진을 놓지 못했습니다: {e}"))
+        fs::rename(&fresh, &home).map_err(|e| format!("엔진을 설치 폴더로 옮기지 못했습니다: {e}"))
     })();
     let _ = fs::remove_dir_all(&work);
     outcome
@@ -794,7 +956,7 @@ fn fetch_engine(cancel: &AtomicBool, say: &dyn Fn(u64, bool)) -> Result<(), Stri
 /// 모델(또는 `engine`)을 받는다. 엔진이 없으면 모델을 받을 때 함께 받는다. 진행은 `llm-fetch`로 알리고, 다 받으면 돌아온다.
 #[tauri::command]
 pub async fn llm_fetch(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let model = catalog(&id);
+    let model = catalog(&id).or_else(|| lock(&OFFERS).get(&id).cloned());
     if model.is_none() && id != ENGINE_ID {
         return Err("목록에 없는 모델입니다.".into());
     }
@@ -802,7 +964,7 @@ pub async fn llm_fetch(app: tauri::AppHandle, id: String) -> Result<(), String> 
     {
         let mut fetches = lock(&FETCHES);
         if fetches.contains_key(&id) {
-            return Err("이미 받고 있습니다.".into());
+            return Err("이미 다운로드하는 중입니다.".into());
         }
         fetches.insert(id.clone(), cancel.clone());
     }
@@ -817,7 +979,7 @@ pub async fn llm_fetch(app: tauri::AppHandle, id: String) -> Result<(), String> 
         }
         let done = Done(id.clone());
         let engine = if engine_dir().is_some() { 0 } else { ENGINE_SIZE };
-        let total = engine + model.map_or(0, Model::size);
+        let total = engine + model.as_ref().map_or(0, Model::size);
         let tell = |done: u64, state: &'static str, error: Option<String>| {
             let _ = app.emit_to("main", "llm-fetch", FetchNews { id: id.clone(), done, total, state, error });
         };
@@ -828,8 +990,17 @@ pub async fn llm_fetch(app: tauri::AppHandle, id: String) -> Result<(), String> 
                 tell(before + done, if checking { "check" } else { "get" }, None);
             }
         };
-        let outcome = fetch_engine(&cancel, &|done, checking| say(0, done, checking))
-            .and_then(|()| model.map_or(Ok(()), |model| fetch_model(model, &cancel, &|done, checking| say(engine, done, checking))));
+        let outcome = fetch_engine(&cancel, &|done, checking| say(0, done, checking)).and_then(|()| {
+            let Some(model) = &model else { return Ok(()) };
+            // 다음에 켜도 이어 받고 이름을 알 수 있게 적어 둔다.
+            if !model.folder.is_empty() {
+                change_records(|records| {
+                    records.retain(|known| known.id != model.id);
+                    records.push(model.clone());
+                })?;
+            }
+            fetch_model(model, &cancel, &|done, checking| say(engine, done, checking))
+        });
         drop(done);
         match &outcome {
             Ok(()) => tell(total, "done", None),
@@ -853,23 +1024,26 @@ pub fn llm_fetch_stop(id: String) {
 #[tauri::command]
 pub async fn llm_model_remove(id: String) -> Result<(), String> {
     blocking(move || {
-        let model = catalog(&id).ok_or("앱에서 받은 모델만 지울 수 있습니다.")?;
+        let model = catalog(&id).ok_or("앱에서 다운로드한 모델만 삭제할 수 있습니다.")?;
         if lock(&FETCHES).contains_key(&id) {
-            return Err("받는 중입니다. 먼저 받기를 멈춰 주세요.".into());
+            return Err("다운로드하는 중입니다. 먼저 다운로드를 중지해 주세요.".into());
         }
         if lock(&SERVER).as_ref().is_some_and(|server| server.model == id) {
             unload()?;
         }
-        for dir in [model_folder()?, local_dir()?.join("models")] {
+        for dir in [model_folder()?, local_dir()?.join("models")].map(|dir| model.home(&dir)) {
             for index in 0..model.files.len() {
                 for path in [dir.join(model.file_name(index)), part_path(&dir, model.file_name(index))] {
                     if path.is_file() {
-                        fs::remove_file(&path).map_err(|e| format!("{}을(를) 지우지 못했습니다: {e}", path.display()))?;
+                        fs::remove_file(&path).map_err(|e| format!("{}을(를) 삭제하지 못했습니다: {e}", path.display()))?;
                     }
                 }
             }
+            if !model.folder.is_empty() {
+                let _ = fs::remove_dir(&dir); // 비었을 때만 지워진다.
+            }
         }
-        Ok(())
+        if model.folder.is_empty() { Ok(()) } else { change_records(|records| records.retain(|known| known.id != id)) }
     })
     .await
 }
@@ -930,13 +1104,13 @@ fn room_for(need: u64, spare: u64) -> Result<(), String> {
     }
     let gb = |bytes: u64| format!("{:.1}GB", bytes as f64 / (1u64 << 30) as f64);
     Err(format!(
-        "메모리가 부족해 모델을 올리지 않았습니다(필요 {}, 남음 {}). 메모리를 많이 쓰는 프로그램을 닫거나, 컨텍스트를 줄이거나, 더 작은 모델을 골라 주세요.",
+        "메모리가 부족해 모델을 불러오지 않았습니다(필요 {}, 남음 {}). 메모리를 많이 쓰는 프로그램을 닫거나, 컨텍스트를 줄이거나, 더 작은 모델을 선택해 주세요.",
         gb(need.saturating_add(SPARE)),
         gb(spare)
     ))
 }
 
-const STARVED: &str = "PC의 메모리가 거의 바닥나 모델을 내렸습니다. 메모리를 많이 쓰는 프로그램을 닫고 다시 요청해 주세요.";
+const STARVED: &str = "PC의 메모리가 부족해 모델을 메모리에서 해제했습니다. 메모리를 많이 쓰는 프로그램을 닫고 다시 요청해 주세요.";
 
 /// 답한 뒤에도 모델을 메모리에 남겨 둘지. 저장하지 않는다: 앱을 켤 때마다 꺼진 채로 시작한다.
 static KEEP: AtomicBool = AtomicBool::new(false);
@@ -1032,7 +1206,7 @@ impl Server {
             }
             let read = stream.read(&mut buf).map_err(lost)?;
             if read == 0 || got.len() > 64 << 10 {
-                return Err("모델 서버가 답하지 않고 연결을 끊었습니다.".into());
+                return Err("모델 서버가 응답하지 않고 연결을 끊었습니다.".into());
             }
             got.extend_from_slice(&buf[..read]);
         };
@@ -1134,7 +1308,7 @@ pub fn use_server(model: &str, stop: &AtomicBool, say: &dyn Fn(&str)) -> Result<
             if server.busy.load(Ordering::SeqCst) > 0 {
                 drop(changing);
                 if !std::mem::replace(&mut told, true) {
-                    say(&format!("다른 대화가 {} 모델을 쓰고 있어 기다리는 중", model_name(&server.model)));
+                    say(&format!("다른 대화에서 {} 모델을 사용 중이라 기다리는 중", model_name(&server.model)));
                 }
                 std::thread::sleep(Duration::from_millis(300));
                 continue;
@@ -1153,7 +1327,7 @@ pub fn use_server(model: &str, stop: &AtomicBool, say: &dyn Fn(&str)) -> Result<
 pub const STOPPED: &str = "중지했습니다.";
 
 fn start(model: &str, context: u64, stop: &AtomicBool, say: &dyn Fn(&str)) -> Result<Server, String> {
-    let dir = engine_dir().ok_or("모델을 돌릴 엔진이 없습니다. 모델 목록에서 받아 주세요.")?;
+    let dir = engine_dir().ok_or("모델을 실행할 엔진이 없습니다. 모델 목록에서 다운로드해 주세요.")?;
     let (file, name) = locate(model)?;
     let size = match catalog(model) {
         Some(known) => known.size(),
@@ -1161,7 +1335,7 @@ fn start(model: &str, context: u64, stop: &AtomicBool, say: &dyn Fn(&str)) -> Re
     };
     let gpu = devices(false).iter().map(|device| device.total).max().unwrap_or(0);
     room_for(need_memory(size, gpu, context), spare_memory())?;
-    say(&format!("{name} 모델을 올리는 중"));
+    say(&format!("{name} 모델을 불러오는 중"));
     // 빈 포트를 하나 얻는다. 그사이 다른 프로그램이 차지하면 서버가 뜨지 못하고 끝나므로 오류로 알게 된다.
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|listener| listener.local_addr()).map_err(err)?.port();
     let key = random_key()?;
@@ -1179,7 +1353,7 @@ fn start(model: &str, context: u64, stop: &AtomicBool, say: &dyn Fn(&str)) -> Re
         // 모델이 CPU로 돌 때 다른 프로그램이 느려지지 않게 우선순위를 낮춘다.
         .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY)
         .spawn()
-        .map_err(|e| format!("모델 서버를 띄우지 못했습니다: {e}"))?;
+        .map_err(|e| format!("모델 서버를 시작하지 못했습니다: {e}"))?;
     let job = job::Job::holding(&child);
     let log: Arc<Mutex<std::collections::VecDeque<String>>> = Arc::default();
     if let Some(stderr) = child.stderr.take() {
@@ -1230,13 +1404,13 @@ fn start(model: &str, context: u64, stop: &AtomicBool, say: &dyn Fn(&str)) -> Re
         }
         if began.elapsed() > START_LIMIT {
             server.kill();
-            return Err("모델을 올리는 데 너무 오래 걸려 그만두었습니다. 더 작은 모델을 골라 주세요.".into());
+            return Err("모델을 불러오는 데 너무 오래 걸려 취소했습니다. 더 작은 모델을 선택해 주세요.".into());
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     // 바쁜 PC에서는 첫 답이 늦을 수 있어 몇 번 물어본다.
     let props = (0..6).map(|_| server.get("/props")).find(|answer| answer.is_ok() || stop.load(Ordering::SeqCst) || !server.alive());
-    match props.unwrap_or_else(|| Err("답이 없습니다.".into())) {
+    match props.unwrap_or_else(|| Err("응답이 없습니다.".into())) {
         Ok((200, props)) => {
             server.context = props["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0).unwrap_or(context);
             server.tools = props["chat_template_caps"]["supports_tools"].as_bool().unwrap_or(true);
@@ -1253,13 +1427,13 @@ fn start(model: &str, context: u64, stop: &AtomicBool, say: &dyn Fn(&str)) -> Re
 fn start_problem(log: &[String]) -> String {
     let all = log.join("\n").to_lowercase();
     if ["out of memory", "failed to allocate", "erroroutofdevicememory", "unable to allocate", "outofdevicememory"].iter().any(|word| all.contains(word)) {
-        return "메모리가 부족해 모델을 올리지 못했습니다. 컨텍스트를 줄이거나 더 작은 모델을 골라 주세요.".into();
+        return "메모리가 부족해 모델을 불러오지 못했습니다. 컨텍스트를 줄이거나 더 작은 모델을 선택해 주세요.".into();
     }
     if all.contains("unknown model architecture") {
-        return "이 엔진이 모르는 종류의 모델입니다.".into();
+        return "이 엔진에서 지원하지 않는 모델입니다.".into();
     }
     let line = log.iter().rev().find(|line| line.to_lowercase().contains("error") || line.contains(" E ")).or(log.last());
-    format!("모델을 올리지 못했습니다. {}", line.map(|line| core::clip(line, 300)).unwrap_or_default())
+    format!("모델을 불러오지 못했습니다. {}", line.map(|line| core::clip(line, 300)).unwrap_or_default())
 }
 
 /// 요청에 붙일 키(무작위 32바이트). 같은 PC의 다른 프로그램이 이 서버를 쓰지 못하게 한다.
@@ -1297,11 +1471,11 @@ fn watch_idle(server: Arc<Server>) {
 
 /// 모델을 메모리에서 내린다. 답하는 중이면 내리지 않는다.
 pub fn unload() -> Result<(), String> {
-    let _changing = try_hold(&CHANGING).ok_or("모델을 올리는 중입니다. 잠시 뒤에 다시 해 주세요.")?;
+    let _changing = try_hold(&CHANGING).ok_or("모델을 불러오는 중입니다. 잠시 뒤에 다시 시도해 주세요.")?;
     let mut slot = lock(&SERVER);
     if let Some(server) = slot.as_ref() {
         if server.busy.load(Ordering::SeqCst) > 0 && server.alive() {
-            return Err("로컬 LLM이 답하는 중입니다. 끝난 뒤에 다시 해 주세요.".into());
+            return Err("로컬 LLM이 답변하는 중입니다. 끝난 뒤에 다시 시도해 주세요.".into());
         }
         server.kill();
     }

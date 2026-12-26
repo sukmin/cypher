@@ -113,13 +113,34 @@ pub fn store_dirs() -> serde_json::Value {
 /// 본창 화면 전체의 배율(화면 글자 크기 설정). 사이트 항목의 웹 페이지에는 영향이 없다.
 #[tauri::command]
 pub fn ui_zoom(app: AppHandle, factor: f64) -> Result<(), String> {
-    let webview = app.get_webview("main").ok_or("본창이 없습니다")?;
+    let webview = app.get_webview("main").ok_or("메인 창을 찾지 못했습니다")?;
     webview.set_zoom(factor.clamp(0.5, 3.0)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn home_dir() -> String {
     std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into())
+}
+
+/// 사이드바의 루트(워크스페이스에 넣지 않은 세션·항목)가 시작하는 폴더. 설정의 `[session] root_folder`, 비어 있으면 사용자 폴더의 `Cypher`.
+/// AppData에 두지 않는 까닭: Claude 세션이 만든 파일이 여기에 쌓이므로 사용자가 탐색기에서 찾을 수 있어야 한다.
+/// 사용자 폴더를 그대로 쓰지 않는 까닭: Claude 세션이 다루는 범위가 너무 넓어진다. `create`면 없을 때 만든다.
+#[tauri::command(async)]
+pub fn root_folder(state: State<'_, AppState>, create: bool) -> Result<String, String> {
+    let dir = root_folder_of(&state.config.session.root_folder, &home_dir())?;
+    if create {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+fn root_folder_of(given: &str, home: &str) -> Result<PathBuf, String> {
+    let given = given.trim().replace('/', "\\");
+    if given.is_empty() {
+        return Ok(PathBuf::from(home).join("Cypher"));
+    }
+    let dir = PathBuf::from(&given);
+    if dir.is_absolute() { Ok(dir) } else { Err(format!("설정의 root_folder는 전체 경로여야 합니다: {given}")) }
 }
 
 /// 시작하자마자 열 세션. 환경 변수 `CYPHER_AUTOSTART=<프로필>`이 있으면
@@ -748,6 +769,15 @@ pub async fn link_open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 루트의_폴더를_정한다() {
+        let home = "C:\\Users\\me";
+        assert_eq!(root_folder_of("", home).unwrap(), PathBuf::from("C:\\Users\\me\\Cypher"));
+        assert_eq!(root_folder_of("  D:/work/cypher ", home).unwrap(), PathBuf::from("D:\\work\\cypher"));
+        // 상대 경로는 앱이 뜬 자리에 따라 달라지므로 받지 않는다
+        assert!(root_folder_of("work", home).is_err() && root_folder_of("\\work", home).is_err());
+    }
 
     #[test]
     fn 세션_번호와_워크트리_이름_검사() {

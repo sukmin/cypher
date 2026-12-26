@@ -264,11 +264,11 @@ export function showHealth() {
     Object.assign(input, { placeholder, title, spellcheck: false, autocomplete: 'off' });
     return input;
   };
-  const $name = field('(선택) 예: 주문 API', '목록에 보일 이름');
+  const $name = field('(선택) 예: 주문 API', '목록에 표시할 이름');
   const $url = field('https://example.com/health', 'GET으로 확인할 주소(http·https)');
-  const $expect = field('200-299', '정상으로 볼 상태 코드. 예: 200 · 200-299 · 200,204 · 200-399\n비우면 200~299. 리다이렉트는 따라가지 않습니다.', 'health-short');
-  const $contains = field('(선택) 예: "status":"UP"', '응답 본문에 이 글이 있어야 정상으로 봅니다(앞 1MB만 봄)');
-  const $timeout = field(String(DEFAULT_TIMEOUT), '제한 시간(초, 1~60). 넘으면 실패로 봅니다.', 'health-short');
+  const $expect = field('200-299', '정상으로 판정할 상태 코드. 예: 200 · 200-299 · 200,204 · 200-399\n비우면 200~299. 리다이렉트는 따라가지 않습니다.', 'health-short');
+  const $contains = field('(선택) 예: "status":"UP"', '응답 본문에 이 텍스트가 있어야 정상으로 판정합니다(앞부분 1MB만 확인)');
+  const $timeout = field(String(DEFAULT_TIMEOUT), '제한 시간(초, 1~60). 넘으면 실패로 판정합니다.', 'health-short');
   const $insecure = make('input');
   $insecure.type = 'checkbox';
   const insecureLabel = make('label', 'timer-sound');
@@ -295,7 +295,7 @@ export function showHealth() {
     $insecure.checked = !!entry?.insecure;
     $save.textContent = entry ? '저장' : '추가';
     $cancel.hidden = !entry;
-    caption.textContent = entry ? `고치기: ${healthLabel(entry)}` : '새로 추가';
+    caption.textContent = entry ? `편집: ${healthLabel(entry)}` : '새로 추가';
     problem.textContent = '';
   };
 
@@ -303,7 +303,7 @@ export function showHealth() {
     const url = $url.value.trim();
     const expect = $expect.value.trim();
     const seconds = $timeout.value.trim() ? Number($timeout.value.trim()) : DEFAULT_TIMEOUT;
-    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) { problem.textContent = '제한 시간은 1~60초로 적습니다.'; $timeout.focus(); return; }
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) { problem.textContent = '제한 시간은 1~60초로 입력하세요.'; $timeout.focus(); return; }
     try {
       await api.invoke('health_validate', { url, expect });
     } catch (err) {
@@ -316,7 +316,7 @@ export function showHealth() {
     let id = editing;
     if (id) {
       const entry = config.list.find((other) => other.id === id);
-      if (!entry) { problem.textContent = '그 줄이 그사이 지워졌습니다.'; fill(null); draw(); return; }
+      if (!entry) { problem.textContent = '편집하던 헬스체크가 삭제되었습니다.'; fill(null); draw(); return; }
       const moved = entry.url !== url || entry.expect !== expect || entry.contains !== values.contains;
       Object.assign(entry, values);
       save(config);
@@ -326,7 +326,7 @@ export function showHealth() {
         delete state.results[id];
         saveState(state);
       }
-      setStatus(`헬스체크를 고쳤습니다: ${healthLabel(entry)}`);
+      setStatus(`헬스체크를 수정했습니다: ${healthLabel(entry)}`);
     } else {
       if (config.list.length >= MAX_CHECKS) { problem.textContent = `${MAX_CHECKS}개까지 등록할 수 있습니다.`; return; }
       if (config.list.some((other) => other.url === url)) { problem.textContent = '이미 등록한 주소입니다.'; $url.focus(); return; }
@@ -348,7 +348,7 @@ export function showHealth() {
   }
 
   const resultText = (entry, result, config, now) => {
-    if (config.paused || entry.paused) return '일시중지';
+    if (config.paused || entry.paused) return '일시 중지';
     if (!result) return '확인 중…';
     const when = `${clock(result.at)} 확인`;
     if (result.ok) return `정상 · HTTP ${result.code} · ${result.ms}ms · ${when}`;
@@ -359,15 +359,15 @@ export function showHealth() {
     const config = load();
     const state = loadState();
     const now = Date.now();
-    const pauseAll = make('button', '', config.paused ? '▶ 모두 다시 시작' : '⏸ 모두 일시중지');
-    pauseAll.title = config.paused ? '확인과 알림을 다시 시작합니다' : '모든 확인과 알림을 멈춥니다';
-    pauseAll.onclick = () => { setHealthPaused(!load().paused); setStatus(load().paused ? '헬스체크를 모두 일시중지했습니다.' : '헬스체크를 다시 시작했습니다.'); };
+    const pauseAll = make('button', '', config.paused ? '▶ 모두 다시 시작' : '⏸ 모두 일시 중지');
+    pauseAll.title = config.paused ? '확인과 알림을 다시 시작합니다' : '모든 확인과 알림을 일시 중지합니다';
+    pauseAll.onclick = () => { setHealthPaused(!load().paused); setStatus(load().paused ? '헬스체크를 모두 일시 중지했습니다.' : '헬스체크를 다시 시작했습니다.'); };
     pauseAll.disabled = !config.list.length;
     const summary = healthSummary();
     const head = !config.list.length ? '등록한 헬스체크가 없습니다.'
-      : config.paused ? `모두 일시중지 (${config.list.length}개)`
+      : config.paused ? `모두 일시 중지 (${config.list.length}개)`
       : summary.failing ? `실패 ${summary.failing}개 · 확인 중 ${summary.active}개`
-      : `정상 ${summary.ok}개${summary.active > summary.ok ? ` · 확인 전 ${summary.active - summary.ok}개` : ''}${config.list.length > summary.active ? ` · 일시중지 ${config.list.length - summary.active}개` : ''}`;
+      : `정상 ${summary.ok}개${summary.active > summary.ok ? ` · 확인 전 ${summary.active - summary.ok}개` : ''}${config.list.length > summary.active ? ` · 일시 중지 ${config.list.length - summary.active}개` : ''}`;
     $top.replaceChildren(make('span', `health-head${summary.failing && !config.paused ? ' bad' : ''}`, head), pauseAll);
 
     $list.replaceChildren(...config.list.map((entry) => {
@@ -384,11 +384,11 @@ export function showHealth() {
       for (const mark of (result?.history || '')) strip.append(make('i', mark === '1' ? 'ok' : 'bad'));
       strip.title = `최근 ${Math.min(HISTORY, (result?.history || '').length)}번의 결과(오른쪽이 최근)`;
       main.append(first, second, strip);
-      main.title = `${entry.url}\n정상 상태 코드: ${entry.expect || '200-299'}${entry.contains ? `\n본문에 있어야 할 글: ${entry.contains}` : ''}\n제한 시간: ${entry.timeout}초${entry.insecure ? '\n인증서 확인 안 함' : ''}`;
+      main.title = `${entry.url}\n정상 상태 코드: ${entry.expect || '200-299'}${entry.contains ? `\n본문에 있어야 할 텍스트: ${entry.contains}` : ''}\n제한 시간: ${entry.timeout}초${entry.insecure ? '\n인증서 확인 안 함' : ''}`;
 
       const buttons = make('div', 'health-buttons');
       const pause = make('button', '', entry.paused ? '▶' : '⏸');
-      pause.title = entry.paused ? '다시 시작' : '일시중지(확인과 알림을 멈춤)';
+      pause.title = entry.paused ? '다시 시작' : '확인과 알림 일시 중지';
       pause.onclick = () => {
         const fresh = load();
         const target = fresh.list.find((other) => other.id === entry.id);
@@ -403,7 +403,7 @@ export function showHealth() {
       now1.disabled = off;
       now1.onclick = async () => { now1.disabled = true; await runOne(entry.id); };
       const edit = make('button', '', '✎');
-      edit.title = '고치기';
+      edit.title = '편집';
       edit.onclick = () => { fill(entry); $url.focus(); };
       const remove = make('button', 'close', '×');
       remove.title = '삭제';
@@ -432,7 +432,7 @@ export function showHealth() {
     line('본문 확인', $contains),
     (() => { const row = make('div', 'health-actions'); row.append($cancel, $save); return row; })(),
     problem,
-    make('p', 'note', '1분마다 GET을 보내 확인하고, 실패하면 1분마다 알립니다. 리다이렉트는 따라가지 않습니다. Cypher가 켜져 있는 동안만 확인합니다.'),
+    make('p', 'note', '1분마다 GET을 보내 확인하고, 실패하면 1분마다 알립니다. 리다이렉트는 따라가지 않습니다. Cypher가 실행 중일 때만 확인합니다.'),
   ]);
   draw();
   refreshOpen = draw;

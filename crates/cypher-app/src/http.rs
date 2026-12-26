@@ -570,7 +570,7 @@ pub fn run_at(file: &Path, line: usize) -> Result<HttpResponse, String> {
     let text = read_text(file).map_err(|e| format!("요청 파일을 읽지 못했습니다: {e}"))?;
     let requests = http::parse(&text);
     let index = http::index_at(&text, &requests, line)
-        .ok_or("이 줄에는 보낼 요청이 없습니다. '### 이름' 아래에 'GET https://…'처럼 요청을 적어 주세요.")?;
+        .ok_or("이 줄에는 보낼 요청이 없습니다. '### 이름' 아래에 'GET https://…'처럼 요청을 입력해 주세요.")?;
     execute(file, &requests[index])
 }
 

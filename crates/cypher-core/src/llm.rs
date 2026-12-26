@@ -212,7 +212,7 @@ pub fn without_raw_calls(text: &str) -> (&str, bool) {
 pub fn error_text(answer: &Value) -> Option<String> {
     let error = answer.get("error").filter(|error| !error.is_null())?;
     let text = error["message"].as_str().or_else(|| error.as_str()).or_else(|| answer["message"].as_str());
-    Some(text.unwrap_or("모델 서버가 오류로 답했습니다.").to_string())
+    Some(text.unwrap_or("모델 서버가 오류로 응답했습니다.").to_string())
 }
 
 // ───────────────────────── 도구 ─────────────────────────
@@ -564,7 +564,7 @@ pub fn changes(before: &str, after: &str, max: usize) -> Vec<Row> {
     let (mut removed, mut hidden) = (0, 0);
     let more = |out: &mut Vec<Row>, hidden: &mut usize| {
         if *hidden > 0 {
-            out.push(Row { mark: '…', line: 0, text: format!("지우는 줄 {hidden}개 더") });
+            out.push(Row { mark: '…', line: 0, text: format!("삭제하는 줄 {hidden}개 더") });
             *hidden = 0;
         }
     };
@@ -730,12 +730,12 @@ mod tests {
         assert_eq!(changes("", "a\nb\n", 100).len(), 2);
         assert_eq!(changes("a\n", "", 100), [Row { mark: '-', line: 1, text: "a".into() }]);
         assert!(changes("a\n", "a\n", 100).is_empty());
-        // 더하는 줄은 아무리 많아도, 길어도 다 보인다. 지우는 줄은 몇 개 더 있는지 적는다.
+        // 더하는 줄은 아무리 많아도, 길어도 다 보인다. 삭제하는 줄은 몇 개 더 있는지 적는다.
         let lines = before.lines().count();
         assert_eq!(changes("", &before, 5).len(), lines);
         assert_eq!(changes("", &"가".repeat(3000), 5)[0].text.chars().count(), 3000);
         let cut = changes(&before, "새 줄\n", 5);
-        assert_eq!((cut.len(), cut[5].text.as_str(), cut[6].mark), (7, format!("지우는 줄 {}개 더", lines - 5).as_str(), '+'));
+        assert_eq!((cut.len(), cut[5].text.as_str(), cut[6].mark), (7, format!("삭제하는 줄 {}개 더", lines - 5).as_str(), '+'));
     }
 
     #[test]

@@ -38,7 +38,7 @@ pub fn ssh_args(spec: &SshTarget) -> Result<Vec<String>, String> {
     }
     // 대상 자리에 옵션이 끼어들지 못하게 한다(`-oProxyCommand=…` 같은 것이 대상으로 넘어가면 명령이 실행된다).
     if target.starts_with('-') || target.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(format!("접속할 주소가 올바르지 않습니다: {target} (공백 없이 주소만 적으세요)"));
+        return Err(format!("접속할 주소가 올바르지 않습니다: {target} (공백 없이 주소만 입력하세요)"));
     }
     let mut args = Vec::new();
     // 사용자 이름은 `-l`의 값으로 넘긴다(`-`로 시작하거나 제어 문자가 든 것은 받지 않는다).
