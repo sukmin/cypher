@@ -65,7 +65,7 @@ pub struct Session {
     /// 다시 시작했을 때 세션을 사이드바에만 되살려 두고(쉬는 세션), 사용자가 누른 것만 재개할지.
     /// 끄면 예전처럼 모든 세션을 바로 띄운다.
     pub restore_on_click: bool,
-    /// 사이드바의 루트(워크스페이스에 넣지 않은 세션·항목)가 시작하는 폴더. 비어 있으면 사용자 폴더의 `Cypher`.
+    /// 워크스페이스 없이 여는 세션·항목이 시작하는 폴더. 비어 있으면 사용자 폴더의 `Cypher`.
     pub root_folder: String,
 }
 
@@ -199,7 +199,7 @@ pub const DEFAULT_TEXT: &str = r#"# Cypher 설정. 수정한 뒤 Cypher를 다�
 # 셸 세션(PowerShell 등)에서 직접 실행한 claude에도 Cypher 기능(완료 알림·Cypher 도구 등)을 연결.
 #   새로 여는 셸 세션부터 적용됩니다.
 # claude_in_shell = true
-# 워크스페이스 없이 루트의 +로 여는 세션·항목이 시작하는 폴더. 비워 두면 사용자 폴더의 Cypher(처음 쓸 때 만듦).
+# 워크스페이스 없이 여는 세션·항목이 시작하는 폴더. 비워 두면 사용자 폴더의 Cypher(처음 쓸 때 만듦).
 # root_folder = "D:/work/cypher"
 
 [window]

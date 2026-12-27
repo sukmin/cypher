@@ -71,7 +71,7 @@ input:focus { border-color: var(--accent); }
   border-right: 1px solid var(--line);
 }
 
-/* 사이드바 맨 위: "+ 워크스페이스"만 둔다(세션과 항목은 워크스페이스 머리의 +로 그 워크스페이스 안에 만든다) */
+/* 사이드바 맨 위: "+ 워크스페이스"와, 워크스페이스 없이 여는 작은 +(워크스페이스에 넣을 것은 그 이름 줄의 +로 만든다) */
 #new-buttons { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
 #new-buttons button { flex: 1; }
 
@@ -192,6 +192,9 @@ li:hover .close, .pane-head:hover .close { visibility: visible; }
 /* 묶음의 마지막 세션에서는 세로선이 가지 높이에서 끝난다(다음 줄이 묶음 머리이거나 목록 끝). */
 #sessions li:not(.group):has(+ li.group)::before,
 #sessions li:not(.group):last-child::before { bottom: auto; height: 19px; }
+/* 워크스페이스 없이 연 것: 이름 줄 없이 맨 위에 놓이므로 들여쓰기와 이음선이 없다. */
+#sessions li.loose { margin-left: 0; }
+#sessions li.loose::before, #sessions li.loose::after { display: none; }
 
 /* 대기 상태와 컨텍스트 경고 */
 li.approval .dot { background: var(--dead); box-shadow: 0 0 6px var(--dead); animation: pulse 1.2s infinite; }
@@ -630,7 +633,6 @@ body.resizing-col, body.resizing-col * { cursor: row-resize !important; user-sel
 .commit-error { margin: 4px 2px; color: var(--dead); white-space: pre-wrap; user-select: text; }
 /* 세션 워크스페이스: 이름 붙인 워크스페이스, 끌어다 놓기 */
 #sessions li.group.logical .name { color: var(--accent); }
-#sessions li.group.root .name { color: var(--text); }
 
 #sessions li.group .close { font-size: 14px; line-height: 14px; }
 #sessions li.group .close:hover { color: var(--accent); }

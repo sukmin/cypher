@@ -215,7 +215,7 @@ let composerFor = null;         // 프롬프트 편집기가 지금 맡고 있�
 try { collapsed = new Set(JSON.parse(localStorage.getItem('cypher.collapsed') || '[]')); } catch { /* 무시 */ }
 let storeDirs = {};            // 메모·마인드맵·이미지를 두는 폴더(같은 워크스페이스의 Claude 세션에 경로를 알려 줄 때 쓴다)
 // 루트: 워크스페이스에 넣지 않은 세션·항목이 드는 자리. 안에서는 이 이름의 묶음으로 다루고(SSH 방·브라우저 프로필·저장이 그대로 통한다),
-// 워크스페이스 목록(groupList)에는 넣지 않으며, 화면에는 "루트"로만 적는다(placeName 등).
+// 워크스페이스 목록(groupList)에는 넣지 않는다. 사이드바에는 이름 줄 없이 목록의 맨 위에 놓고, "루트"라는 말은 화면에 적지 않는다(placeName 등).
 const ROOT = '(루트)';
 let rootFolder = '';           // 루트의 세션·항목이 시작하는 폴더(화면에는 보이지 않는다)
 let groupList = [];            // 만들어 둔 워크스페이스 이름(세션이 없어도 남는다)
@@ -265,12 +265,19 @@ async function init() {
   // 화면이 그려질 준비가 됐다. 업데이트 뒤 "다시 시작"으로 뜬 창은 여기까지 숨겨져 있다(하얀 창이 먼저 보이지 않게).
   invoke('app_ready').catch(() => {});
 
-  // 사이드바 맨 위에는 "+ 워크스페이스"만 둔다. 세션과 항목은 목록의 줄(워크스페이스나 루트)에 있는 +로 그 안에 만든다.
+  // 사이드바 맨 위에는 "+ 워크스페이스"와, 워크스페이스 없이 여는 작은 +를 둔다. 워크스페이스에 넣을 것은 그 이름 줄의 +로 만든다.
   // (맨 위에 "+ Claude" 같은 단추가 있으면 어느 워크스페이스에 생길지 눈에 보이지 않아 엉뚱한 워크스페이스에 세션이 생긴다.)
   const groupButton = make('button', '', '+ 워크스페이스');
   groupButton.title = '새 워크스페이스 만들기';
   groupButton.id = 'new-group';
   groupButton.onclick = () => newGroup();
+  // 워크스페이스 없이 세션·항목을 여는 버튼. 연 것은 목록의 맨 위에 놓인다.
+  const rootButton = make('button', '', '+');
+  rootButton.title = '워크스페이스 없이 열기 · 오른쪽 클릭: 메뉴';
+  rootButton.setAttribute('aria-label', '워크스페이스 없이 열기');
+  rootButton.id = 'new-root';
+  rootButton.onclick = (ev) => showMenu(ev, addItems(rootGroup()));
+  rootButton.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); groupMenu(rootGroup(), ev); };
   // 사이드바를 좁은 띠로 줄였다 펴는 버튼(Ctrl+Shift+J). 줄이면 기호와 이름 앞 글자만 보인다.
   const miniButton = make('button', '', '«');
   miniButton.id = 'sidebar-mini';
@@ -279,7 +286,7 @@ async function init() {
   runningLed.el.id = 'running';
   runningLed.el.onclick = openWorking;
   runningLed.el.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openWorking(); } };
-  $('new-buttons').append(groupButton, runningLed.el, miniButton);
+  $('new-buttons').append(groupButton, rootButton, runningLed.el, miniButton);
   renderRunning();
 
   initExtras({
@@ -623,14 +630,18 @@ const viewedGroup = () => (active && sessions.has(active.key) && active.group) |
 /** 그 워크스페이스에 따로 정해 둔 폴더(워크스페이스 폴더). 정해 두지 않았으면 빈 글. */
 const groupFolderOf = (name) => (name === ROOT ? rootFolder : name && typeof groupFolders[name] === 'string' ? groupFolders[name] : '');
 
-/** 화면에 적는 묶음의 이름: 루트는 "루트", 워크스페이스는 그 이름. */
-const placeName = (group) => (group === ROOT ? '루트' : group);
-/** 표를 붙인 이름: "◆ 결제 개편", 루트에는 표가 없다. */
-const placeMark = (group) => (group === ROOT ? '루트' : `◆ ${group}`);
-/** 말로 적는 이름: 워크스페이스 "결제 개편" 또는 루트. */
-const placeText = (group) => (group === ROOT ? '루트' : `워크스페이스 "${group}"`);
-/** 새 워크스페이스에 쓸 수 없는 이름(루트와 헷갈린다). */
-const reservedName = (name) => name === ROOT || (name === '루트' && !groupList.includes(name));
+/** 루트를 화면에 적는 말. */
+const NO_PLACE = '워크스페이스 없음';
+/** 화면에 적는 묶음의 이름. */
+const placeName = (group) => (group === ROOT ? NO_PLACE : group);
+/** 표를 붙인 이름: "◆ 결제 개편". 루트에는 표가 없다. */
+const placeMark = (group) => (group === ROOT ? NO_PLACE : `◆ ${group}`);
+/** 말로 적는 이름: 워크스페이스 "결제 개편". */
+const placeText = (group) => (group === ROOT ? NO_PLACE : `워크스페이스 "${group}"`);
+/** 뒤에 "세션 3개"처럼 이어 적는 말: 워크스페이스 "결제 개편"의 … · 워크스페이스 없이 연 …. */
+const placeOf = (group) => (group === ROOT ? '워크스페이스 없이 연' : `워크스페이스 "${group}"의`);
+/** 새 워크스페이스에 쓸 수 없는 이름(루트를 안에서 부르는 이름). */
+const reservedName = (name) => name === ROOT;
 /** 루트의 기본 폴더에 있는 항목인지. 그 폴더는 화면에 적지 않는다. */
 const atRootFolder = (s) => s.group === ROOT && sameFolder(s.cwd, rootFolder);
 
@@ -643,7 +654,7 @@ async function readyRoot(opts) {
     rootFolder = folder;
     // 되살리는 항목은 저장된 폴더를 그대로 둔다: 드라이브가 잠깐 없을 때 폴더를 바꿔 저장하면, 드라이브가 돌아와도 대화를 이어 가지 못한다.
     if (opts.restoring || opts.resume || opts.saved) return opts;
-    setStatus(`루트의 폴더를 만들지 못해 ${folder}에서 시작합니다: ${err}`);
+    setStatus(`워크스페이스 없이 여는 폴더를 만들지 못해 ${folder}에서 시작합니다: ${err}`);
   }
   return opts.cwd && !sameFolder(opts.cwd, before) ? opts : { ...opts, cwd: rootFolder };
 }
@@ -1103,7 +1114,7 @@ const wakeable = (list) => list.filter((s) => s.dormant && !s.ssh && sessions.ha
 function wakeGroup(group) {
   const resting = wakeable(group.list);
   for (const s of resting) wake(s, true);
-  if (resting.length) setStatus(`${placeText(group.name)}의 세션 ${resting.length}개를 재개했습니다.`);
+  if (resting.length) setStatus(`${placeOf(group.name)} 세션 ${resting.length}개를 재개했습니다.`);
   // 화면이 비어 있으면 그 가운데 첫 세션을 보여 준다.
   if (resting.length && !visible.length) activate(resting[0]);
   render();
@@ -1724,7 +1735,7 @@ function layout() {
     ? '사이드바에서 항목을 누르거나 여기로 끌어다 놓으세요.'
     : groupList.length
       ? '왼쪽 목록의 +로 세션이나 항목을 추가하세요.'
-      : '왼쪽 목록에서 루트의 +로 바로 시작하거나, [+ 워크스페이스]로 업무마다 워크스페이스를 만드세요.';
+      : '왼쪽 위의 [+]로 바로 시작하거나, [+ 워크스페이스]로 업무마다 워크스페이스를 만드세요.';
   syncComposer();
   markBroadcast();
   syncSites(); // 사이트 항목의 웹뷰를 새 창 자리에 맞춘다.
@@ -2735,7 +2746,7 @@ function jumpToNotice({ key, sameRun, title, group }) {
   let s = sameRun ? sessions.get(key) : null;
   if (!s) {
     // 다시 시작한 뒤에는 항목 번호가 달라진다. 이름과 묶음이 같은 항목이 하나뿐이면 그것으로 간다.
-    const same = [...sessions.values()].filter((other) => label(other) === title && groupName(other) === group);
+    const same = [...sessions.values()].filter((other) => label(other) === title && (groupName(other) === group || (group === '루트' && other.group === ROOT))); // "루트": 0.41.0까지 적던 말
     if (same.length === 1) [s] = same;
   }
   if (!s) return false;
@@ -3140,7 +3151,7 @@ async function closeRoom(group) {
   const list = sshOf(group);
   if (!list.length) return;
   const live = list.filter((s) => s.id != null && !s.exited && !s.dormant).length;
-  if (!confirm(`${placeText(group)}의 SSH 세션 ${list.length}개를 모두 닫을까요?${live ? `\n접속 중인 세션 ${live}개의 접속을 끊습니다.` : ''}`)) return;
+  if (!confirm(`${placeOf(group)} SSH 세션 ${list.length}개를 모두 닫을까요?${live ? `\n접속 중인 세션 ${live}개의 접속을 끊습니다.` : ''}`)) return;
   for (const s of restingFirst(list)) await closeSession(s);
 }
 
@@ -3275,7 +3286,7 @@ function ensureGroup(name) {
 function createGroup(name, path = '') {
   const given = String(name ?? '').trim();
   if (!given) return '';
-  if (reservedName(given)) return ROOT; // 템플릿·기록을 "루트"에 펼치라고 한 것: 같은 이름의 워크스페이스를 따로 만들지 않는다
+  if (reservedName(given)) return ROOT; // 안에서 부르는 이름이다: 같은 이름의 워크스페이스를 따로 만들지 않는다
   ensureGroup(given);
   collapsed.delete(`g:${given}`);
   saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
@@ -3290,7 +3301,7 @@ function createGroup(name, path = '') {
 async function newGroup() {
   const name = await ask('새 워크스페이스 이름', '예: 결제 개편');
   if (!name) return '';
-  if (reservedName(name)) { setStatus(`"${name}"은(는) 쓸 수 없는 이름입니다. 워크스페이스 없이 쓰는 자리의 이름입니다.`); return ''; }
+  if (reservedName(name)) { setStatus(`"${name}"은(는) 쓸 수 없는 이름입니다.`); return ''; }
   const fresh = !groupList.includes(name);
   createGroup(name);
   if (!fresh) { setStatus(`워크스페이스 "${name}"은(는) 이미 있습니다.`); return name; }
@@ -3362,7 +3373,7 @@ const membersOf = (name) => [...sessions.values()].filter((s) => s.group === nam
 async function renameGroup(group) {
   const name = await ask('워크스페이스 이름', '', group.name);
   if (!name || name === group.name) return;
-  if (reservedName(name)) return setStatus(`"${name}"은(는) 쓸 수 없는 이름입니다. 워크스페이스 없이 쓰는 자리의 이름입니다.`);
+  if (reservedName(name)) return setStatus(`"${name}"은(는) 쓸 수 없는 이름입니다.`);
   // 같은 이름의 워크스페이스가 이미 있으면 그쪽으로 합쳐진다.
   const merging = groupList.includes(name) || [...sessions.values()].some((s) => s.group === name);
   groupList = [...new Set(groupList.map((g) => (g === group.name ? name : g)))];
@@ -3738,10 +3749,10 @@ function groupMenu(group, ev) {
   }
   // 여러 항목을 나란히 띄우는 메뉴는 두지 않는다: 창 분할은 사용자가 사이드바나 탭에서 끌어다 놓을 때만 한다.
   items.push({
-    label: group.root ? '루트의 세션 모두 닫기' : '이 워크스페이스의 세션 모두 닫기',
+    label: group.root ? '워크스페이스 없이 연 세션 모두 닫기' : '이 워크스페이스의 세션 모두 닫기',
     disabled: !live.length,
     action: () => {
-      if (confirm(`${placeText(group.name)}의 세션 ${live.length}개를 모두 닫을까요?`)) restingFirst(live).forEach((s) => closeSession(s));
+      if (confirm(`${placeOf(group.name)} 세션 ${live.length}개를 모두 닫을까요?`)) restingFirst(live).forEach((s) => closeSession(s));
     },
   });
   showMenu(ev, items);
@@ -3756,7 +3767,7 @@ document.addEventListener('mousemove', (ev) => {
   if (!drag.active) {
     if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 6) return;
     drag.active = true;
-    drag.ghost = make('div', 'drag-ghost', drag.group ? `◆ ${drag.group}` : drag.room ? `⇌ SSH · ${placeName(drag.room)}` : drag.tab ? tabName(drag.s) : label(drag.s));
+    drag.ghost = make('div', 'drag-ghost', drag.group ? `◆ ${drag.group}` : drag.room ? `⇌ SSH${drag.room === ROOT ? '' : ` · ${drag.room}`}` : drag.tab ? tabName(drag.s) : label(drag.s));
     document.body.append(drag.ghost);
     $list.classList.add('dragging');
     if (!drag.group && !drag.tab) render(); // "새 워크스페이스" 놓을 자리를 보여 준다.
@@ -3921,7 +3932,7 @@ function placeInOrder(s, target, after) {
  */
 function groupsInOrder({ waitingOnly = false } = {}) {
   const groups = new Map();
-  const root = { key: `g:${ROOT}`, logical: true, root: true, name: ROOT, hint: '루트: 워크스페이스에 넣지 않은 세션·항목', list: [] };
+  const root = { key: `g:${ROOT}`, logical: true, root: true, name: ROOT, hint: NO_PLACE, list: [] };
   groups.set(root.key, root);
   if (!waitingOnly) {
     for (const name of groupList) groups.set(`g:${name}`, { key: `g:${name}`, logical: true, name, hint: `워크스페이스: ${name}`, list: [] });
@@ -3937,6 +3948,9 @@ function groupsInOrder({ waitingOnly = false } = {}) {
   if (waitingOnly && !root.list.length) groups.delete(root.key);
   return [...groups.values()];
 }
+
+/** 루트의 묶음(지금 들어 있는 항목과 함께). */
+const rootGroup = () => groupsInOrder().find((group) => group.root);
 
 // 사이드바의 줄이나 단추를 누르고 있는 동안(누름~뗌) 목록을 다시 그리면 눌린 줄이 새 것으로 바뀌어 그 클릭이 사라진다.
 // Claude 세션이 일하는 동안에는 상태줄·훅이 올 때마다 다시 그리므로 드물지 않다. 그동안의 다시 그리기는 뗀 뒤로 미룬다.
@@ -4036,15 +4050,18 @@ function render() {
 
   const rows = [];
   for (const group of groupsInOrder({ waitingOnly: filterWaiting })) {
-    // 빈 루트는 접히지 않는다: 접으면 +가 사라져 워크스페이스 없이 여는 길이 보이지 않는다.
-    const bare = !!group.root && !group.list.length;
-    if (bare) collapsed.delete(group.key);
+    // SSH 세션은 몇 개든 그 워크스페이스의 SSH 줄 하나로 놓인다(SSH는 워크스페이스마다 하나).
+    const items = () => sidebarRows(group.list).map((row) => (row.list ? sshItem(row.room, row.list) : sessionItem(row.s)));
+    if (group.root) { // 워크스페이스 없이 연 것: 이름 줄 없이 목록의 맨 위에 놓는다. 접히지 않는다.
+      for (const row of items()) { row.classList.add('loose'); rows.push(row); }
+      continue;
+    }
     const folded = collapsed.has(group.key);
     const head = make('li', [
-      'group', group.logical && 'logical', group.root && 'root', folded && 'folded', group.list.some((s) => s.attention || s.waiting) && 'attention',
+      'group', group.logical && 'logical', folded && 'folded', group.list.some((s) => s.attention || s.waiting) && 'attention',
     ].filter(Boolean).join(' '));
-    const ownFolder = group.logical && !group.root ? groupFolderOf(group.name) : '';
-    head.title = bare ? `${group.hint}\n클릭: 추가` : `${group.hint}\n클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴`;
+    const ownFolder = group.logical ? groupFolderOf(group.name) : '';
+    head.title = `${group.hint}\n클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴`;
     head.dataset.drop = group.logical ? 'logical' : 'folder';
     head.dataset.name = group.name;
     // 밖에서 끌어다 놓은 것을 이 묶음의 항목으로 만들 때 쓴다(drop.js).
@@ -4064,11 +4081,11 @@ function render() {
         return part ? { done: sum.done + part.done, total: sum.total + part.total } : sum;
       }, { done: 0, total: 0 });
       const progress = make('span', todo.total ? `todo-pill${todo.done === todo.total ? ' full' : ''}` : '', todo.total ? `${todo.done}/${todo.total}` : '');
-      if (todo.total) progress.title = `${group.root ? '루트' : '이 워크스페이스'}의 할 일: ${todo.total}개 가운데 ${todo.done}개 완료`;
+      if (todo.total) progress.title = `이 워크스페이스의 할 일: ${todo.total}개 가운데 ${todo.done}개 완료`;
       head.append(progress);
       // 묶음 안에서 돌고 있는 서브에이전트 수.
       const running = group.list.reduce((sum, s) => sum + s.agents.size, 0);
-      head.append(running ? agentPill(running, `${group.root ? '루트' : '이 워크스페이스'}에서 서브에이전트 ${running}개 실행 중`) : make('span'));
+      head.append(running ? agentPill(running, `이 워크스페이스에서 서브에이전트 ${running}개 실행 중`) : make('span'));
       // 쉬는 세션이 있는 묶음: 한 번에 재개하는 단추. SSH 세션은 세지 않는다(SSH는 SSH 줄을 눌러야 접속한다).
       const resting = wakeable(group.list).length;
       const play = make(resting ? 'button' : 'span', resting ? 'close wake' : '', resting ? '▶' : '');
@@ -4078,13 +4095,13 @@ function render() {
       }
       head.append(play);
       const add = make('button', 'close add', '+'); // 세션·항목을 만드는 길이므로 마우스를 올리지 않아도 늘 보인다.
-      add.title = group.root ? '워크스페이스 없이 세션·항목 열기' : '이 워크스페이스에 세션·항목 추가';
+      add.title = '이 워크스페이스에 세션·항목 추가';
       add.onclick = (ev) => { ev.stopPropagation(); showMenu(ev, addItems(group)); };
       head.append(add);
       head.append(make('span', 'count', String(sidebarRows(group.list).length)));
       // 워크스페이스의 폴더 줄: 이름 바로 아래에 워크스페이스 폴더를 그대로 보여 준다.
       // 정해 둔 폴더는 바꿀 수 없어 [폴더] 단추(와 경로)는 그 폴더를 탐색기에서 열기만 한다. 정하지 않은 워크스페이스만 여기서 한 번 고른다.
-      if (group.logical && !group.root) {
+      if (group.logical) {
         const row = make('div', ownFolder ? 'group-folder' : 'group-folder unset');
         // 오른쪽 정렬 말줄임에서 글자 순서가 뒤집히지 않도록 방향 표시 문자를 붙인다.
         const path = make('span', 'path', ownFolder ? '‎' + ownFolder : '폴더 지정 안 됨');
@@ -4110,14 +4127,13 @@ function render() {
       }
     }
     // 워크스페이스의 머리를 끌면 다른 워크스페이스의 위나 아래로 순서를 옮긴다(단추와 폴더 줄에서는 끌기를 시작하지 않는다).
-    if (group.logical && !group.root && !filterWaiting) {
+    if (group.logical && !filterWaiting) {
       head.onmousedown = (ev) => {
         if (ev.button === 0 && !ev.ctrlKey && !ev.target.closest('button, input, .group-folder')) { cancelDrag(); drag = { group: group.name, x: ev.clientX, y: ev.clientY, active: false }; }
       };
     }
     head.onclick = (ev) => {
       if (performance.now() - draggedAt < 300) return; // 끌다가 제자리에 놓은 것
-      if (bare) { ev.stopPropagation(); showMenu(ev, addItems(group)); return; }
       if (folded) collapsed.delete(group.key); else collapsed.add(group.key);
       saveLocal('cypher.collapsed', JSON.stringify([...collapsed]));
       render();
@@ -4125,8 +4141,7 @@ function render() {
     head.oncontextmenu = (ev) => { ev.preventDefault(); groupMenu(group, ev); };
     if (sidebarMini) miniTitle(head, [placeName(group.name), ownFolder, '클릭: 접기·펼치기 · 오른쪽 클릭: 메뉴']);
     rows.push(head);
-    // SSH 세션은 몇 개든 그 워크스페이스의 SSH 줄 하나로 놓인다(SSH는 워크스페이스마다 하나).
-    if (!folded) rows.push(...sidebarRows(group.list).map((row) => (row.list ? sshItem(row.room, row.list) : sessionItem(row.s))));
+    if (!folded) rows.push(...items());
   }
   if (renaming != null && !sessions.has(renaming)) renaming = null;
   if (filterWaiting && !rows.length) rows.push(make('li', 'group', '대기 중인 세션이 없습니다.'));
@@ -4137,6 +4152,11 @@ function render() {
     rows.push(hint);
   }
   if (drag?.active && !drag.group && !drag.tab) {
+    if (drag.s.group !== ROOT) {
+      const out = make('li', 'group new', '워크스페이스 밖으로 (여기에 놓기)');
+      Object.assign(out.dataset, { drop: 'logical', name: ROOT });
+      rows.push(out);
+    }
     const fresh = make('li', 'group new', '+ 새 워크스페이스로 (여기에 놓기)');
     fresh.dataset.drop = 'new';
     rows.push(fresh);
@@ -4229,7 +4249,7 @@ function render() {
     paintTabStrip(s);
     s.headInfo.replaceChildren(
       // 나란히 볼 때는 창마다 그 세션의 워크스페이스를 적는다(서로 다른 워크스페이스의 세션을 나란히 두고 헷갈리지 않게).
-      ...(isTerm(s) && s.group ? [make('span', 'pane-group', placeMark(s.group))] : []),
+      ...(isTerm(s) && s.group && s.group !== ROOT ? [make('span', 'pane-group', placeMark(s.group))] : []),
       ...(s.mark ? [markBadge(s.mark)] : []),
       // SSH 세션은 이름을 탭에 적는다.
       ...(s.tabStrip ? [] : [
@@ -4271,7 +4291,7 @@ function renderWhere() {
   if (!s) return;
   const name = make('span', 'where-name', label(s));
   if (s.color) name.style.color = s.color;
-  const parts = [
+  const parts = s.group === ROOT ? [] : [
     make('span', 'where-group', s.group ? placeMark(s.group) : baseName(s.startCwd)),
     make('span', 'where-sep', '›'),
   ];
@@ -4282,7 +4302,7 @@ function renderWhere() {
   if (s.name) parts.push(make('span', 'where-origin', baseLabel(s)));
   if (!atRootFolder(s)) parts.push(make('span', 'where-path', `‎${s.cwd}`));
   $where.replaceChildren(...parts);
-  $where.title = `${s.group === ROOT ? '루트' : s.group ? `워크스페이스: ${s.group}` : `폴더: ${s.startCwd}`}\n${s.name ? `별칭: ${s.name}\n` : ''}${baseLabel(s)}\n${s.cwd}`;
+  $where.title = `${s.group === ROOT ? NO_PLACE : s.group ? `워크스페이스: ${s.group}` : `폴더: ${s.startCwd}`}\n${s.name ? `별칭: ${s.name}\n` : ''}${baseLabel(s)}\n${s.cwd}`;
 }
 
 /**
@@ -4356,7 +4376,7 @@ function sidebarMenu(ev) {
     label: filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기',
     action: () => { filterWaiting = !filterWaiting; render(); },
   });
-  const keys = [...new Set([...sessions.values()].map(groupKey)), ...groupList.map((name) => `g:${name}`)];
+  const keys = [...new Set([...sessions.values()].filter((s) => s.group !== ROOT).map(groupKey)), ...groupList.map((name) => `g:${name}`)];
   if (keys.length) {
     const allFolded = keys.every((key) => collapsed.has(key));
     items.push({
@@ -4405,7 +4425,7 @@ function paletteEntries() {
   const command = (title, action, note = '명령') => ({ icon: '⌘', title, note, action });
   // 새로 만드는 것은 지금 보고 있는 항목이 있는 곳에 들어간다(groupFor). 어디인지 설명에 적는다.
   const into = groupFor({});
-  const where = `명령 · ${placeText(into)}에 만듦`;
+  const where = `명령 · ${into === ROOT ? '워크스페이스 없이' : `${placeText(into)}에`} 만듦`;
   const commands = [
     ...config.profiles.map((p) => command(`새 ${p.label} 세션`, () => newSession(p.id), into === ROOT ? where : `${where} · 폴더: ${groupFolderOf(into) || folder}`)),
     ...(offersWorktree() ? [command('새 워크트리 세션…', () => newWorktree('replace'), where)] : []),
@@ -4420,7 +4440,7 @@ function paletteEntries() {
       return `명령${!sum.count ? '' : sum.paused || !sum.active ? ' · 일시 중지' : sum.failing ? ` · 실패 ${sum.failing}개` : ` · ${sum.active}개 확인 중`}`;
     })()),
     command('워크스페이스 템플릿…', showTemplates),
-    ...(currentGroup() ? [command('지금 워크스페이스를 템플릿으로 저장…', () => saveTemplate(currentGroup()), `명령 · ${placeName(currentGroup().name)}`)] : []),
+    ...(currentGroup() ? [command(currentGroup().root ? '워크스페이스 없이 연 항목을 템플릿으로 저장…' : '지금 워크스페이스를 템플릿으로 저장…', () => saveTemplate(currentGroup()), currentGroup().root ? '명령' : `명령 · ${currentGroup().name}`)] : []),
     command('다음 대기 세션으로', nextWaiting, '명령 · Ctrl+Shift+N'),
     command('화면 다시 그리기', redrawAll, '명령 · 터미널 글자가 깨졌을 때'),
     command(filterWaiting ? '모든 세션 보기' : '대기 중인 세션만 보기', () => { filterWaiting = !filterWaiting; render(); }),
@@ -4597,7 +4617,7 @@ function sessionMenu(s, ev) {
     { caption: s.mark ? `북마크 ${s.mark} (Ctrl+${s.mark})` : '북마크 (Ctrl+숫자로 이동)' },
     { icons: MARKS.map((digit) => ({ node: make('b', '', digit), title: markTitle(s, digit), on: s.mark === digit, action: () => setMark(s, digit) })) },
     { label: s.group === ROOT ? '워크스페이스로 옮기기…' : s.group ? `워크스페이스 바꾸기… (지금: ${s.group})` : '워크스페이스 지정…', action: () => askGroup([s], s.group === ROOT ? '' : s.group) },
-    ...(s.group === ROOT ? [] : [{ label: '루트로 옮기기', action: () => moveToGroup([s], ROOT) }]),
+    ...(s.group === ROOT ? [] : [{ label: '워크스페이스에서 빼기', action: () => moveToGroup([s], ROOT) }]),
     ...(s.ssh ? [
       // SSH 창: 방 안의 다른 창은 이 창의 탭으로 모으고, 다른 항목은 화면에서 숨긴다.
       ...(visible.length > 1 || !visible.includes(s) ? [{ label: panes > 1 ? '이 창만 보기' : '이것만 보기', action: () => showOnly(s) }] : []),
@@ -4696,7 +4716,7 @@ function requireGroup(s) {
   if (!inWorkspace(s)) throw new Error(NO_GROUP);
 }
 /** 워크스페이스가 없는 세션이 항목을 다루려 할 때 Claude에게 돌려주는 말. */
-const NO_GROUP = '이 세션은 워크스페이스에 속해 있지 않습니다(사이드바의 루트). Cypher 도구는 같은 워크스페이스에 있는 항목만 다룰 수 있고, 루트에 있는 것끼리는 서로 다룰 수 없습니다. 사용자에게 이 세션과 다룰 항목을 한 워크스페이스에 넣어 달라고 하세요(사이드바에서 오른쪽 클릭 → 워크스페이스로 옮기기).';
+const NO_GROUP = '이 세션은 워크스페이스에 속해 있지 않습니다. Cypher 도구는 같은 워크스페이스에 있는 항목만 다룰 수 있고, 워크스페이스 없이 연 것끼리는 서로 다룰 수 없습니다. 사용자에게 이 세션과 다룰 항목을 한 워크스페이스에 넣어 달라고 하세요(사이드바에서 오른쪽 클릭 → 워크스페이스로 옮기기).';
 /** 그 항목과 같은 묶음에 새 항목을 만들 때 쓸 워크스페이스 이름과 폴더. */
 const besideOf = (s) => ({ group: s.group, cwd: s.group ? (s.project || s.startCwd) : s.startCwd });
 
@@ -4714,7 +4734,7 @@ async function untilReady(s) {
 async function handoffSite(item, target) {
   if (!sessions.has(item.key)) return;
   // 같은 워크스페이스 안에서만 넘길 수 있다. 루트의 사이트 항목은 어느 세션도 조작할 수 없다.
-  if (!inWorkspace(item)) return notice('브라우저', `"${label(item)}"은(는) 루트에 있어 넘길 수 없습니다. 먼저 워크스페이스로 옮기세요.`);
+  if (!inWorkspace(item)) return notice('브라우저', `"${label(item)}"은(는) 워크스페이스에 없어 넘길 수 없습니다. 먼저 워크스페이스로 옮기세요.`);
   if (target && !(aliveClaude(target) && canControl(target, item))) {
     return notice('브라우저', `"${label(target)}"은(는) 이 브라우저와 같은 워크스페이스의 Claude 세션이 아니라 넘길 수 없습니다.`);
   }
@@ -4795,7 +4815,7 @@ function browserSelect(s, id) {
 function groupItemsText(s) {
   // 루트의 세션에는 루트의 다른 항목을 알려 주지 않는다(다룰 수 없는 것들이다).
   if (!inWorkspace(s)) {
-    return `${NO_GROUP}\n워크스페이스가 없어도 새 항목을 놓는 것은 됩니다: memo_write(새 메모), image_add, doc_show, table_show, mindmap_write(새 마인드맵), erd_write(새 ERD), todo_write(새 TODO). 놓은 항목은 사이드바의 루트에 들어갑니다.`;
+    return `${NO_GROUP}\n워크스페이스가 없어도 새 항목을 놓는 것은 됩니다: memo_write(새 메모), image_add, doc_show, table_show, mindmap_write(새 마인드맵), erd_write(새 ERD), todo_write(새 TODO). 놓은 항목은 사이드바 맨 위(워크스페이스 밖)에 들어갑니다.`;
   }
   const dir = (name) => storeDirs[name] || `%APPDATA%\\cypher\\${name}`;
   const lines = [...sessions.values()].filter((other) => other.group === s.group).map((other) => {
@@ -4924,7 +4944,7 @@ function itemInGroup(s, id, kind) {
 }
 
 /** 새 항목이 놓인 곳을 Claude에게 알려 주는 말. */
-const placedIn = (s) => (inWorkspace(s) ? '사이드바의 같은 워크스페이스' : '사이드바의 루트');
+const placedIn = (s) => (inWorkspace(s) ? '사이드바의 같은 워크스페이스' : '사이드바 맨 위(워크스페이스 밖)');
 const LATER_NEEDS_GROUP = '이 세션이 워크스페이스에 속해 있지 않아, 놓은 뒤에는 Cypher 도구로 고칠 수 없습니다(워크스페이스에 넣으면 됩니다).';
 
 /** 메모 항목을 만들거나, 있는 메모에 덧붙이거나 통째로 바꾼다. */
@@ -5506,13 +5526,13 @@ async function onCaptured(captured, near) {
 }
 
 /** 그 항목이 놓인 곳을 말로: 워크스페이스 "결제 개편" 또는 "ultron" 묶음. */
-const whereOf = (s) => (s.group ? placeText(s.group) : `사이드바의 "${baseName(s.startCwd)}"`);
+const whereOf = (s) => (s.group === ROOT ? '사이드바 맨 위' : s.group ? placeText(s.group) : `사이드바의 "${baseName(s.startCwd)}"`);
 
 /** 본창에서 브라우저 화면을 찍어, 찍기를 누를 때 보고 있던 항목의 묶음에 이미지 항목으로 넣는다. */
 async function captureBrowser(full) {
   // 찍는 것은 지금 보고 있는 항목의 워크스페이스가 쓰는 Chrome이다(워크스페이스가 없으면 공용 프로필의 Chrome).
   const from = viewing();
-  if (from?.group && !profileOf(from)) return notice('캡처하지 못했습니다', `${placeText(from.group)}의 Chrome이 열려 있지 않습니다.`);
+  if (from?.group && !profileOf(from)) return notice('캡처하지 못했습니다', `${from.group === ROOT ? '' : `${placeOf(from.group)} `}Chrome이 열려 있지 않습니다.`);
   setStatus('브라우저 화면을 캡처하는 중…');
   try {
     const captured = await invoke('browser_capture', { full, profile: profileOf(from) });
@@ -5622,7 +5642,7 @@ function setSidebarMini(on, { quiet = false } = {}) {
   button.textContent = sidebarMini ? '»' : '«';
   button.title = sidebarMini ? '사이드바 펼치기 (Ctrl+Shift+J)' : '사이드바 접기 (Ctrl+Shift+J)';
   const group = $('new-group');
-  group.textContent = sidebarMini ? '+' : '+ 워크스페이스';
+  group.textContent = sidebarMini ? '+ ◆' : '+ 워크스페이스'; // ◆는 목록에서 워크스페이스 앞에 붙는 표다(옆의 작은 +와 가려지게)
   $('sidebar-grip').title = sidebarMini ? '더블클릭: 사이드바 펼치기' : '드래그: 너비 조절 · 더블클릭: 기본 너비';
   if (quiet) return; // 처음 차릴 때: 목록은 곧 그려지고 화면은 아직 없다
   render();
