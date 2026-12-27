@@ -7,7 +7,7 @@
 // - 모델을 고르고 받는 화면은 llm-models.js.
 
 import { renderMarkdown } from './reader.js';
-import { createModels, initModels, keeps, setKeep } from './llm-models.js';
+import { createModels, initModels, keeps, memory, setKeep } from './llm-models.js';
 
 let api = null; // { invoke, listen, make, setStatus, showMenu, Channel, finished(item, info) }
 
@@ -75,19 +75,23 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   let detail = false;         // Ctrl+O: 생각과 도구 결과를 모두 펼친다
   let speed = 0;
   let problem = '';           // 대화를 열지 못한 까닭
+  let kept = typeof saved.chat === 'string' ? saved.chat : null; // 저장된 대화. 열기 전이거나 열지 못했으면(드라이브가 없음 등) 이 번호를 계속 기억한다
   let pane = 'chat';          // chat, models, chats
   let lastEscape = 0;
   let historyAt = -1, historyDraft = '';
   let files = null, filesAt = 0;
   let menu = [], menuAt = 0;
   let disposed = false, opening = 0;
+  let switching = false;      // 다른 대화로 바꾸는 중(그동안 보낸 글은 새 대화가 열릴 때까지 기다린다)
 
   // ───────── 뼈대 ─────────
   const root = make('div', 'doc llm');
   const $top = make('div', 'llm-top');
   const $new = make('button', '', '새 대화');
   $new.title = '대화를 비우고 새로 시작 (/clear) · 불러온 모델은 메모리에 유지';
-  $top.append($new);
+  const $memory = make('span', 'llm-memory');
+  $memory.append(make('span', 'llm-memory-dot'), make('span', 'llm-memory-text'));
+  $top.append($memory, $new);
   const $log = make('div', 'llm-log');
   $log.tabIndex = -1;
   const $work = make('div', 'llm-work');
@@ -249,8 +253,10 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     if (problem) {
       const node = make('div', 'llm-problem');
       const again = make('button', '', '새 대화');
-      again.onclick = () => open(null);
-      node.append(make('div', '', problem), again);
+      again.onclick = () => { kept = null; open(null); };
+      const retry = make('button', '', '다시 시도');
+      retry.onclick = () => open(wantedChat);
+      node.append(make('div', '', problem), retry, again);
       nodes.push(node);
     } else {
       nodes.push(welcome());
@@ -331,7 +337,18 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     $work.children[2].textContent = `(${time(spent)} · Esc로 중지)`;
   }
 
+  /** 위쪽 왼편: 모델이 메모리에 있는지. 모델은 앱에 하나만 올라가므로 다른 대화의 모델일 수도 있다. */
+  function drawMemory() {
+    const { state, model, name } = memory();
+    const other = state !== 'off' && !!shot && model !== shot.model;
+    $memory.className = `llm-memory ${state}${other ? ' other' : ''}`;
+    $memory.children[1].textContent = state === 'on' ? (other ? `다른 모델이 메모리에 있음 (${name})` : '모델이 메모리에 있음')
+      : state === 'loading' ? (other ? `다른 모델을 불러오는 중 (${name})` : '모델을 불러오는 중') : '모델이 메모리에 없음';
+    $memory.title = state === 'on' ? `${name} · ${keeps() ? '10분 동안 쓰지 않으면 해제' : '답변이 끝나면 해제'}` : state === 'loading' ? name : '요청을 보내면 불러옴';
+  }
+
   function drawFoot() {
+    drawMemory();
     const mode = MODES.find((each) => each.id === shot?.mode) || MODES[0];
     $mode.textContent = `${mode.mark}${mode.name}`;
     $mode.className = `llm-mode ${mode.id}`;
@@ -487,7 +504,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
       case 'title': if (shot) shot.title = news.title; onChange(); break;
       case 'meta':
         if (shot) Object.assign(shot.now, { used: news.used, context: news.context });
-        speed = news.speed;
+        if (news.speed != null) speed = news.speed;
         drawFoot();
         onChange();
         break;
@@ -522,8 +539,10 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     onChange();
   }
 
+  let wantedChat = null; // 마지막으로 열려던 대화
   async function open(chat) {
     const turn = ++opening;
+    wantedChat = chat;
     problem = '';
     const channel = new Channel();
     channel.onmessage = (news) => { if (turn === opening) onNews(news); };
@@ -541,6 +560,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
       return;
     }
     if (turn !== opening || disposed) return;
+    kept = null;
     log = next.log;
     from = Math.max(0, log.length - SHOWN);
     endLive();
@@ -563,12 +583,17 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
   /** 다른 대화로 바꾼다. 하던 대화는 저장된 채로 닫힌다. */
   async function switchTo(chat) {
     if (running) return setStatus('답변하는 중입니다. Esc로 중지한 뒤에 바꿔 주세요.');
+    if (switching) return undefined;
+    switching = true;
     const old = shot?.chat;
     showPane('chat');
     opening++; // 닫는 대화의 소식은 더 받지 않는다.
     endCard();
     // 새 대화를 먼저 연다: 열린 대화가 하나도 없으면 모델이 메모리에서 내려간다.
-    await open(chat);
+    try { await open(chat); } finally { switching = false; }
+    if (queue.length && !disposed) {
+      if (shot && !running) { const text = nextQueued(); drawQueue(); send(text); } else if (!shot) takeBack();
+    }
     if (old && old !== shot?.chat) await invoke('llm_close', { chat: old, seat }).catch(() => {});
     onChange();
     $input.focus();
@@ -702,13 +727,17 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     }
     if (/^\/[a-z]+(?:\s|$)/i.test(text) && COMMANDS.concat([['/new']]).some(([key]) => key === text.split(/\s+/)[0].toLowerCase())) { command(text); return; }
     if (text === '!') return;
-    if (running) { queue.push(text); drawQueue(); return; }
+    if (running || switching) { queue.push(text); drawQueue(); return; }
     send(text);
   }
 
   async function set(change) {
-    if (!shot) return;
-    try { apply({ ...(await invoke('llm_set', { chat: shot.chat, ...change })), log: [] }); } catch (e) { setStatus(String(e)); }
+    if (!shot || switching) return;
+    const { chat } = shot;
+    try {
+      const next = await invoke('llm_set', { chat, ...change });
+      if (shot?.chat === chat) apply({ ...next, log: [] }); // 그사이 다른 대화로 바꿨으면 그 대화를 덮지 않는다
+    } catch (e) { setStatus(String(e)); }
   }
   const nextMode = () => set({ mode: MODES[(MODES.findIndex((mode) => mode.id === shot?.mode) + 1) % MODES.length].id });
   const toggleThink = () => set({ think: !shot?.think });
@@ -877,7 +906,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
 
   grow();
   drawFoot();
-  const ready = open(typeof saved.chat === 'string' ? saved.chat : null);
+  const ready = open(kept);
   // 쓸 모델이 하나도 없으면 고르는 화면부터 보인다.
   ready.then(() => models.usable()).then((ok) => { if (!ok && !disposed && pane === 'chat' && !log.length) { const mine = root.contains(document.activeElement); showPane('models'); if (!mine) return; $side.querySelector('button')?.focus(); } }).catch(() => {});
 
@@ -892,7 +921,7 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     sub: () => (running ? statusText || '생각하는 중' : ''),
     tone: () => (running ? 'busy' : ''),
     /** 기억할 것: 대화의 번호와 쓰다 만 글. 대화의 내용은 앱이 따로 저장한다. */
-    state: () => ({ chat: log.length ? shot?.chat : undefined, draft: $input.value.slice(0, 20000) || undefined }),
+    state: () => ({ chat: kept || (log.length ? shot?.chat : undefined), draft: $input.value.slice(0, 20000) || undefined }),
     insert(text) { if (pane !== 'chat') showPane('chat'); $input.setRangeText(text, $input.selectionStart, $input.selectionEnd, 'end'); grow(); onChange(); if (!card) $input.focus(); },
     model: () => shot?.model_name || '',
     close: () => Promise.resolve(true),

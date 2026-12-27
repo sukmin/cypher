@@ -909,19 +909,43 @@ fn compact(live: &Live, server: &InUse, working: bool) -> Result<(), String> {
     }
     let body = json!({ "messages": messages, "stream": true, "max_tokens": 2048, "chat_template_kwargs": { "enable_thinking": false } });
     let summary = match ask_model(live, server, &body, true) {
-        Ok(reply) if !reply.text.trim().is_empty() => reply.text,
-        Err(e) if e == STOPPED => return Err(e),
-        // 요약하지 못했으면 앞부분을 잊는다(요청은 남는다). 그러지 않으면 대화를 더 이어 갈 수 없다.
-        _ => "(앞부분은 길어서 지웠습니다)".into(),
+        Ok(reply) if !reply.text.trim().is_empty() => Some(reply.text),
+        // 중지했거나 모델이 내려간 것(메모리 부족 등)은 다시 하면 된다. 대화를 그대로 둔다.
+        Err(e) if !is_too_long(&e) => return Err(e),
+        _ if !working => return Err("요약하지 못했습니다. 대화는 그대로입니다.".into()),
+        // 요청을 처리하던 중이면 앞부분을 잊는다(요청은 남는다). 그러지 않으면 대화를 더 이어 갈 수 없다.
+        _ => None,
     };
+    let trimmed = working && request.chars().count() > KEPT_REQUEST;
     {
         let mut chat = lock(&live.chat);
-        chat.summary = core::resume_text(&summary, &core::middle_cut(&request, 4000), working);
+        chat.summary = core::resume_text(summary.as_deref().unwrap_or("(앞부분은 길어서 지웠습니다)"), &core::middle_cut(&request, KEPT_REQUEST), working);
         chat.start = chat.log.len();
     }
-    lock(&live.now).counted = 0;
-    live.push(Entry::Note { text: "대화가 길어져 앞부분을 요약했습니다".into(), bad: false });
+    // 다음 답변이 올 때까지는 어림한 값을 보인다.
+    let used = size(&lock(&live.chat).messages(false));
+    let context = server.context;
+    {
+        let mut now = lock(&live.now);
+        (now.counted, now.used, now.context) = (0, used, context);
+    }
+    live.tell(json!({ "type": "meta", "used": used, "context": context }));
+    live.push(match summary {
+        Some(_) => Entry::Note { text: "대화가 길어져 앞부분을 요약했습니다".into(), bad: false },
+        None => Entry::Note { text: "앞부분을 요약하지 못해 지웠습니다. 모델은 마지막 요청만 기억합니다.".into(), bad: true },
+    });
+    if trimmed {
+        live.push(Entry::Note { text: format!("요청이 길어 앞뒤 {KEPT_REQUEST}자만 남기고 이어서 처리합니다. 긴 글은 파일로 저장해 @로 넣어 주세요."), bad: true });
+    }
     Ok(())
+}
+
+/// 요약하면서 남기는 마지막 요청의 글자 수.
+const KEPT_REQUEST: usize = 4000;
+
+/// 모델 서버가 "컨텍스트를 넘었다"고 답한 것인지.
+fn is_too_long(error: &str) -> bool {
+    error.contains("context size") || error.contains("exceed")
 }
 
 /// 다음 요청이 쓸 컨텍스트를 어림한다: 마지막 응답 때 서버가 센 것에 그 뒤로 는 것을 더한다.
@@ -976,7 +1000,7 @@ fn work(live: &Live) -> Result<(), String> {
         let mut reply = match ask_model(live, &server, &body, false) {
             Ok(reply) => reply,
             // 어림이 빗나가 컨텍스트를 넘었으면 한 번 요약하고 다시 해 본다.
-            Err(e) if !squeezed && (e.contains("context size") || e.contains("exceed")) => {
+            Err(e) if !squeezed && is_too_long(&e) => {
                 squeezed = true;
                 compact(live, &server, true)?;
                 continue;
@@ -1250,7 +1274,8 @@ pub async fn llm_open(chat: Option<String>, cwd: String, seat: String, on_event:
                     chat.mend();
                     Some(chat)
                 }
-                Err(_) => None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("저장된 대화를 읽지 못했습니다: {e}")),
             },
             None => None,
         };
@@ -1289,6 +1314,13 @@ pub async fn llm_open(chat: Option<String>, cwd: String, seat: String, on_event:
     .await
 }
 
+/// `@`로 적은 파일을 찾는다. 뒤에 조사를 붙였으면(`@src/a.js를`) 떼고 다시 찾는다. 파일이 아니면 보통 글로 본다.
+fn mentioned(root: &Path, given: &str) -> Option<Place> {
+    let there = |given: &str| place(root, given).ok().filter(|place| place.path.is_file());
+    let bare = given.trim_end_matches(|c: char| ('가'..='힣').contains(&c));
+    there(given).or_else(|| if bare.is_empty() || bare.len() == given.len() { None } else { there(bare) })
+}
+
 /// 사용자의 말을 보낸다. `files`는 `@`로 넣은 파일(사용자가 고른 것이라 폴더 밖이어도 읽는다).
 #[tauri::command]
 pub async fn llm_send(chat: String, text: String, files: Vec<String>) -> Result<(), String> {
@@ -1300,10 +1332,13 @@ pub async fn llm_send(chat: String, text: String, files: Vec<String>) -> Result<
         }
         let budget = (llm::context_size() / 6).clamp(1000, 12_000);
         let mut extra = String::new();
-        let mut kept = Vec::new();
+        let (mut kept, mut missed) = (Vec::new(), Vec::new());
         for file in files.iter().take(10) {
-            let Ok(place) = place(&live.root, file) else { continue };
-            let Ok((_, read)) = read_text(&place) else { continue };
+            let Some(place) = mentioned(&live.root, file) else { continue };
+            let Ok((_, read)) = read_text(&place) else {
+                missed.push(place.name);
+                continue;
+            };
             extra.push_str(&format!("[{}의 내용]\n{}\n", place.name, cap(&core::numbered(&read.text, 1, 2000, (budget * 2) as usize), budget)));
             kept.push(place.name);
         }
@@ -1318,6 +1353,9 @@ pub async fn llm_send(chat: String, text: String, files: Vec<String>) -> Result<
                 }
             }
             live.push(Entry::User { text, extra, files: kept });
+            if !missed.is_empty() {
+                live.push(Entry::Note { text: format!("읽지 못해 첨부하지 않았습니다(너무 크거나 텍스트가 아님): {}", missed.join(", ")), bad: true });
+            }
             work(live)
         })
     })
@@ -1608,5 +1646,20 @@ mod tests {
         assert_eq!(chat.log.len(), 4);
         chat.mend();
         assert_eq!(chat.log.len(), 4);
+    }
+
+    #[test]
+    fn 조사를_붙인_파일도_찾는다() {
+        let dir = Dir::new("mentioned");
+        let root = dir.root();
+        fs::write(root.join("메모"), "2").unwrap();
+        let name = |given: &str| mentioned(&root, given).map(|place| place.name.replace('\\', "/"));
+        assert_eq!(name("src/a.js").as_deref(), Some("src/a.js"));
+        assert_eq!(name("src/a.js를").as_deref(), Some("src/a.js"));
+        assert_eq!(name("src/a.js에서는").as_deref(), Some("src/a.js"));
+        assert_eq!(name("메모").as_deref(), Some("메모"), "이름이 한글인 파일은 그대로 찾는다");
+        for none in ["src", "src를", "없는파일", "b.js를", "Override"] {
+            assert_eq!(name(none), None, "{none}");
+        }
     }
 }

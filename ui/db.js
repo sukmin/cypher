@@ -313,7 +313,7 @@ export async function showDbConnForm(fill, done) {
       };
     }
     const port = $port.value.trim();
-    if (port && !/^\d{1,5}$/.test(port)) { problem.textContent = '포트는 숫자로 입력하세요.'; $port.focus(); return null; }
+    if (port && !(/^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) < 65536)) { problem.textContent = '포트는 1~65535의 숫자입니다.'; $port.focus(); return null; }
     if (!$url.value.trim() && !$host.value.trim()) { problem.textContent = '접속할 주소를 입력하세요.'; $host.focus(); return null; }
     if (!$user.value.trim()) { problem.textContent = '사용자 이름을 입력하세요.'; $user.focus(); return null; }
     return {

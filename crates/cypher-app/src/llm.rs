@@ -23,7 +23,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 // ───────────────────────── 엔진과 모델의 고정 표 ─────────────────────────
@@ -682,7 +682,7 @@ pub async fn llm_state(fresh: Option<bool>) -> Result<LlmState, String> {
             hub_old,
             context: context_size(),
             contexts: CONTEXTS,
-            loaded: lock(&SERVER).as_ref().filter(|server| server.alive()).map(|server| server.model.clone()),
+            loaded: loaded_model(),
         })
     })
     .await
@@ -1146,6 +1146,73 @@ fn rest_limit(keep: bool, working: bool, tight: bool) -> Duration {
 static SERVER: LazyLock<Mutex<Option<Arc<Server>>>> = LazyLock::new(Default::default);
 /// 서버를 띄우거나 내리는 동안 쥔다.
 static CHANGING: Mutex<()> = Mutex::new(());
+/// 지금 불러오는 중인 모델.
+static LOADING: Mutex<Option<String>> = Mutex::new(None);
+
+/// 모델이 메모리에 있는지(화면 위쪽의 표시). `state`: `off`(없음), `loading`(불러오는 중), `on`(있음).
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct Memory {
+    state: &'static str,
+    model: String,
+    name: String,
+}
+
+fn memory_of(loading: Option<String>, loaded: Option<String>) -> Memory {
+    let state = if loading.is_some() { "loading" } else if loaded.is_some() { "on" } else { "off" };
+    let model = loading.or(loaded).unwrap_or_default();
+    Memory { state, name: if model.is_empty() { String::new() } else { model_name(&model) }, model }
+}
+
+fn memory_now() -> Memory {
+    let loading = lock(&LOADING).clone();
+    memory_of(loading, loaded_model())
+}
+
+/// 지금 메모리에 있는 모델.
+fn loaded_model() -> Option<String> {
+    lock(&SERVER).as_ref().filter(|server| server.alive()).map(|server| server.model.clone())
+}
+
+/// 상태를 알릴 화면. 화면이 처음 물어볼 때 적는다.
+static SCREEN: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// 모델이 올라오거나 내려갔을 수 있을 때 부른다. 달라졌으면 `llm-memory`로 알린다. SERVER를 쥔 채로 부르지 않는다.
+fn tell_memory() {
+    use tauri::Emitter;
+    static TOLD: Mutex<Option<Memory>> = Mutex::new(None);
+    let Some(app) = SCREEN.get() else { return };
+    // 보고 알릴 때까지 쥔다: 두 스레드가 함께 알려도 나중에 본 상태가 나중에 간다.
+    let mut told = lock(&TOLD);
+    let now = memory_now();
+    if told.as_ref() != Some(&now) {
+        let _ = app.emit_to("main", "llm-memory", &now);
+        *told = Some(now);
+    }
+}
+
+/// 불러오는 동안 쥐는 표. 놓으면(실패해도) 그때의 상태를 알린다.
+struct Loading;
+
+impl Loading {
+    fn new(model: &str) -> Loading {
+        *lock(&LOADING) = Some(model.to_string());
+        tell_memory();
+        Loading
+    }
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        *lock(&LOADING) = None;
+        tell_memory();
+    }
+}
+
+#[tauri::command]
+pub async fn llm_memory(app: tauri::AppHandle) -> Result<Memory, String> {
+    let _ = SCREEN.set(app);
+    blocking(|| Ok(memory_now())).await
+}
 
 /// 답을 받는 함수: (HTTP 상태 코드, 받은 만큼). 오류를 돌려주면 그만 받는다.
 pub type Take<'a> = dyn FnMut(u16, &[u8]) -> Result<(), String> + 'a;
@@ -1316,8 +1383,10 @@ pub fn use_server(model: &str, stop: &AtomicBool, say: &dyn Fn(&str)) -> Result<
             server.kill();
         }
         *lock(&SERVER) = None;
+        let loading = Loading::new(model);
         let server = Arc::new(start(model, context, stop, say)?);
         *lock(&SERVER) = Some(server.clone());
+        drop(loading);
         watch_idle(server.clone());
         return Ok(InUse::new(server));
     }
@@ -1449,12 +1518,14 @@ fn watch_idle(server: Arc<Server>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         if !server.alive() {
+            tell_memory(); // 스스로 죽었을 수 있다.
             return;
         }
         let spare = spare_memory();
         if spare < DANGER {
             server.starved.store(true, Ordering::SeqCst);
             server.kill(); // 다음 요청이 죽은 것을 알아채고 새로 올린다(자리가 있으면).
+            tell_memory();
             return;
         }
         let Some(_changing) = try_hold(&CHANGING) else { continue };
@@ -1464,6 +1535,8 @@ fn watch_idle(server: Arc<Server>) {
             if slot.as_ref().is_some_and(|now| Arc::ptr_eq(now, &server)) {
                 *slot = None;
             }
+            drop(slot);
+            tell_memory();
             return;
         }
     });
@@ -1480,6 +1553,8 @@ pub fn unload() -> Result<(), String> {
         server.kill();
     }
     *slot = None;
+    drop(slot);
+    tell_memory();
     Ok(())
 }
 
@@ -1509,6 +1584,18 @@ mod tests {
         assert_eq!(names("C:/m/Big-Q4-00001-of-00003.gguf"), ["Big-Q4-00001-of-00003.gguf", "Big-Q4-00002-of-00003.gguf", "Big-Q4-00003-of-00003.gguf"]);
         assert_eq!(names("C:/m/one-of-us.gguf"), ["one-of-us.gguf"]);
         assert_eq!(names("C:/m/가.gguf"), ["가.gguf"]);
+    }
+
+    #[test]
+    fn 메모리의_모델_상태를_가린다() {
+        let of = |loading: Option<&str>, loaded: Option<&str>| {
+            let now = memory_of(loading.map(String::from), loaded.map(String::from));
+            (now.state, now.model, now.name)
+        };
+        assert_eq!(of(None, None), ("off", String::new(), String::new()));
+        assert_eq!(of(None, Some("D:/m/a.gguf")), ("on", "D:/m/a.gguf".into(), "a".into()));
+        // 다른 모델로 바꾸는 중이면 새로 불러오는 것을 알린다.
+        assert_eq!(of(Some("D:/m/b.gguf"), Some("D:/m/a.gguf")), ("loading", "D:/m/b.gguf".into(), "b".into()));
     }
 
     #[test]

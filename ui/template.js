@@ -106,7 +106,7 @@ export async function showTemplates() {
     return row;
   });
   const current = api.current();
-  const save = make('button', 'row add', current ? `템플릿으로 저장… (${current.name})` : '저장할 워크스페이스가 없습니다');
+  const save = make('button', 'row add', current ? `템플릿으로 저장… (${current.root ? '루트' : current.name})` : '저장할 워크스페이스가 없습니다');
   save.disabled = !current;
   save.onclick = async () => { close(); if (await saveTemplate(current)) showTemplates(); };
   const folder = make('button', 'row add', '템플릿 폴더 열기');

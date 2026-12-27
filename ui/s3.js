@@ -19,6 +19,7 @@
 import { exportConnections, importConnections, onConnsImported } from './conns.js';
 
 const PAGE = 500;          // 한 번에 읽는 목록의 줄 수
+const NAMES = new Intl.Collator('ko', { numeric: true }); // 이름을 견주는 기준. 견줄 때마다 새로 만들면 줄이 많은 폴더에서 느리다
 const CACHE_MAX = 60;      // 기억해 두는 폴더 수
 const JOB_KEEP_MS = 6000;  // 끝난 작업을 작업 줄에 남겨 두는 시간
 const ENDED = ['done', 'failed', 'canceled'];
@@ -605,7 +606,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   const cacheKey = (place) => JSON.stringify([place.bucket, place.prefix, place.starts || '']);
   const rowOf = (key) => rows.find((row) => row.key === key);
   /** 고른 줄들(보이는 것만: 거르기로 가려진 줄은 고른 것으로 치지 않는다). */
-  const picked = () => ordered().filter((row) => selected.has(row.key));
+  const picked = () => (selected.size ? ordered(selected) : []);
   /** 묻거나 고르는 창이 떠 있는 사이에 접속이나 있는 곳이 바뀌지 않았는지. */
   const still = (own, place) => handle === own && same(place, at);
   const moved = () => { setStatus('위치가 바뀌어 중단했습니다.'); return null; };
@@ -1038,15 +1039,16 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
     }
   });
 
-  function ordered() {
+  /** 필터에 걸린 줄을 보이는 차례대로. only(키의 Set)를 주면 그 가운데서만. */
+  function ordered(only = null) {
     // 한글은 맞춰 견준다(Mac에서 올린 파일의 이름은 자모가 풀린 모양(NFD)이라, 입력기로 친 글자와 그대로는 같지 않다).
     const plain = (text) => text.normalize('NFC').toLowerCase();
     const words = plain(filter).split(/\s+/).filter(Boolean);
-    const list = words.length ? rows.filter((row) => words.every((word) => plain(row.name).includes(word))) : rows.slice();
-    const byName = (a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true });
+    const list = rows.filter((row) => (!only || only.has(row.key)) && words.every((word) => plain(row.name).includes(word)));
+    const byName = (a, b) => NAMES.compare(a.name, b.name);
     const by = sort.by === 'size' ? (a, b) => a.size - b.size
       : sort.by === 'modified' ? (a, b) => String(a.modified || '').localeCompare(String(b.modified || ''))
-        : sort.by === 'kind' ? (a, b) => kindText(a).localeCompare(kindText(b), 'ko')
+        : sort.by === 'kind' ? (a, b) => NAMES.compare(kindText(a), kindText(b))
           : byName;
     // 폴더가 먼저, 그 안에서 고른 기준대로.
     return list.sort((a, b) => (b.folder - a.folder) || sort.dir * by(a, b) || byName(a, b));

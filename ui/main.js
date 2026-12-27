@@ -641,6 +641,8 @@ async function readyRoot(opts) {
     rootFolder = await invoke('root_folder', { create: true });
   } catch (err) {
     rootFolder = folder;
+    // 되살리는 항목은 저장된 폴더를 그대로 둔다: 드라이브가 잠깐 없을 때 폴더를 바꿔 저장하면, 드라이브가 돌아와도 대화를 이어 가지 못한다.
+    if (opts.restoring || opts.resume || opts.saved) return opts;
     setStatus(`루트의 폴더를 만들지 못해 ${folder}에서 시작합니다: ${err}`);
   }
   return opts.cwd && !sameFolder(opts.cwd, before) ? opts : { ...opts, cwd: rootFolder };
@@ -1101,7 +1103,7 @@ const wakeable = (list) => list.filter((s) => s.dormant && !s.ssh && sessions.ha
 function wakeGroup(group) {
   const resting = wakeable(group.list);
   for (const s of resting) wake(s, true);
-  if (resting.length) setStatus(`"${group.name}" 워크스페이스의 세션 ${resting.length}개를 재개했습니다.`);
+  if (resting.length) setStatus(`${placeText(group.name)}의 세션 ${resting.length}개를 재개했습니다.`);
   // 화면이 비어 있으면 그 가운데 첫 세션을 보여 준다.
   if (resting.length && !visible.length) activate(resting[0]);
   render();

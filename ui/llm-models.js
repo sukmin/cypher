@@ -3,20 +3,31 @@
 // - 인터넷에는 이 화면을 열었을 때 인기 목록이 오래됐거나(12시간), 사용자가 버튼을 누를 때만 나간다. 접속은 앱(llm_hub.rs)이 한다.
 // - 화면은 모델의 id만 보낸다. 받는 곳·크기·해시는 앱이 정한다.
 // - 받기는 화면을 닫아도 이어지고, 진행은 `llm-fetch` 소식으로 온다(항목이 여럿이면 모두 같이 받는다).
+// - 모델이 메모리에 있는지는 앱이 바뀔 때마다 `llm-memory`로 알려 준다(물어보며 기다리지 않는다).
+// - 검색해서 찾은 모델을 끝까지 받으면 그 검색어를 키워드 줄에 남긴다.
 
 let api = null; // { invoke, listen, make, setStatus }
 const views = new Set();
 let keeping = false; // 답한 뒤에도 모델을 메모리에 남겨 두는지(앱을 켤 때마다 꺼진 채로 시작한다)
+let held = { state: 'off', model: '', name: '' }; // 메모리에 있는 모델. state: off, loading, on
 const progress = new Map(); // 받는 것의 id → { done, total, state }
+const wanted = new Map();   // 검색해서 받는 모델의 id → 그 검색 결과. 앱의 목록에 오르기 전에 검색을 지워도 진행을 보여 준다
 
 export function initModels(given) {
   api = given;
   api.listen('llm-fetch', ({ payload }) => {
     if (payload.state === 'get' || payload.state === 'check') progress.set(payload.id, payload);
-    else progress.delete(payload.id);
+    else { progress.delete(payload.id); wanted.delete(payload.id); }
     for (const view of views) view.news(payload);
   });
+  let heard = false;
+  const hear = (now) => { held = now; for (const view of views) view.kept(); };
+  Promise.resolve(api.listen('llm-memory', ({ payload }) => { heard = true; hear(payload); }))
+    .then(() => api.invoke('llm_memory')).then((now) => { if (!heard) hear(now); }).catch(() => {});
 }
+
+/** 지금 메모리에 있는(또는 불러오는 중인) 모델 { state, model, name }. */
+export const memory = () => held;
 
 /** [모델 유지]의 지금 값. */
 export const keeps = () => keeping;
@@ -48,13 +59,49 @@ const KEYWORDS = [
   ['Nemotron', 'nemotron', 'NVIDIA의 모델'],
 ];
 
+const WORDS_KEY = 'cypher.llm.words';
+const MAX_WORDS = 12;
+const plain = (text) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** 저장한 키워드 { words: [검색어], from: { 받기 시작한 모델의 id: 그것을 찾은 검색어 } } */
+function loadWords() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(WORDS_KEY)); } catch { /* 깨졌으면 빈 것으로 시작한다 */ }
+  const words = Array.isArray(kept?.words) ? kept.words.filter((word) => typeof word === 'string' && word) : [];
+  const from = kept?.from && typeof kept.from === 'object' ? Object.fromEntries(Object.entries(kept.from).filter(([, word]) => typeof word === 'string')) : {};
+  return { words, from };
+}
+/** 키워드를 고쳐 저장하고 열린 화면을 모두 다시 그린다. */
+function changeWords(change) {
+  const kept = loadWords();
+  change(kept);
+  kept.words = kept.words.slice(-MAX_WORDS);
+  try { localStorage.setItem(WORDS_KEY, JSON.stringify(kept)); } catch { /* 저장 공간이 차면 기억하지 않는다 */ }
+  for (const view of views) view.words();
+}
+/** 검색해서 받기 시작한 모델 가운데 다 받은 것이 있으면 그 검색어를 키워드로 남긴다. 다시 켠 뒤에 이어 받은 것도 여기서 알게 된다. */
+function keepWords(models) {
+  const { from } = loadWords();
+  const got = models.filter((model) => model.path && from[model.id]);
+  if (!got.length) return;
+  changeWords((kept) => {
+    for (const { id } of got) {
+      const word = kept.from[id];
+      delete kept.from[id];
+      if (KEYWORDS.some(([, known]) => plain(known) === plain(word))) continue; // 처음부터 있는 키워드
+      kept.words = [...kept.words.filter((old) => plain(old) !== plain(word)), word];
+    }
+  });
+}
+
 /** host 안에 목록을 그린다. hooks: { current() → 지금 대화의 모델, use(id), close() } */
 export function createModels(host, hooks) {
   const { invoke, make, setStatus } = api;
   let state = null, showing = false, turn = 0;
   let renewing = false, renewError = '';  // 인기 목록을 새로 받는 중인지, 받지 못한 이유
   let found = null, asking = 0;           // 검색 결과 { query, models, error, busy }
-  const bars = new Map(); // id → { bar, text }
+  const bars = new Map(); // id → [{ bar, text }] (검색 결과와 아래 목록에 함께 보일 수 있다)
+  const missed = new Set(); // 목록에 없어 앱에 다시 물어본 다운로드
 
   const button = (label, action, className = '', tip = '') => {
     const b = make('button', className, label);
@@ -66,6 +113,7 @@ export function createModels(host, hooks) {
   async function load(fresh = false) {
     const mine = ++turn;
     try { state = await invoke('llm_state', { fresh }); } catch (e) { setStatus(String(e)); return; }
+    keepWords(state.models);
     if (mine === turn && showing) draw();
   }
 
@@ -81,7 +129,7 @@ export function createModels(host, hooks) {
   }
 
   async function search() {
-    const query = $query.value.trim();
+    const query = $query.value.trim().replace(/\s+/g, ' ');
     if (!query) return clearSearch();
     const mine = ++asking;
     found = { query, models: [], error: '', busy: true };
@@ -101,24 +149,34 @@ export function createModels(host, hooks) {
   }
 
   async function fetchModel(id) {
+    const row = found?.models.find((model) => model.id === id);
+    if (row) {
+      wanted.set(id, row);
+      changeWords((kept) => { kept.from[id] = found.query; });
+    }
     progress.set(id, { id, done: 0, total: 0, state: 'get' });
     draw();
     try { await invoke('llm_fetch', { id }); } catch { /* 까닭은 소식으로 온다 */ }
   }
 
   function paintBar(id) {
-    const at = bars.get(id), now = progress.get(id);
-    if (!at || !now) return;
+    const now = progress.get(id);
+    if (!now) return;
     const percent = now.total ? Math.floor((now.done * 100) / now.total) : 0;
-    at.bar.value = percent;
-    at.text.textContent = now.state === 'check' ? `다운로드한 부분 확인 중 ${percent}%` : now.total ? `${gb(now.done)} / ${gb(now.total)} (${percent}%)` : '시작 중';
+    const label = now.state === 'check' ? `다운로드한 부분 확인 중 ${percent}%` : now.total ? `${gb(now.done)} / ${gb(now.total)} (${percent}%)` : '시작 중';
+    for (const { bar, text } of bars.get(id) || []) {
+      bar.value = percent;
+      text.textContent = label;
+    }
   }
+  const addBar = (id, bar, text) => { bars.set(id, [...(bars.get(id) || []), { bar, text }]); };
 
   function removeButton(model) {
     let sure = false;
     return button('삭제', async (b) => {
       if (!sure) { sure = true; b.textContent = '삭제 확인'; return; }
       try { await invoke('llm_model_remove', { id: model.id }); } catch (e) { setStatus(String(e)); }
+      if (loadWords().from[model.id]) changeWords((kept) => { delete kept.from[model.id]; });
       load();
     });
   }
@@ -130,7 +188,7 @@ export function createModels(host, hooks) {
     head.append(make('b', '', model.name));
     if (model.maker) head.append(make('span', 'llm-side-note', model.maker));
     if (model.builtin) head.append(make('span', 'llm-tag', '기본'));
-    if (state.loaded === model.id) head.append(make('span', 'llm-tag on', '메모리 사용 중'));
+    if (held.state === 'on' && held.model === model.id) head.append(make('span', 'llm-tag on', '메모리 사용 중'));
     const about = make('div', 'llm-side-note', [model.note, model.license].filter(Boolean).join(' · '));
     main.append(head, about);
     main.title = model.detail || '';
@@ -144,7 +202,7 @@ export function createModels(host, hooks) {
       const bar = make('progress');
       bar.max = 100;
       const text = make('span', 'llm-side-note');
-      bars.set(model.id, { bar, text });
+      addBar(model.id, bar, text);
       const side = make('div', 'llm-bar');
       side.append(bar, text);
       act.append(side, button('중지', () => invoke('llm_fetch_stop', { id: model.id })));
@@ -174,7 +232,17 @@ export function createModels(host, hooks) {
     if (ev.key === 'Escape' && (found || $query.value)) { ev.preventDefault(); ev.stopPropagation(); clearSearch(); }
   };
   const $words = make('div', 'llm-words');
-  $words.append(...KEYWORDS.map(([label, word, tip]) => button(label, () => { $query.value = word; search(); }, '', `${tip} · 검색어 ${word}`)));
+  function drawWords() {
+    const find = (word) => { $query.value = word; search(); };
+    $words.replaceChildren(...KEYWORDS.map(([label, word, tip]) => button(label, () => find(word), '', `${tip} · 검색어 ${word}`)), ...loadWords().words.map((word) => {
+      const chip = make('span', 'llm-word');
+      const remove = button('×', () => { changeWords((kept) => { kept.words = kept.words.filter((old) => old !== word); }); $query.focus(); }, 'close', '키워드 삭제');
+      remove.setAttribute('aria-label', `키워드 ${word} 삭제`);
+      chip.append(button(word, () => find(word), 'llm-word-text', `저장한 키워드 · ${word}`), remove);
+      return chip;
+    }));
+  }
+  drawWords();
   $finder.append($query, button('검색', search), $words);
   $head.append(make('h2', '', '모델'), button('새로 고침', () => { load(true); renew(); }), button('닫기', hooks.close));
 
@@ -191,12 +259,13 @@ export function createModels(host, hooks) {
     if (progress.has('engine')) {
       const bar = make('progress'), text = make('span', 'llm-side-note'), side = make('div', 'llm-bar wide');
       bar.max = 100;
-      bars.set('engine', { bar, text });
+      addBar('engine', bar, text);
       side.append(make('span', '', '엔진'), bar, text, button('중지', () => invoke('llm_fetch_stop', { id: 'engine' })));
       list.append(side);
       paintBar('engine');
     }
-    const ready = state.models.filter((model) => model.path), rest = state.models.filter((model) => !model.path);
+    const coming = [...progress.keys()].filter((id) => wanted.has(id) && !state.models.some((model) => model.id === id)).map((id) => ({ ...wanted.get(id), path: null, partial: 0, fetching: true }));
+    const ready = state.models.filter((model) => model.path), rest = [...coming, ...state.models.filter((model) => !model.path)];
     const group = (name, models, ...beside) => {
       const title = make('div', 'llm-group');
       title.append(make('h3', '', name), ...beside);
@@ -235,7 +304,7 @@ export function createModels(host, hooks) {
     keep.onchange = () => setKeep(keep.checked);
     keepLabel.append(keep, '답변 후에도 모델 유지');
     memory.append(make('span', 'llm-setting-name', '메모리'), keepLabel);
-    if (state.loaded) memory.append(button('메모리 해제', async () => { try { await invoke('llm_unload'); setStatus('모델을 메모리에서 해제했습니다.'); } catch (e) { setStatus(String(e)); } load(); }));
+    if (held.state === 'on') memory.append(button('메모리 해제', async () => { try { await invoke('llm_unload'); setStatus('모델을 메모리에서 해제했습니다.'); } catch (e) { setStatus(String(e)); } load(); }));
     memory.append(make('span', 'llm-side-note', '끄면 답변할 때만 메모리를 사용합니다. 켜면 다음 답변이 빨라지고, 10분 동안 사용하지 않으면 해제합니다.'));
     settings.append(memory);
     list.append(settings);
@@ -259,10 +328,16 @@ export function createModels(host, hooks) {
 
   const view = {
     kept() { hooks.kept?.(); draw(); },
+    words: drawWords,
     news(payload) {
       if (payload.state === 'failed') setStatus(`다운로드하지 못했습니다: ${payload.error}`);
       if (!showing) return;
-      if (payload.state === 'get' || payload.state === 'check') { if (bars.has(payload.id)) paintBar(payload.id); else draw(); } else load(true);
+      if (payload.state !== 'get' && payload.state !== 'check') {
+        missed.delete(payload.id);
+        load(true);
+      } else if (bars.has(payload.id)) paintBar(payload.id);
+      // 목록에 없는 것을 받고 있다(다른 화면에서 시작했다): 한 번만 다시 읽는다. 소식은 1초에도 몇 번씩 온다.
+      else if (!missed.has(payload.id)) { missed.add(payload.id); load(); }
     },
   };
   views.add(view);

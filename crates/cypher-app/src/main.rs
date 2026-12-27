@@ -515,6 +515,7 @@ fn main() {
             llm::llm_model_remove,
             llm::llm_unload,
             llm::llm_keep,
+            llm::llm_memory,
             llm_agent::llm_open,
             llm_agent::llm_send,
             llm_agent::llm_shell,

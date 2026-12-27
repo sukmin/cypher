@@ -69,7 +69,7 @@
 </svg>
 <main>
 <h1>Cypher 구현 방식</h1>
-<p class="lead">Cypher가 어떤 조각으로 이루어져 있고, Claude Code 세션과 어떻게 이야기하며, 워크스페이스라는 울타리를 어떻게 지키고, 스스로를 어떻게 업데이트하는지를 그림으로 설명합니다. 기준: 0.40.0 (2026-12-26). 쓰는 법은 <a href="manual.html">사용 설명서</a>에 있습니다.</p>
+<p class="lead">Cypher가 어떤 조각으로 이루어져 있고, Claude Code 세션과 어떻게 이야기하며, 워크스페이스라는 울타리를 어떻게 지키고, 스스로를 어떻게 업데이트하는지를 그림으로 설명합니다. 기준: 0.41.0 (2026-12-27). 쓰는 법은 <a href="manual.html">사용 설명서</a>에 있습니다.</p>
 
 <nav>
 <ol>
@@ -751,7 +751,7 @@
   <tr><td>내장 SSH(접속·서버 키·인증·채널·연결 나눠 쓰기), 세션(가상 터미널·SSH 채널)과 출력 기록</td><td><code>crates/cypher-app/src/sshc.rs</code>, <code>terms.rs</code>, <code>crates/cypher-core/src/termlog.rs</code></td></tr>
   <tr><td>헥사 에디터: 화면, 조각 읽기·찾기·저장, 형식 알아보기·구조 읽기</td><td><code>ui/hex.js</code>, <code>crates/cypher-app/src/hex.rs</code>, <code>crates/cypher-core/src/binfmt.rs</code></td></tr>
   <tr><td>난수·토큰: 화면(만든 값은 상태에 담지 않고, 비밀번호·토큰은 <code>clipboard_write_secret</code>으로 복사), 만드는 계산(나머지로 줄이지 않고 버리고 다시 뽑기)</td><td><code>ui/random.js</code>, <code>random-gen.js</code></td></tr>
-  <tr><td>로컬 LLM: 화면(대화, 모델 선택), 모델 다운로드와 서버(답변할 때만 메모리에 불러오고, 커밋 여유가 2GB 아래로 내려갈 것 같으면 불러오지 않음), 대화·도구 실행·허용 규칙, 답변 읽기와 편집 적용, 허깅페이스 인기 목록과 검색(목록은 모델 화면을 열 때 12시간이 지났으면 다시 읽고, 못 읽으면 저장해 둔 것을 보임. 엔진이 열 수 있는 구조인지, 그래픽 메모리에 맞는 파일이 어느 것인지 가려냄)</td><td><code>ui/llm.js</code>, <code>llm-models.js</code>, <code>crates/cypher-app/src/llm.rs</code>, <code>llm_hub.rs</code>, <code>llm_agent.rs</code>, <code>crates/cypher-core/src/llm.rs</code>, <code>llmhost/build.ps1</code>(엔진 폴더)</td></tr>
+  <tr><td>로컬 LLM: 화면(대화, 모델 선택), 모델 다운로드와 서버(답변할 때만 메모리에 불러오고, 커밋 여유가 2GB 아래로 내려갈 것 같으면 불러오지 않음. 모델이 올라오거나 내려가면 <code>llm-memory</code> 이벤트로 화면의 표시등에 알림), 대화·도구 실행·허용 규칙, 답변 읽기와 편집 적용, 허깅페이스 인기 목록과 검색(목록은 모델 화면을 열 때 12시간이 지났으면 다시 읽고, 못 읽으면 저장해 둔 것을 보임. 엔진이 열 수 있는 구조인지, 그래픽 메모리에 맞는 파일이 어느 것인지 가려냄)</td><td><code>ui/llm.js</code>, <code>llm-models.js</code>, <code>crates/cypher-app/src/llm.rs</code>, <code>llm_hub.rs</code>, <code>llm_agent.rs</code>, <code>crates/cypher-core/src/llm.rs</code>, <code>llmhost/build.ps1</code>(엔진 폴더)</td></tr>
   <tr><td>S3 저장소 탐색기: 화면, 요청·작업, 접속 정보 금고, 주소·서명·응답 읽기, 테스트용 가짜 저장소</td><td><code>ui/s3.js</code>, <code>crates/cypher-app/src/s3.rs</code>, <code>s3_vault.rs</code>, <code>crates/cypher-core/src/s3.rs</code>, <code>crates/cypher-app/src/s3_fake.rs</code></td></tr>
   <tr><td>팝업 창·메뉴·변경 내용·업데이트 창, 빠른 이동, 닫은 항목, 알림 기록, 워크스페이스 템플릿, 끌어다 놓기, 모양</td><td><code>ui/extras.js</code>, <code>palette.js</code>, <code>closed.js</code>, <code>history.js</code>(삭제한 워크스페이스 기록 · 앱 쪽은 <code>crates/cypher-app/src/history.rs</code>), <code>notices.js</code>, <code>template.js</code>, <code>drop.js</code>, <code>look.js</code>, <code>matrix.js</code></td></tr>
   <tr><td>글자 칸 수 표</td><td><code>ui/widths.js</code></td></tr>

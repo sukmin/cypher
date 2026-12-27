@@ -299,9 +299,10 @@ pub fn session_create(
             let scope = group.unwrap_or_default();
             // 연결 복제: 그 세션의 연결이 살아 있으면 채널만 하나 더 연다(다시 인증하지 않는다).
             let share = clone_of.and_then(|other| session(&state, other).ok()).and_then(|term| term.connection());
-            // 저장한 계정의 비밀번호: 사용자 이름을 넘겨받았을 때만 찾는다(연결 복제는 다시 인증하지 않으므로 찾지 않는다).
-            let saved = match (share.is_some(), target.given_user()) {
-                (false, Some(user)) => password.or_else(|| crate::ssh_vault::password_for(&crate::ssh_vault::vault_path(), &target.target, target.port.unwrap_or(0), user)),
+            // 저장한 계정의 비밀번호: 사용자 이름을 넘겨받았을 때만 찾는다. 연결 복제는 다시 인증하지 않지만,
+            // 나눠 쓰려던 연결이 끊겨 있으면 새로 접속하므로 함께 넘긴다.
+            let saved = match target.given_user() {
+                Some(user) => password.or_else(|| crate::ssh_vault::password_for(&crate::ssh_vault::vault_path(), &target.target, target.port.unwrap_or(0), user)),
                 _ => None,
             };
             let id = state.next_id.fetch_add(1, Ordering::Relaxed);

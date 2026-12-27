@@ -1804,8 +1804,15 @@ pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); whit
 .doc.llm { background: var(--bg); }
 .llm-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; font: 13px/1.6 var(--mono-font); color: var(--text); }
 .llm-chat[hidden], .llm-side[hidden], .llm-work[hidden], .llm-queue[hidden], .llm-menu[hidden], .llm-ask[hidden], .llm-box[hidden] { display: none; }
-.llm-top { flex: none; display: flex; justify-content: flex-end; padding: 6px 16px 0; }
-.llm-top button { padding: 2px 12px; font: 12px var(--ui-font); }
+.llm-top { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 16px 0; }
+.llm-top button { flex: none; padding: 2px 12px; font: 12px var(--ui-font); }
+.llm-memory { min-width: 0; display: flex; align-items: center; gap: 7px; font: 12px var(--ui-font); color: var(--dim); }
+.llm-memory-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.llm-memory-dot { flex: none; width: 9px; height: 9px; border: 1.5px solid var(--idle); border-radius: 50%; }
+.llm-memory.on, .llm-memory.loading { color: var(--text); }
+.llm-memory.on .llm-memory-dot { border-color: var(--ok); background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.llm-memory.loading .llm-memory-dot { border-color: var(--busy); background: var(--busy); animation: pulse 1.2s infinite; }
+.llm-memory.on.other .llm-memory-dot { border-color: var(--attention); background: var(--attention); box-shadow: none; }
 .llm-log { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 16px 6px; outline: none; user-select: text; }
 .llm-welcome { width: fit-content; max-width: 100%; margin-bottom: 12px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px; color: var(--dim); overflow-wrap: anywhere; }
 .llm-welcome-head { display: flex; gap: 8px; color: var(--text); }
@@ -1901,6 +1908,11 @@ pre.db-log-extra { margin: 2px 0 4px 62px; font: 12px/1.5 var(--mono-font); whit
 .llm-finder { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 4px; }
 .llm-words { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .llm-words button { padding: 2px 10px; border-radius: 11px; font-size: 12px; color: var(--dim); }
+.llm-word { display: flex; align-items: center; max-width: 260px; background: var(--control); border: 1px solid var(--line); border-radius: 11px; }
+.llm-word:hover { border-color: var(--accent); }
+.llm-words .llm-word button { background: none; border: none; }
+.llm-words .llm-word-text { min-width: 0; padding-right: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.llm-words .close { flex: none; padding: 2px 8px 2px 4px; visibility: visible; }
 .llm-finder input { flex: 0 1 340px; min-width: 0; }
 .llm-model { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 .llm-model.now { background: var(--panel); }

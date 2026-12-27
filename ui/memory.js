@@ -358,7 +358,7 @@ export function createMemory(item, host, saved = {}, onChange = () => {}) {
     const out = command === 'memory_export';
     const got = await invoke('pick_folder', { start: null, title: out ? '메모리를 내보낼 폴더' : '가져올 메모리가 있는 폴더' }).catch(() => null);
     if (!got) return;
-    if (!out && !confirm(`선택한 폴더의 메모리 파일(.md)을 이 폴더의 메모리로 가져옵니다.\n이름이 같은 파일은 덮어쓰고 색인(MEMORY.md)는 병합합니다. 기존 메모리는 먼저 백업합니다.\n\n${got}`)) return;
+    if (!out && !confirm(`선택한 폴더의 메모리 파일(.md)을 이 폴더의 메모리로 가져옵니다.\n이름이 같은 파일은 덮어쓰고 색인(MEMORY.md)은 병합합니다. 기존 메모리는 먼저 백업합니다.\n\n${got}`)) return;
     try {
       let done = await invoke(command, out ? { cwd: root, dest: got } : { cwd: root, source: got });
       if (out && done.clash) {

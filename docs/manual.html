@@ -93,7 +93,7 @@
 
 <nav class="toc">
   <b>Cypher 사용 설명서</b>
-  <small>0.40.0 기준</small>
+  <small>0.41.0 기준</small>
   <ol>
     <li><a href="#start">1. 시작하기</a></li>
     <li><a href="#screen">2. 화면 한눈에 보기</a></li>
@@ -515,13 +515,14 @@
 <table>
   <tr><th>하려는 일</th><th>방법</th></tr>
   <tr><td>모델 선택</td><td>모델은 들어 있지 않아 처음에 하나 다운로드해야 합니다. 처음이면 <b>기본</b> 모델(Qwen3.5 4B, 1.9GB)을 권합니다. 오른쪽 아래의 모델 이름이나 <code>/model</code>을 누릅니다. 목록에서 <b>[다운로드]</b>를 누르면 다운로드하고 <b>[사용]</b>을 누르면 그 모델로 대화합니다. <b>허깅페이스 인기 모델</b> 목록은 화면을 열 때 자동으로 갱신됩니다(12시간마다. 다운로드해 둔 모델은 바뀌지 않습니다). 이름 옆의 <b>빠름·보통·느림</b>은 이 PC에서의 어림입니다. 다운로드해 둔 GGUF 파일이 있으면 아래의 <b>모델 폴더</b>를 바꿉니다.</td></tr>
-  <tr><td>모델 검색</td><td>모델 화면의 검색란에 이름을 입력하고 <kbd>Enter</kbd>를 누르면 허깅페이스에서 검색합니다. 이 PC의 그래픽 메모리에 맞는 크기의 파일을 하나씩 보여 줍니다. 아래의 <b>추천 키워드</b>를 눌러도 됩니다. 쓸 만한 검색어: <code>coder</code>(코딩), <code>devstral</code>(코딩 에이전트), <code>exaone</code>(한국어), <code>4B</code>·<code>8B</code>(크기), <code>A3B</code>(크지만 빠른 모델), <code>qwen</code>·<code>gemma</code>·<code>nemotron</code>·<code>gpt-oss</code>(제작사별).</td></tr>
+  <tr><td>모델 검색</td><td>모델 화면의 검색란에 이름을 입력하고 <kbd>Enter</kbd>를 누르면 허깅페이스에서 검색합니다. 이 PC의 그래픽 메모리에 맞는 크기의 파일을 하나씩 보여 줍니다. 아래의 <b>추천 키워드</b>를 눌러도 됩니다. 검색해서 찾은 모델을 다운로드하면 그 검색어가 키워드 줄에 남고(최근 12개), <b>×</b>로 삭제합니다. 쓸 만한 검색어: <code>coder</code>(코딩), <code>devstral</code>(코딩 에이전트), <code>exaone</code>(한국어), <code>4B</code>·<code>8B</code>(크기), <code>A3B</code>(크지만 빠른 모델), <code>qwen</code>·<code>gemma</code>·<code>nemotron</code>·<code>gpt-oss</code>(제작사별).</td></tr>
   <tr><td>요청하기</td><td>아래 입력란에 입력하고 <kbd>Enter</kbd>(줄 바꿈은 <kbd>Shift+Enter</kbd>). <kbd>Esc</kbd>로 중지합니다. 답변하는 동안 입력한 글은 기다렸다가 이어서 보냅니다. <kbd>↑</kbd><kbd>↓</kbd>로 이전 입력을 꺼냅니다.</td></tr>
   <tr><td>파일 함께 보내기</td><td><code>@</code> 뒤에 파일 이름을 입력합니다.</td></tr>
   <tr><td>허용하기</td><td>모델이 파일을 수정하거나 명령을 실행하려 하면 바뀔 내용이나 명령을 보여 주고 묻습니다. <kbd>1</kbd> 예, <kbd>2</kbd> 이 대화에서는 묻지 않음, <kbd>3</kbd>이나 <kbd>Esc</kbd> 아니요.</td></tr>
   <tr><td>모드 바꾸기</td><td><kbd>Shift+Tab</kbd>: 편집·실행 전에 묻기 → 편집 자동 허용(명령은 계속 묻습니다) → 읽기 전용.</td></tr>
   <tr><td>명령 직접 실행</td><td><code>!</code>로 시작하면 PowerShell에서 바로 실행하고, 결과를 모델도 봅니다.</td></tr>
   <tr><td>대화 다루기</td><td>위쪽의 <b>[새 대화]</b>나 <code>/clear</code>는 대화를 비우고 새로 시작합니다(불러온 모델은 메모리에 그대로 두고, 이전 대화도 남습니다). <code>/resume</code> 이전 대화, <code>/compact</code> 요약해 줄이기, <code>/context</code> 사용량, <code>/init</code> AGENTS.md 만들기. <kbd>Ctrl+O</kbd>는 생각과 결과를 펼칩니다.</td></tr>
+  <tr><td>메모리 표시</td><td>대화 위쪽 왼편의 동그라미가 모델이 메모리에 있는지를 보여 줍니다. 빈 동그라미는 <b>없음</b>, 노란색은 <b>불러오는 중</b>, 초록색은 <b>있음</b>, 파란색은 다른 대화의 모델이 있는 것입니다. 마우스를 올리면 모델 이름과 언제 해제하는지가 보입니다.</td></tr>
   <tr><td>모델 유지</td><td>모델은 답변할 때만 메모리에 불러오고 끝나면 바로 해제합니다. 이어서 여러 번 물을 때는 아래의 <b>[모델 유지]</b>를 켜면 다음 답변이 빨라집니다. 10분 동안 쓰지 않거나 메모리가 부족하면 켜 두어도 해제합니다.</td></tr>
 </table>
 <p class="tip">프로젝트 폴더에 <code>CLAUDE.md</code>나 <code>AGENTS.md</code>가 있으면 지침으로 읽습니다. 기본 모델은 작은 모델이라 복잡한 일은 자주 틀립니다. 수정한 내용을 꼭 확인하세요. 그래픽 카드가 없으면 매우 느리고, 처음 한 번은 준비하느라 첫 답변이 1분쯤 걸립니다.</p>
