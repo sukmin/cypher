@@ -536,6 +536,8 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   let filter = '';
   let shown = null;               // 보고 있는 객체 { bucket, key, name, loading, error, data, editing }
   const jobs = new Map();         // 작업 번호 → { event, after, finished, timer }
+  /** 끝나지 않은 작업 수. */
+  const unfinished = () => [...jobs.values()].filter((job) => !job.finished).length;
   let disposed = false;
 
   const button = (label, tip, action) => {
@@ -757,7 +759,7 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
   /** 접속을 끊는다: 앱이 풀어 둔 키를 버리고, 돌던 작업을 멈춘다. 보던 곳은 기억해 둔다. */
   function disconnect({ ask = true } = {}) {
     if (!connected()) return true;
-    const running = [...jobs.values()].filter((job) => !job.finished).length;
+    const running = unfinished();
     if (ask && running && !confirm(`진행 중인 작업 ${running}개를 중지하고 접속을 끊을까요?`)) return false;
     if (ask && !leavePreview()) return false;
     resume = addressOf(at);
@@ -1904,8 +1906,10 @@ export function createS3(item, host, saved = {}, onChange = () => {}) {
       // 보던 곳을 적어 둘 때의 "들어갈 버킷"(접속해 있으면 그 접속의 것).
       bucket: connected() ? (conn.bucket || '') : resumeBucket,
     }),
+    /** 닫으면 중지되는 일(없으면 빈 글). */
+    work: () => { const running = unfinished(); return running ? `파일 작업 ${running}개 진행 중` : ''; },
     async close() {
-      const running = [...jobs.values()].filter((job) => !job.finished).length;
+      const running = unfinished();
       if (running && !confirm(`S3 "${title()}"에서 진행 중인 작업 ${running}개를 중지하고 닫을까요?`)) return false;
       return leavePreview();
     },

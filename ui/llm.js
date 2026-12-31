@@ -7,7 +7,8 @@
 // - 모델을 고르고 받는 화면은 llm-models.js.
 
 import { renderMarkdown } from './reader.js';
-import { createModels, initModels, keeps, memory, setKeep } from './llm-models.js';
+import { createModels, downloading, initModels, keeps, memory, setKeep } from './llm-models.js';
+export { downloading };
 
 let api = null; // { invoke, listen, make, setStatus, showMenu, Channel, finished(item, info) }
 
@@ -920,6 +921,8 @@ export function createLlm(item, host, saved = {}, onChange = () => {}) {
     /** 사이드바의 아랫줄. */
     sub: () => (running ? statusText || '생각하는 중' : ''),
     tone: () => (running ? 'busy' : ''),
+    /** 닫으면 중지되는 일(없으면 빈 글). */
+    work: () => (running ? (card ? '승인·입력 대기' : '답변하는 중') : ''),
     /** 기억할 것: 대화의 번호와 쓰다 만 글. 대화의 내용은 앱이 따로 저장한다. */
     state: () => ({ chat: kept || (log.length ? shot?.chat : undefined), draft: $input.value.slice(0, 20000) || undefined }),
     insert(text) { if (pane !== 'chat') showPane('chat'); $input.setRangeText(text, $input.selectionStart, $input.selectionEnd, 'end'); grow(); onChange(); if (!card) $input.focus(); },

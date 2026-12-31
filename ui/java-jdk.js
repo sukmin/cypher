@@ -80,6 +80,8 @@ export const projectTools = (host, { fresh = false } = {}) => javaTools(host.api
 // ───────────────────────── Temurin 받기 ─────────────────────────
 
 let installing = null; // { major, percent, promise }
+/** 설치하는 중인 JDK의 이름(없으면 빈 글). */
+export const jdkInstalling = () => (installing ? `Temurin ${installing.major}` : '');
 const watchers = new Map(); // 항목(host) → 상태가 바뀌면 부를 것. 닫힌 항목은 걷는다.
 const sweep = () => { for (const host of [...watchers.keys()]) if (host.disposed()) watchers.delete(host); };
 const changed = () => { sweep(); for (const watcher of [...watchers.values()]) watcher(); };

@@ -1,7 +1,7 @@
 // Cypher 화면: 세션 목록, 나란히 보는 터미널 창, 링크·붙여넣기·알림.
 // 빌드 단계 없이 그대로 실행 파일에 들어간다.
 import {
-  initExtras, showSnippets, showHelp, showEngine, showUpdate, showAbout, showMenu, toggleDiff, showDiff, diffRefreshFor, openPopup,
+  initExtras, showSnippets, showHelp, showEngine, showUpdate, showAbout, showMenu, toggleDiff, showDiff, diffRefreshFor, openPopup, updating,
 } from './extras.js';
 import { initHttp, createHttp } from './http.js';
 import { initMemo, createMemo } from './memo.js';
@@ -30,14 +30,16 @@ import { initMemory, createMemory } from './memory.js';
 import { initHex, createHex } from './hex.js';
 import { initHistory, keepHistory, dropHistory, showHistory } from './history.js';
 import { initS3, createS3 } from './s3.js';
-import { initDb, createDb } from './db.js';
+import { initDb, createDb, dbInstalling } from './db.js';
 import { initOpensearch, createOpensearch } from './opensearch.js';
 import { initRandom, createRandom } from './random.js';
-import { initLlm, createLlm } from './llm.js';
+import { initLlm, createLlm, downloading } from './llm.js';
 import { cleanOptions as randomOptions } from './random-gen.js';
 import { initRust, createRust, createJava } from './rust.js';
+import { javaInstalling } from './lang-java.js';
 import { createLed } from './led.js';
 import { showWorking } from './working.js';
+import { askLeave, leaveAsked, nudgeLeave } from './leave.js';
 import { steadyComposition, settleComposition, clearHiddenInput, pasteText } from './term-ime.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -291,6 +293,7 @@ async function init() {
 
   initExtras({
     invoke, listen, make, ask, setStatus, newSession, label, runsClaude, restartApp,
+    workNote: () => workNote([...sessions.values()]),
     getActive: () => active,
     getFolder: () => folder,
     focusActive: () => focusItem(active),
@@ -497,20 +500,7 @@ async function init() {
       saveState();
     }
   });
-  listen('app-closing', async (ev) => {
-    // 커밋하지 않은 DB 변경이 있으면 먼저 묻는다(닫으면 되돌려진다). 그만두면 닫지 않는다.
-    if (ev.payload && !mayLoseDb('Cypher를 닫을까요?')) {
-      await invoke('app_close_cancel').catch(() => {});
-      return;
-    }
-    // 다시 켤 때 되살릴 수 없는 저장 안 한 프로젝트(Rust·Java) 파일이 있으면 묻는다(DB를 물었으면 앱은 이미 답을 기다린다).
-    if (!(await mayLoseRust('Cypher를 닫을까요?', { hold: !ev.payload }))) {
-      await invoke('app_close_cancel').catch(() => {});
-      return;
-    }
-    await saveBeforeClose();
-    invoke('app_close');
-  });
+  listen('app-closing', closeApp);
 
   const auto = await invoke('autostart');
   if (auto) {
@@ -541,8 +531,8 @@ async function saveBeforeClose() {
  */
 async function restartApp() {
   // 다시 시작해도 DB 접속은 끊긴다: 창을 닫을 때처럼 먼저 묻는다.
-  if (!mayLoseDb('Cypher를 다시 시작할까요?')) throw '커밋하지 않은 DB 변경이 있어 취소했습니다. 커밋하거나 롤백한 뒤 Cypher를 다시 시작하면 새 버전이 적용됩니다.';
-  if (!(await mayLoseRust('Cypher를 다시 시작할까요?'))) throw '저장하지 않은 프로젝트 파일이 있어 취소했습니다. 저장한 뒤 Cypher를 다시 시작하면 새 버전이 적용됩니다.';
+  // (실행 중인 작업이 중지되는 것은 업데이트 버튼을 누를 때 이미 물었다. 여기서는 사라지는 변경만 묻는다.)
+  if (!(await mayLeave('Cypher를 다시 시작할까요?', '다시 시작', { works: false }))) throw '취소했습니다. 커밋하거나 저장한 뒤 Cypher를 다시 시작하면 새 버전이 적용됩니다.';
   const wait = $('restarting');
   let waiting = true;
   wait.oncancel = (ev) => ev.preventDefault(); // Esc로 닫히지 않게 한다.
@@ -560,31 +550,146 @@ async function restartApp() {
   }
 }
 
-/**
- * 커밋하지 않은 DB 변경이 있거나 문장을 돌리는 중인 항목이 있으면 묻는다(앱이 끝나면 서버가 되돌린다). 계속해도 되면 참.
- */
-function mayLoseDb(question) {
-  const open = [...sessions.values()].filter((s) => s.kind === 'db' && s.view?.unsaved?.());
-  if (!open.length) return true;
-  const names = open.map((s) => `• ${label(s)}`).join('\n');
-  return confirm(`커밋하지 않은 DB 변경이나 실행 중인 문장이 있습니다. 계속하면 변경을 되돌립니다(롤백).\n\n${names}\n\n${question}`);
+// ───────────────────────── 닫기 전에 묻기 ─────────────────────────
+// 실행 중인 작업(Claude의 요청·서브에이전트·백그라운드 작업, 셸에서 실행 중인 프로그램, 명령·SQL·전송 등)이 있으면 ×·메뉴·단축키로
+// 바로 닫지 않고 먼저 묻는다. Cypher를 닫을 때도 같다. 지시를 기다리는 Claude 세션과 명령을 기다리는 셸은 닫아도 끊기는 것이 없어 묻지 않는다.
+
+const PROGRAMS_MS = 1500; // 셸에서 실행 중인 프로그램을 앱에 묻고 기다리는 시간
+
+/** 안에서 실행 중인 프로그램을 프로세스로 살피는 세션인지. Claude 세션은 신호로 알고, SSH는 접속한 것만 안다. */
+const hasPrograms = (s) => isTerm(s) && s.id != null && !s.exited && !s.dormant && !s.ssh && !s.profile?.claude;
+
+/** 셸 세션들에서 실행 중인 프로그램: 세션 번호 → 이름들. */
+async function programsOf(list) {
+  const ids = list.filter(hasPrograms).map((s) => s.id);
+  if (!ids.length) return new Map();
+  const found = invoke('session_programs', { ids }).catch(() => []);
+  return new Map(await Promise.race([found, new Promise((resolve) => setTimeout(resolve, PROGRAMS_MS, []))]));
 }
 
 /**
- * 프로젝트 항목(Rust·Java)에 저장하지 않은 파일이 있으면: 먼저 자동 저장(켜져 있으면)을 해 보고, 그래도 남은 것 가운데 다시 켤 때 되살릴 수 없는 것
- * (초안 한도 256KB에 담기지 않는 것: 자동 저장을 끈 채 고친 큰 파일, 디스크와 엇갈린 탭 등)이 있을 때만 묻는다. 계속해도 되면 참.
- * hold: 앱이 시간이 지났다고 닫아 버리지 않게 먼저 잡아 둔다(앱을 닫을 때).
+ * 셸에 프롬프트가 보이지 않는지: 프롬프트가 떠 있으면 커서가 있는 줄에 글자가 있다.
+ * 프로세스를 따로 띄우지 않는 명령(PowerShell의 복사 등)과 WSL 안의 명령은 프로세스로는 보이지 않아 이것으로 안다.
  */
-async function mayLoseRust(question, { hold = false } = {}) {
-  const dirty = [...sessions.values()].filter((s) => isProject(s) && !s.leaving && s.view?.hasUnsaved?.());
-  if (!dirty.length) return true;
-  if (hold) await invoke('app_close_hold').catch(() => {});
+function noPrompt(s) {
+  if (!(s.lastOutput > 0)) return false; // 아직 아무것도 나오지 않았다
+  const buffer = s.term.buffer.active;
+  return buffer.type === 'alternate' || !buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true).trim();
+}
+
+/** 화면에 묻는다. 그 항목이 오류를 내도 닫기는 되어야 하므로, 오류면 없는 것으로 친다. */
+function sayOf(ask) {
+  try { return ask() || ''; } catch (err) { console.error(err); return ''; }
+}
+
+/** 항목을 닫으면 중지되는 작업을 적은 글(없으면 빈 글). programs: 그 셸에서 실행 중인 프로그램 이름들(programsOf). */
+function workOf(s, programs = []) {
+  if (!isTerm(s)) return sayOf(() => s.view?.work?.());
+  if (s.id == null || s.exited || s.dormant) return '';
+  if (s.ssh) return 'SSH 접속 중';
+  if (runsClaude(s)) {
+    const doing = [
+      s.waiting === 'approval' ? '승인·입력 대기' : isWorking(s) ? '작업 중' : '',
+      s.agents.size ? `서브에이전트 ${s.agents.size}개` : '',
+      s.background ? `백그라운드 작업 ${s.background}개` : '',
+    ].filter(Boolean).join(' · ');
+    if (doing || s.profile?.claude) return doing;
+  }
+  if (programs.length) return `${programs.slice(0, 3).join(', ')}${programs.length > 3 ? ` 외 ${programs.length - 3}개` : ''} 실행 중`;
+  return noPrompt(s) ? '명령 실행 중' : '';
+}
+
+/** 여럿을 한꺼번에 닫는 물음에 붙이는 줄: 그 가운데 작업 중인 것의 수(없으면 빈 글). */
+function workNote(list) {
+  const count = list.filter((s) => workOf(s)).length;
+  return count ? `\n작업 중인 항목 ${count}개가 중지됩니다.` : '';
+}
+
+/** 닫을 때 스스로 묻는 종류(실행 중인 문장·전송, 커밋하지 않은 변경). */
+const ASKS_ITSELF = new Set(['db', 's3']);
+
+/** 사용자가 ×·메뉴·단축키로 항목을 닫는다. 실행 중인 작업이 있으면 닫을지 먼저 묻는다. */
+async function askClose(s) {
+  if (!sessions.has(s.key)) return;
+  if (s.ssh) { askCloseTab(s); return; }
+  const what = ASKS_ITSELF.has(s.kind) ? '' : workOf(s, (await programsOf([s])).get(s.id));
+  if (!what) { await closeSession(s); return; }
+  const yes = await askLeave({ make, title: `"${label(s)}"을(를) 닫을까요?`, note: '닫으면 아래 작업이 중지됩니다.', rows: [{ name: label(s), group: groupName(s), what }] });
+  if (yes) await closeSession(s);
+  if (active && visible.includes(active)) focusItem(active); // 물음 창이 초점을 가져갔다
+}
+
+/**
+ * 프로젝트 항목(Rust·Java)에 저장하지 않은 파일이 있으면 먼저 자동 저장(켜져 있으면)을 해 보고, 그래도 남은 것 가운데 다시 켤 때 되살릴 수 없는 것
+ * (초안 한도 256KB에 담기지 않는 것: 자동 저장을 끈 채 고친 큰 파일, 디스크와 엇갈린 탭 등)을 돌려준다: 항목 → 파일 이름들.
+ */
+async function lostFiles() {
+  const dirty = [...sessions.values()].filter((s) => isProject(s) && !s.leaving && sayOf(() => s.view?.hasUnsaved?.()));
+  if (!dirty.length) return new Map();
   const saving = dirty.map((s) => { try { return s.view.flush?.(); } catch { return undefined; } });
   await Promise.race([Promise.allSettled(saving), new Promise((resolve) => setTimeout(resolve, 2500))]);
-  const lost = dirty.flatMap((s) => (s.view.lostOnQuit?.() || []).map((name) => `• ${label(s)}: ${name}`));
-  if (!lost.length) return true;
-  const shown = lost.slice(0, 10).join('\n') + (lost.length > 10 ? `\n… 모두 ${lost.length}개` : '');
-  return confirm(`저장하지 않은 프로젝트 파일이 있습니다. 모두 합쳐 256KB를 넘어 다음 실행 때 복원할 수 없습니다. 계속하면 수정한 내용이 사라집니다.\n\n${shown}\n\n${question}`);
+  return new Map(dirty.map((s) => [s, sayOf(() => s.view.lostOnQuit?.()) || []]).filter(([, names]) => names.length));
+}
+
+/**
+ * Cypher를 닫거나 다시 시작하면 중지되거나 사라지는 것: [{ name, group, what, lost(변경이 사라지는지) }].
+ * works가 거짓이면 사라지는 변경만 본다(실행 중인 SQL은 끝나야 변경이 있는지 알 수 있어 넣는다).
+ */
+async function leaveRows({ works = true } = {}) {
+  const all = [...sessions.values()].filter((s) => !s.leaving);
+  const [files, programs] = await Promise.all([lostFiles(), works ? programsOf(all) : new Map()]);
+  const rows = [];
+  for (const s of all) {
+    const parts = [];
+    if (works || s.kind === 'db') parts.push(workOf(s, programs.get(s.id)));
+    const rollback = s.kind === 'db' && !!sayOf(() => s.view?.dirty?.()), names = files.get(s) || [];
+    if (rollback) parts.push('커밋하지 않은 변경(롤백됨)');
+    if (names.length) parts.push(`저장하지 않은 파일: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` 외 ${names.length - 5}개` : ''}`);
+    const what = parts.filter(Boolean).join(' · ');
+    if (what) rows.push({ name: label(s), group: groupName(s), what, lost: rollback || names.length > 0 });
+  }
+  if (works) {
+    const installs = [downloading() && '로컬 LLM', dbInstalling() && 'DB 실행 환경', ...javaInstalling(), updating() && 'Cypher 업데이트'];
+    for (const name of installs.filter(Boolean)) rows.push({ name, group: '', what: '다운로드·설치 중', lost: false });
+  }
+  return rows;
+}
+
+/** 중지되거나 사라지는 것이 있으면 묻는다. 계속해도 되면 참. onAsk: 물음 창을 띄우기 직전에 부른다. */
+async function mayLeave(title, ok, { works = true, onAsk } = {}) {
+  const rows = await leaveRows({ works });
+  if (!rows.length) return true;
+  onAsk?.();
+  const lost = rows.some((row) => row.lost), stops = rows.some((row) => !row.lost);
+  const note = !lost ? `${ok === '닫기' ? '닫으면' : '계속하면'} 아래 작업이 중지됩니다.`
+    : stops ? '아래 작업이 중지되고, 커밋·저장하지 않은 변경은 사라집니다.' : '커밋·저장하지 않은 변경이 사라집니다.';
+  return askLeave({ make, title, note, rows, ok });
+}
+
+let closingApp = false; // 창 닫기를 처리하는 중(묻거나 저장하는 중)
+/** 앱이 창을 닫으려 한다고 알려 왔다(×, Alt+F4, 작업 표시줄). 닫아도 되는지 묻고, 쓰던 것을 저장한 뒤 닫는다. */
+async function closeApp() {
+  if (closingApp) {
+    // 처리하는 중에 또 닫으려 했다: 화면이 살아 있다고 알리고, 떠 있는 물음을 다시 보여 준다.
+    invoke('app_close_hold', { show: leaveAsked() }).catch(() => {});
+    if (leaveAsked()) nudgeLeave();
+    return;
+  }
+  closingApp = true;
+  try {
+    // 거짓이면 이미 그만둔 요청이다: 화면이 멎어 있는 동안 앱이 직접 물었고, 사용자가 닫지 않겠다고 했다.
+    if (!(await invoke('app_close_hold', { show: false }))) return;
+    // 이미 저장을 마치고 끝나는 중이면(업데이트 뒤 다시 시작하는 중) 묻지 않는다.
+    if (!closing && !(await mayLeave('Cypher를 닫을까요?', '닫기', { onAsk: () => invoke('app_close_hold', { show: true }) }))) {
+      await invoke('app_close_cancel');
+      if (active && visible.includes(active)) focusItem(active);
+      return;
+    }
+    try { await saveBeforeClose(); } catch (err) { console.error(err); }
+    await invoke('app_close');
+  } finally {
+    closingApp = false;
+  }
 }
 
 /** 창 상단 메뉴(도구·설정·도움말)에서 고른 항목을 실행한다. 항목 번호는 앱 쪽 메뉴 정의와 맞춘다. */
@@ -894,6 +999,7 @@ async function newSession(profileId, opts = {}) {
     tools: new Map(),  // 지금 쓰고 있는 도구: 호출 번호 → { tool, detail, full, at, lane, repeat }
     waiting: '', // '' | 'approval'(승인·입력 대기) | 'done'(응답 완료, 다음 지시 대기)
     claudeSession: opts.resume || '', resumable: !!opts.resume,
+    background: 0, // 응답이 끝난 뒤에도 배경에서 돌고 있는 작업(셸 명령, 워크플로) 수
     lastOutput: 0, busy: false, attention: false, exited: false,
     pending: '', sending: false, queued: 0, paused: false,
     focusedAt: 0, shots: [],
@@ -1462,7 +1568,7 @@ function placeTab(s) {
   return placeInActive(s);
 }
 
-/** 탭의 ×와 탭 메뉴로 SSH 세션을 닫는다. 정말 닫을지 먼저 묻는다. */
+/** 탭의 ×와 탭 메뉴로 SSH 세션을 닫는다(원격에서 무엇이 실행 중인지는 알 수 없다). 정말 닫을지 먼저 묻는다. */
 function askCloseTab(s) {
   if (!sessions.has(s.key)) return;
   const nick = [s.name, s.ssh.name].find((text) => text && text !== sshServer(s));
@@ -2526,6 +2632,7 @@ function endWork(s) {
 /** 셸 세션에서 사용자가 직접 띄운 Claude가 끝났다: 그 줄의 모델·상태 표시를 지우고 평범한 셸로 돌아간다. */
 function endClaude(s) {
   s.claudeLive = false;
+  s.background = 0;
   s.claudeEndedAt = Date.now();
   // 셸에서 띄운 Claude의 대화는 다시 열 때 잇지 않는다(다시 열면 셸이 뜬다).
   s.claudeSession = '';
@@ -2617,7 +2724,10 @@ function onHook({ id, event, kind, message, agent, agent_type: agentType, backgr
   // 이때는 끝났다고 알리지 않고, 서브에이전트가 모두 끝난 뒤의 완료 신호를 기다린다.
   // 그 신호가 끝내 오지 않는 경우(서브에이전트 종료 신호가 빠짐 등)는 refreshActivity()가 챙긴다.
   // 그 전에, 완료 신호가 알려 준 "아직 돌고 있는 배경 작업"에 없는 서브에이전트는 끝난 것이므로 표시에서 지운다.
-  if (event === 'Stop' && !force) settleAgents(s, background);
+  if (event === 'Stop' && !force) {
+    settleAgents(s, background);
+    s.background = background ? (background.workflows || 0) + (background.shells || 0) : 0; // 응답이 끝난 뒤에도 배경에서 도는 것
+  }
   if (event === 'Stop' && s.agents.size && !force) {
     s.heldStop = true;
     s.heldAt = performance.now();
@@ -2961,7 +3071,7 @@ function sessionItem(s) {
   }
   const close = make('button', 'close', '×');
   close.title = isTerm(s) ? '세션 닫기' : '항목 닫기';
-  close.onclick = (ev) => { ev.stopPropagation(); closeSession(s); };
+  close.onclick = (ev) => { ev.stopPropagation(); askClose(s); };
   const pencil = make('button', 'close', '✎');
   pencil.title = '별칭 붙이기';
   pencil.onclick = (ev) => { ev.stopPropagation(); rename(s); };
@@ -3409,7 +3519,7 @@ async function deleteGroup(group) {
   const members = membersOf(group.name);
   if (members.length) {
     const running = members.filter((s) => isTerm(s) && !s.dormant && !s.exited).length;
-    if (!confirm(`워크스페이스 "${group.name}"에 세션·항목이 ${members.length}개 있습니다${running ? ` (실행 중인 세션 ${running}개)` : ''}.\n모두 닫고 워크스페이스를 삭제할까요?\n\n기록은 3년 동안 보관합니다.`)) return false;
+    if (!confirm(`워크스페이스 "${group.name}"에 세션·항목이 ${members.length}개 있습니다${running ? ` (실행 중인 세션 ${running}개)` : ''}.${workNote(members)}\n모두 닫고 워크스페이스를 삭제할까요?\n\n기록은 3년 동안 보관합니다.`)) return false;
   }
   // 닫기 전에 기록을 적어 둔다(닫은 뒤에는 화면이 글과 상태를 내놓지 못한다). 처음 읽기가 끝난 뒤의 내용으로 만든다.
   await Promise.all(members.map((s) => Promise.resolve(s.view?.ready).catch(() => {})));
@@ -3752,7 +3862,7 @@ function groupMenu(group, ev) {
     label: group.root ? '워크스페이스 없이 연 세션 모두 닫기' : '이 워크스페이스의 세션 모두 닫기',
     disabled: !live.length,
     action: () => {
-      if (confirm(`${placeOf(group.name)} 세션 ${live.length}개를 모두 닫을까요?`)) restingFirst(live).forEach((s) => closeSession(s));
+      if (confirm(`${placeOf(group.name)} 세션 ${live.length}개를 모두 닫을까요?${workNote(live)}`)) restingFirst(live).forEach((s) => closeSession(s));
     },
   });
   showMenu(ev, items);
@@ -4666,7 +4776,7 @@ function sessionMenu(s, ev) {
     { label: '폴더를 탐색기에서 열기', action: () => openFolder(s) },
     { label: '폴더 경로 복사', action: () => invoke('clipboard_write', { text: s.cwd }).then(() => setStatus(`복사했습니다: ${s.cwd}`)).catch((err) => setStatus(String(err))) },
     // SSH 탭은 닫기 전에 묻는다(탭의 ×와 같다).
-    { label: s.ssh ? '세션 닫기…' : term ? '세션 닫기' : `${KINDS[s.kind].label} 닫기`, action: () => (s.ssh ? askCloseTab(s) : closeSession(s)) },
+    { label: s.ssh ? '세션 닫기…' : term ? '세션 닫기' : `${KINDS[s.kind].label} 닫기`, action: () => askClose(s) },
   ]);
 }
 
@@ -6898,7 +7008,7 @@ async function provideLinks(s, y, callback) {
 
 window.addEventListener('keydown', (ev) => {
   const key = ev.key.toLowerCase();
-  if ($('ask').open || $('popup').open) {
+  if ($('ask').open || $('leave').open || $('popup').open) {
     // 창이 열려 있는 동안에는 앱 단축키를 듣지 않는다. 새로 고침만은 막는다(본창이 새로 고쳐지면 세션 화면이 날아간다).
     if (key === 'f5' || (ev.ctrlKey && key === 'r')) ev.preventDefault();
     return;
@@ -6918,7 +7028,7 @@ window.addEventListener('keydown', (ev) => {
   // 마지막에 연 것이 SSH 세션이고 지금 SSH 세션을 보고 있으면 그 연결을 복제한다(아니면 접속 창이 뜬다).
   // Ctrl+Shift+T·D: 새 세션을 지금 창 자리에 연다(화면은 나누지 않는다). SSH 세션을 보고 있으면 그 연결을 옆 탭으로 복제한다.
   else if (combo && (key === 't' || key === 'd')) { if (lastProfile === SSH && active?.ssh) cloneSsh(active); else newSession(lastProfile); }
-  else if (combo && key === 'w') { if (active) (active.ssh ? askCloseTab(active) : closeSession(active)); } // SSH 탭은 ×처럼 묻고 닫는다
+  else if (combo && key === 'w') { if (active) askClose(active); } // ×와 같다: 실행 중인 작업이 있으면 묻는다
   else if (combo && key === 'x') { if (active) toggleShown(active); }
   else if (combo && key === 'f') openSearch();
   else if (combo && key === 'b') setBroadcast(!broadcast);
@@ -6970,7 +7080,7 @@ window.cypher = {
   showTimers, addTimer, removeTimer, timers, nextTimer, showHealth, healthSummary, setHealthPaused, onCreatedFile, placeHeld, cloneSsh, showSsh, castTargets, saveHost, savedHosts, onEditedFile, onTool, realign, settleResize, settleResizeSoon, moveGroup, nudgeGroup, closeGap, gapBelow, wake, wakeGroup, restore, runsClaude, askClaudeCommand, setClaudeCommand, setGroupFolder, groupFolderOf, openGroupFolder, groupContext, canControl, profileOf, ensureProfile, renameGroup, deleteGroup, createKind, showNotices, unreadCount, logNotice, notice, showTemplates, saveTemplate, currentGroup, packGroup, openTemplate, groupsInOrder, toggleDiff,
   startLog, stopLog, showLog, setSshFont, sshFontNow, setCopyOnSelect, syncSshScopes, clearHiddenInput,
   rooms, sshOf, roomShown, roomFront, openRoom, toggleRoom, showRoomOnly, closeRoom, addSshTab, tabsOf, sidebarRows,
-  showHistory, historyRecord, restoreHistory, mayLoseRust, rustOpenAt, setSidebarMini, sidebarIsMini: () => sidebarMini,
+  showHistory, historyRecord, restoreHistory, askClose, closeApp, leaveRows, workOf, rustOpenAt, setSidebarMini, sidebarIsMini: () => sidebarMini,
   get tree() { return tree; },
   get copyOnSelect() { return copyOnSelect; },
   get visible() { return visible; },

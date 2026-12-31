@@ -2294,6 +2294,8 @@ function createProject(P, item, host, saved = {}, onChange = () => {}) {
       if (run === 'fail' || counts.error || server === 'failed' || server === 'error') return 'fail';
       return run === 'ok' ? 'ok' : '';
     },
+    /** 닫으면 중지되는 일(없으면 빈 글). 분석은 다시 열면 이어지므로 세지 않는다. */
+    work: () => (runner.busy() ? runner.sub() : ''),
     state() {
       // 되살리려던 폴더가 없으면(옮긴 드라이브 등) 받은 상태를 그대로 넘긴다: 폴더가 돌아오면 탭과 초안이 그대로 살아난다.
       if (!root) return lostRoot ? { ...saved, root: lostRoot } : { analysis, autosave, options: { ...options } };

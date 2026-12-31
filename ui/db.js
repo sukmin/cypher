@@ -19,6 +19,8 @@ let api = null; // { invoke, listen, make, openPopup, ask, setStatus, showMenu }
 /** 실행 환경을 받는 중이면 그 진행을 받을 함수(받는 화면 하나만 그린다). */
 let installSink = null;
 let installing = false;
+/** DB 실행 환경을 다운로드해 설치하는 중인지. */
+export const dbInstalling = () => installing;
 /** 실행 환경 설치가 끝나면(되든 안 되든) 다시 읽을 DB 항목들. */
 const installWatchers = new Set();
 
@@ -1844,6 +1846,8 @@ export function createDb(item, host, saved = {}, onChange = () => {}) {
     conn: () => conn,
     connected,
     dirty: () => connected() && status.dirty,
+    /** 닫으면 중지되는 일(없으면 빈 글). */
+    work: () => (connected() && running ? 'SQL 실행 중' : ''),
     /** 닫으면 잃는 것이 있다: 커밋하지 않은 변경이 있거나 문장을 돌리는 중이다(끝나야 변경이 있는지 안다). */
     unsaved: () => connected() && (status.dirty || running),
     running: () => running,

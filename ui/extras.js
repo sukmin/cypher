@@ -286,6 +286,9 @@ let lastProgress = null;
 /** 진행을 그리는 함수(열려 있는 업데이트 창의 것). */
 let progressSink = null;
 
+/** 업데이트를 다운로드해 설치하는 중인지. */
+export const updating = () => !!installing;
+
 /** 최신 버전을 설치하고(이번 실행에서 이미 설치했으면 건너뛴다) 새 버전으로 다시 시작한다. 이미 돌고 있으면 그것을 돌려준다. */
 function updateAndRestart() {
   if (installing) return installing;
@@ -409,9 +412,9 @@ export async function showUpdate() {
   update.onclick = () => {
     if (!installedVersion && !found?.newer) return;
     // 다시 시작하면 열린 세션이 끝난다: 누르기 전에 한 번 묻는다.
-    const ask = installedVersion
+    const ask = (installedVersion
       ? `Cypher를 ${installedVersion}(으)로 다시 시작합니다.\n열린 세션은 종료됩니다.`
-      : `Cypher를 ${found.latest}(으)로 업데이트한 뒤 다시 시작합니다.\n열린 세션은 종료됩니다.`;
+      : `Cypher를 ${found.latest}(으)로 업데이트한 뒤 다시 시작합니다.\n열린 세션은 종료됩니다.`) + api.workNote();
     if (!confirm(ask)) return;
     follow(updateAndRestart());
   };

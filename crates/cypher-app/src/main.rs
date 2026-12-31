@@ -41,6 +41,7 @@ mod opensearch;
 mod opensearch_vault;
 mod paths;
 mod peer;
+mod quit;
 mod reader;
 mod rust_ide;
 mod s3;
@@ -55,7 +56,7 @@ use std::ffi::OsString;
 use std::hash::{BuildHasher, Hasher};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 use cypher_core::config::Config;
@@ -275,40 +276,6 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     MenuBuilder::new(app).items(&[&tools, &settings, &help]).build()
 }
 
-/// 본창을 닫아 달라는 요청을 받아 화면에 저장할 틈을 주고 있는지.
-static CLOSING: AtomicBool = AtomicBool::new(false);
-/// 화면이 저장을 마쳤다고 알려 오기를 기다리는 시간. 넘으면 그냥 닫는다.
-const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// 화면이 쓰던 것을 모두 저장했다: 본창을 닫는다(닫히면 앱이 끝난다).
-#[tauri::command]
-fn app_close(app: tauri::AppHandle) {
-    if let Some(window) = app.get_window("main") {
-        let _ = window.destroy();
-    }
-}
-
-/// 화면이 사용자에게 닫을지 묻는 중이다: 기다리는 시간이 지나도 닫지 않는다(답은 `app_close`·`app_close_cancel`로 온다).
-static CLOSE_HOLD: AtomicBool = AtomicBool::new(false);
-/// 닫기 요청마다 오르는 번호. 앞선 요청의 "시간이 지나면 닫기"가 뒤의 요청을 닫지 않게 견준다.
-static CLOSE_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// 화면이 닫기를 그만두었다(커밋하지 않은 DB 변경·저장하지 못한 Rust 프로젝트 파일이 있어 사용자가 취소했다): 다음에 닫으려 할 때 다시 묻는다.
-#[tauri::command]
-fn app_close_cancel() {
-    CLOSE_HOLD.store(false, Ordering::SeqCst);
-    CLOSING.store(false, Ordering::SeqCst);
-}
-
-/// 화면이 닫기 전에 사용자에게 물어야 한다(Rust 프로젝트에 초안으로 담지 못하는 저장 안 한 파일이 있다): 시간이 지나도 닫지 않고 답을 기다린다.
-/// 닫는 중이 아니면(이미 그만두었으면) 아무것도 하지 않는다.
-#[tauri::command]
-fn app_close_hold() {
-    if CLOSING.load(Ordering::SeqCst) {
-        CLOSE_HOLD.store(true, Ordering::SeqCst);
-    }
-}
-
 fn main() {
     use tauri_plugin_window_state::StateFlags;
     // "다시 시작"(업데이트 뒤)으로 떴으면 본창을 숨긴 채 만들고, 화면이 준비됐다고 알려 올 때 보여 준다.
@@ -331,31 +298,8 @@ fn main() {
                 return;
             }
             match event {
-                // 닫으려 할 때 바로 닫지 않고 화면에 알린다. 화면은 방금 친 글(자동 저장을 기다리던 메모·요청 파일·마인드맵)과
-                // 배치를 저장한 뒤 `app_close`로 닫는다. 그러지 않으면 닫기 직전에 친 글이 사라진다.
-                // 화면이 답하지 않으면 잠시 뒤에 그냥 닫고, 그 전에 다시 닫으려 하면 바로 닫는다.
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if !CLOSING.swap(true, Ordering::SeqCst) {
-                        api.prevent_close();
-                        CLOSE_HOLD.store(false, Ordering::SeqCst);
-                        let round = CLOSE_ROUND.fetch_add(1, Ordering::SeqCst) + 1;
-                        // 커밋하지 않은 DB 변경이 있으면 화면이 먼저 사용자에게 묻는다. 그 답을 기다려야 하므로 시간이 지났다고
-                        // 닫지 않는다(화면이 멈췄으면 한 번 더 닫으려 할 때 바로 닫힌다). 화면이 스스로 묻기로 하면(Rust 프로젝트의
-                        // 저장 안 한 파일) `app_close_hold`로 알려 와, 그때도 시간이 지났다고 닫지 않는다.
-                        let ask = db::unsaved() > 0;
-                        let _ = window.emit_to("main", "app-closing", ask);
-                        if !ask {
-                            let window = window.clone();
-                            std::thread::spawn(move || {
-                                std::thread::sleep(CLOSE_WAIT);
-                                let current = CLOSE_ROUND.load(Ordering::SeqCst) == round && CLOSING.load(Ordering::SeqCst);
-                                if current && !CLOSE_HOLD.load(Ordering::SeqCst) {
-                                    let _ = window.destroy();
-                                }
-                            });
-                        }
-                    }
-                }
+                // 바로 닫지 않는다: 화면이 실행 중인 작업을 닫아도 되는지 묻고, 쓰던 것과 배치를 저장한 뒤에 닫는다.
+                tauri::WindowEvent::CloseRequested { api, .. } => quit::requested(window, api),
                 // 창이 다시 맨 앞이 되면 초점은 마지막으로 초점을 쥐었던 웹뷰로 돌아간다. 그것이 숨긴 사이트 웹뷰였거나
                 // 이미 사라졌으면 친 글자가 어디에도 닿지 않으므로 본창의 화면으로 돌려준다.
                 tauri::WindowEvent::Focused(true) => site::rescue_focus_soon(window.app_handle()),
@@ -422,9 +366,10 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            app_close,
-            app_close_cancel,
-            app_close_hold,
+            quit::app_close,
+            quit::app_close_cancel,
+            quit::app_close_hold,
+            monitor::session_programs,
             commands::app_config,
             commands::open_config,
             commands::open_claude_file,

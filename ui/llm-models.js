@@ -26,6 +26,9 @@ export function initModels(given) {
     .then(() => api.invoke('llm_memory')).then((now) => { if (!heard) hear(now); }).catch(() => {});
 }
 
+/** 모델이나 실행 엔진을 다운로드하는 중인지. */
+export const downloading = () => progress.size > 0;
+
 /** 지금 메모리에 있는(또는 불러오는 중인) 모델 { state, model, name }. */
 export const memory = () => held;
 

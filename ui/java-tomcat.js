@@ -57,6 +57,8 @@ async function pickedTomcat(host) {
 export const libraryTomcat = async (host) => (isMaven(host) ? '' : (await pickedTomcat(host))?.home || '');
 
 let installing = null; // { major, name, percent, promise }
+/** 설치하는 중인 톰캣의 이름(없으면 빈 글). */
+export const tomcatInstalling = () => (installing ? `Tomcat ${installing.name}` : '');
 const watchers = new Map(); // 항목(host) → 상태가 바뀌면 부를 것. 닫힌 항목은 걷는다.
 const sweep = () => { for (const host of [...watchers.keys()]) if (host.disposed()) watchers.delete(host); };
 const changed = () => { sweep(); for (const watcher of [...watchers.values()]) watcher(); };

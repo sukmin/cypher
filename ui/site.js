@@ -25,7 +25,7 @@ export function initSite(given) {
   api.listen('site-died', ({ payload }) => views.get(payload.id)?.died());
   // 웹뷰를 가려야 하는 상태(메뉴, 대화상자, 끌기, 크기 조절)가 바뀌면 자리를 다시 맞춘다.
   const observer = new MutationObserver(syncSites);
-  for (const id of ['menu', 'ask', 'popup', 'sessions', 'drop-hint', 'terms']) {
+  for (const id of ['menu', 'ask', 'leave', 'popup', 'sessions', 'drop-hint', 'terms']) {
     const node = document.getElementById(id);
     if (node) observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'open', 'class'] });
   }
@@ -52,7 +52,7 @@ export function syncSites() {
 /** 화면 요소가 웹뷰에 가려지면 안 되는 상태인지(메뉴·대화상자가 열려 있거나, 끌기·크기 조절 중). */
 function covered() {
   const $ = (id) => document.getElementById(id);
-  return !$('menu').hidden || $('ask').open || $('popup').open || !$('drop-hint').hidden
+  return !$('menu').hidden || $('ask').open || $('leave').open || $('popup').open || !$('drop-hint').hidden
     || $('sessions').classList.contains('dragging')
     || document.body.classList.contains('resizing-row') || document.body.classList.contains('resizing-col');
 }

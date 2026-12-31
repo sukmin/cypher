@@ -14,8 +14,8 @@ import { fenceOf } from './rust-langs.js';
 import { mavenSpec, javaRunnables } from './java-run.js';
 import { directSpec, editOnlyOf, isOutput, layoutOf, layoutWarning, specByKind } from './java-plain.js';
 import { showNewJavaProject } from './java-new.js';
-import { libraryTomcat, refreshTomcat, tomcatButton, tomcatNotice, withTomcat } from './java-tomcat.js';
-import { forgetTools, installForProject, installTemurin, javaTools, jdkButton, jdkLine, launchKey, projectTools, refreshJdk, showJdkMenu, wantedJava } from './java-jdk.js';
+import { libraryTomcat, refreshTomcat, tomcatButton, tomcatInstalling, tomcatNotice, withTomcat } from './java-tomcat.js';
+import { forgetTools, installForProject, installTemurin, javaTools, jdkButton, jdkInstalling, jdkLine, launchKey, projectTools, refreshJdk, showJdkMenu, wantedJava } from './java-jdk.js';
 
 /** 프로젝트(소문자 경로) → -javaagent로 줄 lombok jar. */
 export const LOMBOK_KEY = 'cypher.java.lombok';
@@ -94,6 +94,9 @@ export function installMaven(api, onLine = () => {}) {
     .finally(() => { mavenInstalling = null; forgetTools(); });
   return mavenInstalling;
 }
+
+/** 지금 다운로드해 설치하는 중인 자바 도구들의 이름. */
+export const javaInstalling = () => [jdkInstalling(), tomcatInstalling(), installing && 'Java 분석 서버', mavenInstalling && 'Maven'].filter(Boolean);
 
 // ───────────────────────── jdtls 설정 ─────────────────────────
 

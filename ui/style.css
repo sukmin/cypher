@@ -507,6 +507,28 @@ body.resizing-col, body.resizing-col * { cursor: row-resize !important; user-sel
 }
 #ask::backdrop { background: rgba(0, 0, 0, 0.5); }
 #ask form { display: flex; flex-direction: column; gap: 10px; min-width: 300px; }
+/* 실행 중인 작업이 있을 때 닫을지 묻는 창 */
+#leave {
+  width: 420px;
+  max-width: 90vw;
+  padding: 16px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#leave::backdrop { background: rgba(0, 0, 0, 0.5); }
+#leave-title { overflow-wrap: anywhere; }
+#leave-note { margin: 6px 0 10px; color: var(--dim); white-space: normal; }
+#leave-rows { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; margin-bottom: 14px; overflow-y: auto; }
+.leave-row { flex: none; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.leave-head { display: flex; align-items: baseline; gap: 8px; }
+.leave-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leave-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11px; }
+.leave-what { margin-top: 2px; color: var(--busy); font-size: 12px; overflow-wrap: anywhere; }
+#leave-yes { color: var(--dead); border-color: var(--dead); }
+#leave.nudge { animation: leave-nudge 0.25s; }
+@keyframes leave-nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 /* Windows의 차례대로: 오른쪽 끝에 붙여 [확인] [취소] */
 .ask-buttons { display: flex; justify-content: flex-end; gap: 6px; }
 

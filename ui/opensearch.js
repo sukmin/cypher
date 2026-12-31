@@ -1302,6 +1302,8 @@ export function createOpensearch(item, host, saved = {}, onChange = () => {}) {
     title,
     state: () => ({ conn: conn?.id || '', name: conn ? labelOf(conn) : '', view: shown, ...devtools.state() }),
     tone: () => (connected() && devtools.running() ? 'busy' : ''),
+    /** 닫으면 중지되는 일(없으면 빈 글). */
+    work: () => (connected() && devtools.running() ? '요청 응답 대기 중' : ''),
     async close() { return true; },
     dispose() {
       disposed = true;

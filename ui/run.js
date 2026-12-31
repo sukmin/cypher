@@ -419,6 +419,8 @@ export function createRun(item, host, saved = {}, onChange = () => {}) {
     stateText: () => stateText(),
     /** 사이드바 줄 아래에 보일 글. */
     sub: () => stateText(true),
+    /** 닫으면 중지되는 일(없으면 빈 글). */
+    work: () => (busy() ? '명령 실행 중' : ''),
     /** 사이드바 줄의 상태(색): 'busy' | 'ok' | 'fail' | ''. */
     tone: () => (busy() ? 'busy' : phase === 'ok' ? 'ok' : phase === 'fail' ? 'fail' : ''),
     output,

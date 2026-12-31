@@ -59,19 +59,22 @@ struct HookPayload {
 }
 
 /// 응답 완료(Stop) 신호에 딸려 오는 "아직 돌고 있는 배경 작업"(`background_tasks`)에서 화면이 쓰는 것.
-/// 화면은 이것으로 끝났는데도 남아 있는 서브에이전트 표시를 지운다(종료 신호가 오지 않는 경우가 있다).
+/// 화면은 이것으로 끝났는데도 남아 있는 서브에이전트 표시를 지우고(종료 신호가 오지 않는 경우가 있다),
+/// 응답이 끝난 세션을 닫을 때 배경에서 도는 것이 있으면 먼저 묻는다.
 #[derive(Clone, Serialize, Debug, PartialEq)]
 struct Background {
     /// 돌고 있는 서브에이전트·팀원의 번호(번호가 없는 것은 빈 글).
     agents: Vec<String>,
     /// 돌고 있는 워크플로 수. 그 안에서 도는 서브에이전트는 목록에 따로 나오지 않을 수 있다.
     workflows: u32,
+    /// 배경에서 돌고 있는 셸 명령·감시(Monitor) 수.
+    shells: u32,
 }
 
 /// 훅 내용의 `background_tasks`를 읽는다. 그 값이 없으면(옛 버전, 작업 목록을 읽지 못한 때) None.
 fn background(v: &Value) -> Option<Background> {
     let tasks = v["background_tasks"].as_array()?;
-    let mut found = Background { agents: Vec::new(), workflows: 0 };
+    let mut found = Background { agents: Vec::new(), workflows: 0, shells: 0 };
     for task in tasks {
         // 목록에는 돌고 있는 것만 온다고 하지만, 끝난 것으로 적혀 있으면 세지 않는다.
         let status = task["status"].as_str().unwrap_or("").to_ascii_lowercase();
@@ -84,6 +87,8 @@ fn background(v: &Value) -> Option<Background> {
             found.workflows += 1;
         } else if (kind.contains("agent") || kind.contains("teammate")) && !kind.contains("remote") && !kind.contains("cloud") {
             found.agents.push(task["id"].as_str().unwrap_or("").to_string());
+        } else if kind.contains("shell") || kind.contains("bash") || kind.contains("monitor") {
+            found.shells += 1;
         }
     }
     Some(found)
@@ -524,17 +529,19 @@ mod tests {
             Some(Message::Hook(h)) => h.background,
             _ => panic!("훅으로 읽혀야 한다"),
         };
-        // 서브에이전트·팀원은 번호를, 워크플로는 수를 센다. 셸 같은 다른 작업과 끝난 것으로 적힌 것은 세지 않는다.
+        // 서브에이전트·팀원은 번호를, 워크플로와 셸 명령은 수를 센다. 다른 작업과 끝난 것으로 적힌 것은 세지 않는다.
         let body = r#"{"hook_event_name":"Stop","background_tasks":[
             {"id":"a1","type":"subagent","status":"running","agent_type":"Explore"},
             {"id":"t1","type":"teammate","status":"running"},
             {"type":"local_agent","status":"running"},
             {"id":"w1","type":"workflow","status":"running","name":"review"},
             {"id":"s1","type":"shell","status":"running","command":"tail -f log"},
+            {"id":"s2","type":"local_bash","status":"completed"},
+            {"id":"r1","type":"remote_agent","status":"running"},
             {"id":"a2","type":"subagent","status":"completed"}]}"#;
-        assert_eq!(stop(body), Some(Background { agents: vec!["a1".into(), "t1".into(), String::new()], workflows: 1 }));
+        assert_eq!(stop(body), Some(Background { agents: vec!["a1".into(), "t1".into(), String::new()], workflows: 1, shells: 1 }));
         // 돌고 있는 것이 없으면 빈 목록이고, 목록을 주지 않았으면(옛 버전) 알 수 없다.
-        assert_eq!(stop(r#"{"hook_event_name":"Stop","background_tasks":[]}"#), Some(Background { agents: vec![], workflows: 0 }));
+        assert_eq!(stop(r#"{"hook_event_name":"Stop","background_tasks":[]}"#), Some(Background { agents: vec![], workflows: 0, shells: 0 }));
         assert_eq!(stop(r#"{"hook_event_name":"Stop"}"#), None);
         assert_eq!(stop(r#"{"hook_event_name":"Stop","background_tasks":"x"}"#), None);
         // 서브에이전트 종료 신호에 딸려 온 목록은 쓰지 않는다(본 세션이 기다리며 돌리는 서브에이전트는 배경 작업이 아니라 그 목록에 없을 수 있다).
